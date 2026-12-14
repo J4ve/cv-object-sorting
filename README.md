@@ -33,6 +33,8 @@ fine on CPU.
    pip install -r requirements.txt
    ```
 
+   Keep the clone folder short. On Windows, the TensorFlow install contains files with very long paths, and with long paths disabled (the Windows default) `pip install` fails with `No such file or directory` when the full path is longer than about 70 characters. Clone into a short folder such as `C:\dev\cv-object-sorting`, not a folder under `Downloads` or an unzipped GitHub ZIP, and run the steps above from there.
+
 3. Get the trained model (if `models/waste_classifier.keras` is not already in the repo):
 
    ```bash
