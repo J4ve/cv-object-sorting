@@ -14,7 +14,8 @@ pandas==3.0.6
 scikit-learn==1.9.1
 opencv-python-headless==5.0.0.93
 matplotlib==3.11.2
-pillow==13.0.0
+# gradio 6.30.0 requires pillow<13, so pillow is pinned to the 12.x line.
+pillow==12.3.0
 gradio==6.30.0
 
 # Notebook / exploration
