@@ -39,3 +39,6 @@ env/
 
 # Notebook checkpoints
 .ipynb_checkpoints/
+
+# Robot firmware Wi-Fi password (see firmware/HarveyRobot/secrets.example.h)
+firmware/HarveyRobot/secrets.h
