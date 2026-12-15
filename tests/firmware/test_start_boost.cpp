@@ -87,8 +87,11 @@ static void watchdogDuringBoostStopsAndDoesNotApplySpeed() {
   CHECK(watchdogTripped);
   run(BOOST_MS * 2);
   CHECK(stopped());
-  cmd('F', 220);  // after a watchdog stop the next start boosts
+  cmd('F', 220);  // after a watchdog stop the next start gets a whole boost
+  run(BOOST_MS - 1);
   CHECK(left() == BOOST_PWM);
+  run(1);
+  CHECK(left() == 220);
 }
 
 static void watchdogAfterBoostStillStops() {
