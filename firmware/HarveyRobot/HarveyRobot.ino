@@ -1,5 +1,6 @@
 #include <WiFi.h>
 #include <WebServer.h>
+#include "StartBoost.h"
 
 // Wi-Fi Hotspot Credentials
 const char* AP_SSID = "HarveyRobot";
@@ -25,6 +26,7 @@ unsigned long lastCmdTime = 0;
 const unsigned long WATCHDOG_MS = 600;
 
 bool isMoving = false;
+StartBoost boost;
 bool watchdogTripped = false;
 bool blueLedOn = false;
 
@@ -196,32 +198,34 @@ void stopMotors() {
   digitalWrite(RIGHT_IN2, LOW);
   analogWrite(LEFT_EN, 0);
   analogWrite(RIGHT_EN, 0);
+  boost.reset();
   isMoving = false;
 }
 
 void driveRobot(char cmd, int spd) {
   spd = constrain(spd, 0, 255);
   watchdogTripped = false;
+  int pwm = boost.command(cmd, spd, millis());
 
   if (cmd == 'F') {
     digitalWrite(LEFT_IN1, HIGH);  digitalWrite(LEFT_IN2, LOW);
     digitalWrite(RIGHT_IN1, HIGH); digitalWrite(RIGHT_IN2, LOW);
-    analogWrite(LEFT_EN, spd);     analogWrite(RIGHT_EN, spd);
+    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
     isMoving = true;
   } else if (cmd == 'B') {
     digitalWrite(LEFT_IN1, LOW);   digitalWrite(LEFT_IN2, HIGH);
     digitalWrite(RIGHT_IN1, LOW);  digitalWrite(RIGHT_IN2, HIGH);
-    analogWrite(LEFT_EN, spd);     analogWrite(RIGHT_EN, spd);
+    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
     isMoving = true;
   } else if (cmd == 'L') {
     digitalWrite(LEFT_IN1, LOW);   digitalWrite(LEFT_IN2, HIGH);
     digitalWrite(RIGHT_IN1, HIGH); digitalWrite(RIGHT_IN2, LOW);
-    analogWrite(LEFT_EN, spd);     analogWrite(RIGHT_EN, spd);
+    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
     isMoving = true;
   } else if (cmd == 'R') {
     digitalWrite(LEFT_IN1, HIGH);  digitalWrite(LEFT_IN2, LOW);
     digitalWrite(RIGHT_IN1, LOW);  digitalWrite(RIGHT_IN2, HIGH);
-    analogWrite(LEFT_EN, spd);     analogWrite(RIGHT_EN, spd);
+    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
     isMoving = true;
   } else {
     stopMotors();
@@ -273,6 +277,11 @@ void loop() {
   if (isMoving && (millis() - lastCmdTime > WATCHDOG_MS)) {
     stopMotors();
     watchdogTripped = true;
+  }
+
+  if (isMoving && boost.tick(millis())) {
+    analogWrite(LEFT_EN, boost.speed);
+    analogWrite(RIGHT_EN, boost.speed);
   }
 
   updateStatusLEDs();
