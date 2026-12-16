@@ -93,17 +93,24 @@ class Crossing(unittest.TestCase):
 
     def test_the_arriving_branch_is_kept_and_the_crossing_counts_once_toward_the_finish(self):
         for name, poses in (("up", self.UP), ("down", self.DOWN)):
-            with self.subTest(name):
-                policy = Figure8Policy(dict(PEN_SETTINGS, finish_crossings=1))
-                decisions = decide(policy, [pen_view(*pose) for pose in along(poses, 30)])
-                # The other branch leaves at about 60 degrees: taking it would need a turn.
-                self.assertEqual({d.command for d in decisions} - {"F", "S"}, set())
-                crossing = [d for d in decisions if d.command == "F" and "crossing" in d.reason]
-                self.assertTrue(crossing)
-                self.assertEqual({d.speed for d in crossing}, {PEN_SETTINGS["slow_speed"]})
-                self.assertEqual(policy.crossings, 1)
-                self.assertEqual((decisions[-1].command, decisions[-1].reason),
-                                 ("S", "finished: 1 crossings passed"))
+            # The same path sampled more and less finely, so frames fall all through the crossing.
+            for count in (30, 45, 90):
+                with self.subTest(name, frames=count):
+                    policy = Figure8Policy(dict(PEN_SETTINGS, finish_crossings=1))
+                    decisions = decide(policy, [pen_view(*pose) for pose in along(poses, count)])
+                    # Once moving it never stops before the finish: a stopped robot sees the same
+                    # frame for good. Nor does it turn: the other branch leaves at about 60 degrees.
+                    moving = [d.command for d in decisions].index("F")
+                    finish = [d.reason.startswith("finished") for d in decisions].index(True)
+                    self.assertEqual({d.command for d in decisions[:moving]}, {"S"})
+                    halted = [d.reason for d in decisions[moving:finish] if d.command != "F"]
+                    self.assertEqual(halted, [])
+                    crossing = [d for d in decisions if d.command == "F" and "crossing" in d.reason]
+                    self.assertTrue(crossing)
+                    self.assertEqual({d.speed for d in crossing}, {PEN_SETTINGS["slow_speed"]})
+                    self.assertEqual(policy.crossings, 1)
+                    self.assertEqual((decisions[-1].command, decisions[-1].reason),
+                                     ("S", "finished: 1 crossings passed"))
 
 
 class Ambiguity(unittest.TestCase):
@@ -127,7 +134,7 @@ class LineLoss(unittest.TestCase):
         policy = Figure8Policy(LOOP_SETTINGS)
         decisions = decide(policy, held(line, 4) + [bare] + held(line, 3))
         self.assertEqual([d.command for d in decisions], ["S", "S", "F", "F", "S", "S", "S", "F"])
-        self.assertEqual(decisions[4].reason, "no line at the bottom of the view")
+        self.assertEqual(decisions[4].reason, "line not found near its last position")
         self.assertEqual(decisions[5].reason, "acquiring the line")
 
     def test_one_picture_counts_once_however_often_the_loop_asks(self):
@@ -169,7 +176,7 @@ class SharedController(unittest.TestCase):
             yield "arm"
             wait_for(lambda: "/cmd?d=F&s=150" in robot.paths())
             camera.photos = [bare, again(bare)]
-            wait_for(lambda: "no line at the bottom" in stream.getvalue())
+            wait_for(lambda: "line not found" in stream.getvalue())
             sent = len(robot.paths())
             wait_for(lambda: len(robot.paths()) > sent + 3)
             self.assertEqual(set(robot.paths()[sent:]), {"/cmd?d=S&s=0"})

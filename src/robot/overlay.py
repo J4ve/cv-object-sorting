@@ -30,8 +30,9 @@ def draw(jpeg, line):
         cv2.line(picture, a, b, (0, 220, 0), 3, cv2.LINE_AA)
     for index, point in enumerate(points):
         cv2.circle(picture, point, 9 if index == 0 else 4, (0, 220, 0), -1, cv2.LINE_AA)
-    if seen.get("junction") and points:
-        cv2.circle(picture, points[-1], 14, (0, 0, 255), 2, cv2.LINE_AA)
+    if seen.get("junction"):
+        x, y = seen["junction"]
+        cv2.circle(picture, (x * SCALE, y * SCALE), 14, (0, 0, 255), 2, cv2.LINE_AA)
     rows = ["%s %s  %s" % (line["command"], line["speed"], line["reason"])]
     if "near" in seen:
         rows.append("near %+.2f  far %+.2f  heading %+.0f deg  crossings %d"

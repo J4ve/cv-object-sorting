@@ -145,22 +145,34 @@ def _start(mask, settings, expected):
     lowest_start = max(0, int(near - 0.3 * height))
     for y in range(near, lowest_start, -4):
         widest = settings["max_width_px"] * 1.5
-        if expected:
-            # A run far wider than the line was is a crossing: start above or below it.
-            widest = min(widest, 2 * expected[3])
-        widths = {(a + b) / 2: b - a + 1 for a, b in _runs(mask[y])
-                  if settings["min_width_px"] <= b - a + 1 <= widest}
+        runs = _runs(mask[y])
         if expected:
             want = expected[0] + math.tan(math.radians(expected[2])) * (expected[1] - y)
             gate = 0.2 * width
+            widest = min(widest, 2 * expected[3])
+            # Where the line itself has grown far wider it is crossing: start above that row,
+            # never on the other arm beside it.
+            if any(a <= want <= b and b - a + 1 > 2 * expected[3] for a, b in runs):
+                continue
         else:
             want, gate = width / 2, 0.3 * width
+        widths = {(a + b) / 2: b - a + 1 for a, b in runs
+                  if settings["min_width_px"] <= b - a + 1 <= widest}
         close = sorted((c for c in widths if abs(c - want) <= gate), key=lambda c: abs(c - want))
         if not close:
             continue
-        if len(close) > 1 and abs(close[1] - want) - abs(close[0] - want) < 0.08 * width:
+        # With a remembered line only a near dead heat counts: at a crossing the other arm
+        # runs a line width or two from the one the heading points along.
+        margin = expected[3] / 2 if expected else 0.08 * width
+        if len(close) > 1 and abs(close[1] - want) - abs(close[0] - want) < margin:
             return None, "two lines equally close"
-        return (close[0], float(y), widths[close[0]]), None
+        x, run = close[0], widths[close[0]]
+        # Two arms not yet apart read as one wider run whose middle is beside the line.
+        if expected and run > 1.4 * expected[3] and abs(want - x) <= run / 2:
+            x, run = want, expected[3]
+        return (x, float(y), run), None
+    if expected:
+        return None, "line not found near its last position"
     return None, "no line at the bottom of the view"
 
 
@@ -202,15 +214,17 @@ def trace(mask, settings, expected=None):
             straight = _sample(mask, x, y, radius / 2, np.array([middle]))[0]
             (options if straight and abs(bend) <= _MAX_TURN else others).append((abs(bend), middle))
         if not options:
-            # Two ways off to the sides and none ahead: a fork, not the end of the line.
+            # Several ways out and none ahead: a fork, not the end of the line.
             if len(others) > 1:
                 result["fork"] = y
             break
         options.sort()
-        close = len(options) > 1 and options[1][0] - options[0][0] < _AMBIGUOUS
-        # Nothing near straight ahead and ways off to both sides is a T, not a bend.
-        both_sides = options[0][0] > _HARD_BEND and len(options) + len(others) > 1
-        if close or both_sides:
+        # Ways closer together than the line is wide are one ragged line, not two branches.
+        close = (len(options) > 1 and options[1][0] - options[0][0] < _AMBIGUOUS
+                 and radius * math.radians(abs(options[1][1] - options[0][1])) > line_width)
+        # Nothing near straight ahead and more than one way out is a split, not a bend.
+        split = options[0][0] > _HARD_BEND and len(options) + len(others) > 1
+        if close or split:
             result["fork"] = y
             break
         direction = options[0][1]
@@ -220,6 +234,10 @@ def trace(mask, settings, expected=None):
             break
         junction = _arms(mask, nx, ny, radius * 0.9) >= _JUNCTION_ARMS
         width_here = 2 * float(thickness[int(ny), int(nx)])
+        # Where thin lines cross, the overlap can outgrow the circle the ways out were
+        # counted on: count them again around the whole of it.
+        if not junction and width_here > 2.5 * line_width:
+            junction = _arms(mask, nx, ny, 1.5 * width_here) >= _JUNCTION_ARMS
         # A line keeps its width, apart from where it crosses itself. Clutter does not.
         if not junction and not 0.4 * line_width <= width_here <= 2.5 * line_width:
             break
@@ -285,7 +303,8 @@ class Figure8Policy:
         error = (near + far) / 2
         seen.update(near=round(near, 3), far=round(far, 3), error=round(error, 3),
                     heading_deg=round(math.degrees(math.atan2(fx - nx, ny - fy)), 1),
-                    junction=path["junction"] is not None, fork=path["fork"] is not None)
+                    junction=path["junction"] and [int(round(v)) for v in path["junction"]],
+                    fork=path["fork"] is not None)
         self._count_crossing(path["junction"], height)
         seen["crossings"] = self.crossings
         if s["finish_crossings"] and self.crossings >= s["finish_crossings"]:
@@ -309,7 +328,8 @@ class Figure8Policy:
 
     def _halt(self, why, seen):
         # The remembered position stays, so the same line is picked up again, never a new one
-        # beside it. Movement resumes only after acquire_frames good frames.
+        # beside it: a line elsewhere needs stop and arm. Movement resumes only after
+        # acquire_frames good frames.
         self._good = 0
         self._turning = "F"
         return Decision("S", why, observed=seen)
