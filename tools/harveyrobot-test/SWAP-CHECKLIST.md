@@ -28,7 +28,8 @@
 
 1. Swap one part only. Keep every other part and its place as in the last run.
 2. Check the part against its row above before powering anything.
-3. Motor battery switch OFF, power bank ON, robot on USB.
+3. Motor battery switch OFF, power bank ON, robot on USB. The tool sends stop commands and no
+   other drive command.
 4. Camera swap: set the new camera URL and match the old resolution and quality.
 5. Network swap: join the laptop and camera from their Wi-Fi menus, run stage A, save the network
    on the robot with the tool's robot Wi-Fi settings, then run stage B.
@@ -36,7 +37,8 @@
    run stage A and stage B.
 7. Robot board swap: upload the firmware only after the group agrees, confirm the pins, save the
    network over USB, then run stage B.
-8. Do one test run, then compare it with the last run on the old part. The tool warns if more than
-   one part differs.
-9. Count the part as verified only if the run passes. Otherwise it stays "works" or "failed", with
-   the run folder as evidence.
+8. Do one test run with the camera facing the left half of the laptop screen, then compare it
+   with the last run on the old part. The tool warns if more than one part differs.
+9. Count the part as verified only if the run reads PASS, which needs a thresholds file with
+   limits for the network label (see the README). A run that reads "measured, no verdict" leaves
+   it "works" or "failed", with the run folder as evidence.

@@ -29,12 +29,26 @@ class _Server:
 
 
 class _RobotHandler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        parsed = super().parse_request()
+        if parsed:
+            self.server.owner.lines.append(self.requestline)  # any method, not only GET
+        return parsed
+
     def do_GET(self):
         robot = self.server.owner
         robot.requests.append((time.monotonic(), self.path))
         robot.connection_headers.append(self.headers.get("Connection"))
         mode = robot.mode
         try:
+            if len(robot.requests) == robot.stall_request:
+                time.sleep(2.0)
+            if mode == "redirect":
+                self.send_response(302)
+                self.send_header("Location", "/cmd?d=F&s=150")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if mode == "hang":
                 time.sleep(1.0)
             if mode == "wrong":
@@ -65,6 +79,8 @@ class _RobotHandler(BaseHTTPRequestHandler):
 class RobotStandIn(_Server):
     def __init__(self):
         self.requests = []
+        self.lines = []
+        self.stall_request = None  # the number of one request to answer 2 s late
         self.connection_headers = []
         self.mode = "ok"
         super().__init__(_RobotHandler)
