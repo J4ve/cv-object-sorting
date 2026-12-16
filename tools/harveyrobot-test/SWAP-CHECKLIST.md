@@ -28,8 +28,8 @@
 
 1. Swap one part only. Keep every other part and its place as in the last run.
 2. Check the part against its row above before powering anything.
-3. Motor battery switch OFF, power bank ON, robot on USB. The tool sends stop commands and no
-   other drive command.
+3. Motor battery switch OFF, power bank ON, robot on USB. Checks and test runs send stop
+   commands and no other drive command. Do not use the wheels-up test for a swap.
 4. Camera swap: set the new camera URL and match the old resolution and quality.
 5. Network swap: join the laptop and camera from their Wi-Fi menus, run stage A, save the network
    on the robot with the tool's robot Wi-Fi settings, then run stage B.

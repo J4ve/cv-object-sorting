@@ -5,8 +5,9 @@ time, and records which parts were in use. It is a tool for the robot work plann
 project and is not part of the Midterm deliverable.
 
 It runs on Windows 10 or 11 with Windows PowerShell 5.1, installs nothing and needs no Internet.
-It sends stop commands and no other drive command: the only requests to the robot are
-`GET /cmd?d=S&s=0` (stop), `GET /` and `GET /health`, so nothing it sends can move the motors.
+Test runs and checks send stop commands and no other drive command: their only requests to the
+robot are `GET /cmd?d=S&s=0` (stop), `GET /` and `GET /health`, so nothing they send can move the
+motors. The [wheels-up test](#wheels-up-test-the-wheels-spin) is the one mode that does.
 
 ## Start
 
@@ -18,6 +19,8 @@ It sends stop commands and no other drive command: the only requests to the robo
    - **Check (C):** a 10-minute stage A or stage B log.
    - **Test run (T):** 30 s of stop commands alone, then 120 s of video plus stop commands, with a
      live view and a flashing window that the camera films.
+   - **Wheels-up test (W):** spins the wheels. Read [its section](#wheels-up-test-the-wheels-spin)
+     first.
    - **Robot Wi-Fi settings (R):** save the network the robot should join, over USB.
    - **Compare (M):** two test runs side by side, or all full-length runs grouped by network label.
 
@@ -112,6 +115,37 @@ laptop's own Wi-Fi connectivity, which shows whether it was sharing an Internet 
 Stage A and B checks expect the laptop to be joined to a network, so they do not apply to this
 setup.
 
+## Wheels-up test (the wheels spin)
+
+**Warning: this mode drives the motors.** Run it only with all four wheels raised clear of the
+surface, someone's hand on the motor battery switch, and the robot's control page closed on every
+device. Keep hands, cables and clothing away from the wheels. Switch the motor battery OFF when
+the test ends.
+
+The tool reads the robot's address as a test run does, warns that the wheels will spin, and asks
+for a yes to each of these: all four wheels raised, a hand on the motor battery switch, the
+control page closed everywhere, and the battery switch ON. Then you type `WHEELS UP`, in
+capitals. Any other answer sends nothing. It then does this, once:
+
+<table>
+<tr><th>Step</th><th>What the tool sends</th><th>What the wheels should do</th></tr>
+<tr><td>Ready check</td><td>One stop, which must be answered within 1.5 s, or the test ends</td><td>Stay still</td></tr>
+<tr><td>Stop test</td><td>Forward (<code>GET /cmd?d=F&amp;s=150</code>) every 100 ms for 1 s, then a stop, then nothing for 3 s</td><td>Spin, then stop at once</td></tr>
+<tr><td>Watchdog test</td><td>Forward every 100 ms for 1 s, then nothing for 3 s, then a stop as a backup</td><td>Spin, then stop by themselves within about 1 s, with the red LED blinking fast</td></tr>
+</table>
+
+**To stop early, press any key** in the tool's window. It sends a stop at once and ends the test.
+Keep that window in front, because keys typed elsewhere do not reach it. The tool also sends a
+stop when it ends for any other reason it can see, such as Ctrl+C, Ctrl+Break, closing the window
+or an error. If the laptop loses power or the network drops, no stop can arrive: the firmware's
+600 ms watchdog is then what stops the motors, and the battery switch is the backup.
+
+Forward, the speed 150 and the durations cannot be changed. The mode needs a keyboard, so it
+refuses to run with piped input. At the end it asks whether the wheels stopped as expected and
+whether the motor battery is now OFF, and writes `results/wheels-up-<time>/`:
+`summary.txt` (your answers, and each stop's send and reply time) and `commands.csv` (every
+request, with its send and reply time in seconds from the start).
+
 ## Stage A and stage B checks
 
 The laptop records its own Wi-Fi state every 5 s for 10 minutes, and makes one connect to the
@@ -125,7 +159,7 @@ and says so.
 
 ## Results
 
-Each test run or check writes a folder under `results/`, which git ignores.
+Each test run, wheels-up test or check writes a folder under `results/`, which git ignores.
 
 <table>
 <tr><th>File</th><th>Holds</th></tr>
@@ -157,4 +191,4 @@ The options `-RobotOnlySeconds`, `-VideoSeconds` and `-CheckMinutes` shorten a t
 run gets no verdict and does not change the parts record. `-NoUsb` opens no serial port.
 
 The tool's tests run it against stand-ins on this computer (Windows only; the flash window
-appears while they run): `python -m unittest discover -s tests/tool`.
+appears while they run): `python -m unittest discover -s tests/tool`. They contact no robot.

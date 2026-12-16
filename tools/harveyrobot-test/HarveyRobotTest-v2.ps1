@@ -1,7 +1,8 @@
 # HarveyRobot test tool v2. Windows PowerShell 5.1, installs nothing, needs no Internet.
-# The only robot requests are GET /cmd?d=S&s=0 (stop, the test run's default), GET / and
-# GET /health, so nothing here can move the robot. The only USB command that changes anything is
-# the network save typed in "robot Wi-Fi settings".
+# The robot requests are GET /cmd?d=S&s=0 (stop, the test run's default), GET / and GET /health.
+# Only the wheels-up test also sends GET /cmd?d=F&s=150, which spins the wheels, after its
+# warning and typed confirmation. The only USB command that changes anything is the network save
+# typed in "robot Wi-Fi settings".
 # Addresses, ports and part names come from the setup file or are asked for, never built in.
 param(
   [string]$SetupPath = '',
@@ -47,8 +48,10 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 public static class Rules {
-  // The one request that uses /cmd. No setting, address or typed value is ever part of it.
+  // The only two requests that use /cmd. No setting, address or typed value is ever part of them.
   public const string StopPath = "/cmd?d=S&s=0";
+  // Sent by the wheels-up test alone. 150 is the drive loop's speed (src/robot/run.py).
+  public const string ForwardPath = "/cmd?d=F&s=150";
 
   public static string CheckPath(string choice) {
     if (choice == "/" || choice == "/health") return choice;
@@ -56,10 +59,12 @@ public static class Rules {
   }
 
   // A host that held a slash, ? or # would put its own path in front of the chosen one.
-  public static string CheckUrl(string host, string choice) {
+  public static string CheckUrl(string host, string choice) { return Url(host, CheckPath(choice)); }
+
+  public static string Url(string host, string path) {
     if (host == null || !Regex.IsMatch(host, @"\A[A-Za-z0-9][A-Za-z0-9.\-]*(:[0-9]{1,5})?\z"))
       throw new ArgumentException("The robot address must be an IP address or a host name, optionally with :port.");
-    return "http://" + host + CheckPath(choice);
+    return "http://" + host + path;
   }
 
   // Linear interpolation between the two closest ranks, as Excel's PERCENTILE.INC does it.
@@ -233,6 +238,157 @@ public class Checker {
   public void Join() { if (ticker != null) ticker.Join(); }
   public void Stop() { stop = true; Join(); }
   public Reply[] Snapshot() { lock (replies) return replies.ToArray(); }
+}
+
+public class Command { public string Step; public string Path; public double Sent; public double Replied = -1; public string Status = ""; public bool Ok; }
+
+// The stop test and the watchdog test, on their own thread so that printing or a held window
+// cannot delay a stop. Whatever ends the sequence, a stop is the last request the robot gets.
+public class WheelsUp {
+  public const int ForwardMs = 1000, StopWaitMs = 3000, SilentMs = 3000;
+
+  [StructLayout(LayoutKind.Explicit, Size = 20)]
+  struct InputRecord { [FieldOffset(0)] public ushort EventType; [FieldOffset(4)] public int KeyDown; }
+  delegate bool CtrlHandler(uint type);
+  [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
+  [DllImport("kernel32.dll")] static extern bool GetNumberOfConsoleInputEvents(IntPtr input, out uint count);
+  [DllImport("kernel32.dll", EntryPoint = "ReadConsoleInputW")] static extern bool ReadConsoleInput(IntPtr input, out InputRecord record, uint length, out uint read);
+  [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(CtrlHandler handler, bool add);
+
+  readonly string stopUrl, forwardUrl;
+  readonly List<Command> log = new List<Command>();
+  readonly List<Thread> forwards = new List<Thread>();
+  readonly Stopwatch sw = new Stopwatch();
+  Thread th, stopThread;
+  Command lastStop;
+  bool forwardSinceStop;
+  CtrlHandler onClose;
+  volatile bool abort;
+  public volatile bool Done, KeyStopped, StopTestDone, Completed, Unanswered;
+  public volatile string Phase = "", Error = "";
+
+  public WheelsUp(string host) {
+    stopUrl = Rules.Url(host, Rules.StopPath);
+    forwardUrl = Rules.Url(host, Rules.ForwardPath);
+  }
+
+  // True once for any key pressed down, modifier keys and Ctrl+C included, which
+  // Console.KeyAvailable would pass over.
+  public static bool KeyPressed() {
+    IntPtr input = GetStdHandle(-10);
+    bool pressed = false;
+    uint count, read;
+    while (true) {
+      if (!GetNumberOfConsoleInputEvents(input, out count)) throw new InvalidOperationException("the keyboard cannot be read");
+      if (count == 0) return pressed;
+      InputRecord record;
+      if (!ReadConsoleInput(input, out record, 1, out read)) throw new InvalidOperationException("the keyboard cannot be read");
+      if (record.EventType == 1 && record.KeyDown != 0) pressed = true;
+    }
+  }
+
+  public void Start() {
+    // Ctrl+Break and closing the window end the process without running any finally block.
+    onClose = delegate(uint type) { abort = true; th.Join(4000); return false; };
+    th = new Thread(delegate() {
+      try { Run(); }
+      catch (Exception e) { Error = e.Message; }
+      finally {
+        try { EndWithStop(); }
+        finally { Done = true; }
+      }
+    });
+    SetConsoleCtrlHandler(onClose, true);
+    sw.Start();
+    th.Start();
+  }
+
+  public void Stop() {
+    abort = true;
+    if (th != null && th.IsAlive) th.Join();
+    if (onClose != null) SetConsoleCtrlHandler(onClose, false);
+  }
+
+  public Command[] Snapshot() { lock (log) return log.ToArray(); }
+
+  Thread Send(string step, string path, string url, out Command command) {
+    Command c = new Command(); c.Step = step; c.Path = path; c.Sent = sw.Elapsed.TotalSeconds;
+    lock (log) log.Add(c);
+    Thread t = new Thread(delegate() {
+      Reply r = Checker.Once(url);
+      lock (log) {
+        c.Status = r.Status; c.Ok = r.Ok;
+        if (!r.Status.StartsWith("NO REPLY")) c.Replied = c.Sent + r.Ms / 1000.0;
+      }
+    });
+    t.Start();
+    command = c;
+    return t;
+  }
+
+  void SendStop(string step) {
+    stopThread = Send(step, Rules.StopPath, stopUrl, out lastStop);
+    forwardSinceStop = false;
+  }
+
+  bool Aborted() {
+    if (!abort && KeyPressed()) { KeyStopped = true; abort = true; }
+    return abort;
+  }
+
+  // False as soon as a key or the script ends the test.
+  bool WaitUntil(double ms) {
+    while (!Aborted()) {
+      if (sw.Elapsed.TotalMilliseconds >= ms) return true;
+      Thread.Sleep(1);
+    }
+    return false;
+  }
+
+  bool Forward(string step) {
+    double start = sw.Elapsed.TotalMilliseconds;
+    Thread last = null;
+    for (int due = 0; due < ForwardMs; due += Checker.TickMs) {
+      if (!WaitUntil(start + due)) return false;
+      // As in a test run: a tick behind an unfinished request is skipped, never queued.
+      if ((last != null && last.IsAlive) || sw.Elapsed.TotalMilliseconds >= start + due + Checker.TickMs) continue;
+      Command c;
+      forwardSinceStop = true;
+      last = Send(step, Rules.ForwardPath, forwardUrl, out c);
+      forwards.Add(last);
+    }
+    return WaitUntil(start + ForwardMs);
+  }
+
+  void Run() {
+    Phase = "Checking that the robot answers a stop";
+    SendStop("ready");
+    while (stopThread.IsAlive) { if (Aborted()) return; Thread.Sleep(1); }
+    if (!lastStop.Ok) { Unanswered = true; return; }
+
+    Phase = "Stop test: forward for 1 s, then stop. Watch the wheels.";
+    if (!Forward("stop test")) return;
+    SendStop("stop test");
+    if (!WaitUntil(sw.Elapsed.TotalMilliseconds + StopWaitMs)) return;
+    StopTestDone = true;
+
+    Phase = "Watchdog test: forward for 1 s, then nothing is sent. The wheels must stop by themselves; watch the red LED.";
+    if (!Forward("watchdog test")) return;
+    if (!WaitUntil(sw.Elapsed.TotalMilliseconds + SilentMs)) return;
+    SendStop("watchdog test backup");
+    Completed = true;
+  }
+
+  void EndWithStop() {
+    bool needed = abort || Error.Length > 0 || lastStop == null || forwardSinceStop;
+    if (!needed) { stopThread.Join(); needed = !lastStop.Ok; }
+    bool outstanding = forwards.Exists(delegate(Thread t) { return t.IsAlive; });
+    if (needed) SendStop("end");
+    foreach (Thread t in forwards) t.Join();
+    // A forward still on its way could reach the robot after that stop.
+    if (outstanding) SendStop("end, after the last forward");
+    stopThread.Join();
+  }
 }
 
 public class Frame { public double T; public int Bytes; public int Read; public byte[] Jpeg; }
@@ -1094,6 +1250,98 @@ function Invoke-TestRun($s) {
   Say (' Results are in: ' + $runDir)
 }
 
+# ---- wheels-up test ----
+
+function Format-Test($commands, [string]$step, [string]$title) {
+  $forward = @($commands | Where-Object { $_.Step -eq $step -and $_.Path -eq [Rules]::ForwardPath })
+  if (-not $forward.Count) { return "${title}: not run" }
+  "${title}: $($forward.Count) forward sent, $(@($forward | Where-Object { $_.Ok }).Count) answered, the last at $(Num $forward[-1].Sent) s"
+}
+
+function Invoke-WheelsUp($s) {
+  if ([Console]::IsInputRedirected) { throw 'Stopped: the wheels-up test needs a keyboard, so that any key can stop the wheels.' }
+  # The address comes first, so that nothing has to be typed between WHEELS UP and the motion.
+  Need $s @('robot.address_source')
+  $usb = $null
+  try {
+    if ($s['robot.address_source'] -eq 'usb') { $usb = Open-Usb $s }
+    $robotHost = Get-RobotHost $s $usb
+  } finally {
+    if ($usb) { $usb.Close() }
+  }
+  $test = New-Object WheelsUp -ArgumentList $robotHost
+
+  Say ''
+  Write-Host ' WARNING: this test spins the wheels.' -ForegroundColor Yellow
+  $before = @(
+    @{ ask = 'Are all four wheels raised clear of the surface?'; record = 'All four wheels raised' }
+    @{ ask = 'Is your hand on the motor battery switch?'; record = 'Hand on the motor battery switch' }
+    @{ ask = "Is the robot's control page closed on every device?"; record = 'Control page closed everywhere' }
+    @{ ask = 'Is the motor battery switch ON?'; record = 'Motor battery switch ON' }
+  )
+  foreach ($q in $before) {
+    if ((Ask-YesNo $q.ask) -eq 'N') { throw 'Stopped: nothing was sent to the robot.' }
+  }
+  Say ' Any key pressed in this window stops the wheels at once and ends the test. Keep this window in front.'
+  if ((Read-Text '  Type WHEELS UP to start').Trim() -cne 'WHEELS UP') { throw 'Stopped: WHEELS UP was not typed, so nothing was sent to the robot.' }
+
+  $name = 'wheels-up-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+  $dir = Join-Path $ResultsRoot $name
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $after = @()
+  $write = {
+    $commands = @($test.Snapshot())
+    $commands | ForEach-Object {
+      [pscustomobject]@{ step = $_.Step; request = $_.Path; sent_s = (Exact $_.Sent); reply_s = $(if ($_.Replied -ge 0) { Exact $_.Replied } else { '' }); status = $_.Status }
+    } | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $dir 'commands.csv')
+    $outcome = if ($test.Completed) { 'both tests sent' }
+      elseif ($test.KeyStopped) { 'ended by a key press' }
+      elseif ($test.Unanswered) { 'ended, the first stop was not answered' }
+      elseif ($test.Error) { 'ended by an error: ' + $test.Error }
+      else { 'ended early by an error or an interrupt' }
+    $lines = @("HarveyRobot wheels-up test: $outcome", "Run: $name", "Address source: $($s['robot.address_source'])")
+    $lines += 'Before sending: ' + (($before | ForEach-Object { $_.record + ': Y' }) -join ', ') + ', WHEELS UP typed'
+    $lines += Format-Test $commands 'stop test' 'Stop test'
+    $lines += Format-Test $commands 'watchdog test' 'Watchdog test'
+    foreach ($c in @($commands | Where-Object { $_.Path -eq [Rules]::StopPath })) {
+      $reply = if ($c.Replied -ge 0) { "answered $($c.Status) after $([math]::Round(($c.Replied - $c.Sent) * 1000)) ms" } else { $c.Status }
+      $lines += "Stop ($($c.Step)): sent at $(Num $c.Sent) s, $reply"
+    }
+    $lines += $after
+    $lines += 'Times are seconds from the start of the test. Every request is in commands.csv.'
+    $lines | Set-Content -LiteralPath (Join-Path $dir 'summary.txt') -Encoding UTF8
+  }
+
+  try {
+    # Ctrl+C then arrives as a key, which the test answers with a stop.
+    [Console]::TreatControlCAsInput = $true
+    $test.Start()
+    $shown = ''
+    while (-not $test.Done) {
+      if ($test.Phase -cne $shown) { $shown = $test.Phase; Say ('  ' + $shown) }
+      Start-Sleep -Milliseconds 20
+    }
+  } finally {
+    $test.Stop()
+    [Console]::TreatControlCAsInput = $false
+    Write-Host ' Switch the motor battery OFF now.' -ForegroundColor Yellow
+    & $write
+  }
+
+  if ($test.KeyStopped) { Say '  A key was pressed: the stop was sent and the test ended.' }
+  if ($test.Unanswered) { Write-Host '  The robot did not answer the first stop, so no forward was sent.' -ForegroundColor Red }
+  if ($test.Error) { Write-Host ('  The test ended by an error, after a stop was sent: ' + $test.Error) -ForegroundColor Red }
+  # Keys pressed to stop the wheels must not answer the questions.
+  [void][WheelsUp]::KeyPressed()
+  if ($test.StopTestDone) { $after += 'Stopped at once after the stop: ' + (Ask-YesNo 'Stop test: did the wheels stop at once after the stop?') }
+  if ($test.Completed) { $after += 'Stopped by itself within about 1 s, red LED blinking fast: ' + (Ask-YesNo 'Watchdog test: did the wheels stop by themselves within about 1 s, with the red LED blinking fast?') }
+  $off = Ask-YesNo 'Is the motor battery switched OFF now?'
+  if ($off -eq 'N') { Write-Host ' Switch the motor battery OFF before you touch the robot.' -ForegroundColor Yellow }
+  $after += "Motor battery switched OFF at the end: $off"
+  & $write
+  Say (' Results are in: ' + $dir)
+}
+
 # ---- check mode ----
 
 function Invoke-Check($s, [string]$stage) {
@@ -1380,9 +1628,9 @@ while ($true) {
     continue
   }
   Say ''
-  Say '  [C] Check (stage A or B)  [T] Test run  [R] Robot Wi-Fi settings  [M] Compare runs  [S] Setup  [Q] Quit'
+  Say '  [C] Check (stage A or B)  [T] Test run  [W] Wheels-up test (spins the wheels)  [R] Robot Wi-Fi settings  [M] Compare runs  [S] Setup  [Q] Quit'
   $k = ''
-  while ('C', 'T', 'R', 'M', 'S', 'Q' -notcontains $k) { $k = Read-Key1 'Choose' }
+  while ('C', 'T', 'W', 'R', 'M', 'S', 'Q' -notcontains $k) { $k = Read-Key1 'Choose' }
   if ($k -eq 'Q') { break }
   if ($k -eq 'S') { continue }
   try {
@@ -1392,6 +1640,7 @@ while ($true) {
       Invoke-Check $setup $stage
     }
     if ($k -eq 'T') { Invoke-TestRun $setup }
+    if ($k -eq 'W') { Invoke-WheelsUp $setup }
     if ($k -eq 'R') { Invoke-RobotWifi $setup }
     if ($k -eq 'M') { Invoke-Compare }
   } catch {
