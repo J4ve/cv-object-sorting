@@ -55,6 +55,9 @@ class Controller:
                 self._drive.send("S", 0)
             except DriveError as error:
                 return self._refuse(str(error))
+            # A policy that remembers what it saw starts over: the robot may have been moved.
+            if hasattr(self._policy, "reset"):
+                self._policy.reset()
             self.state = ARMED
             self._epoch += 1
             self._log.write("arm", self.state)

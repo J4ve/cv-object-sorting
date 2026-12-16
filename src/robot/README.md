@@ -2,8 +2,9 @@
 
 This is shared software for the robot work planned for the Final project. It is not part of
 the Midterm deliverable. It has been run on folders of still photos and against local stand-ins
-only, never with the phone camera or HarveyRobot. No line-following or sorting behavior is
-in it yet: without `--policy` it only ever commands stop.
+only, never with HarveyRobot driving. It holds a Figure-8 line-following policy that has not
+seen the course track, and no sorting behavior yet. Without `--policy` it only ever commands
+stop.
 
 <table>
   <tr><th>File</th><th>Holds</th></tr>
@@ -12,9 +13,12 @@ in it yet: without `--policy` it only ever commands stop.
   <tr><td><code>drive.py</code></td><td>The <code>/cmd</code> adapter for the ESP32, and a no-motion output that only records</td></tr>
   <tr><td><code>events.py</code></td><td>The timestamped decision and event log</td></tr>
   <tr><td><code>run.py</code></td><td>The <code>replay</code> and <code>live</code> commands</td></tr>
+  <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
+  <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
 </table>
 
-It needs Python 3.12 and nothing beyond the standard library.
+It needs Python 3.12. The shared loop uses only the standard library. The Figure-8 policy and
+the overlays also need OpenCV and NumPy (`pip install -r requirements.txt`).
 
 ## Replay recorded frames (no robot, no network)
 
@@ -36,12 +40,64 @@ the robot's own control page on every device before arming.
    address.
 3. Run `python src/robot/run.py live`, then type `arm`. Type `stop`, or just press Enter, to stop.
 
+## Figure-8 line following
+
+```bash
+python src/robot/run.py replay path/to/frames --policy src.robot.figure8:policy --log run.jsonl
+python src/robot/overlay.py run.jsonl path/to/frames path/to/overlays
+python src/robot/run.py live --policy src.robot.figure8:policy
+```
+
+Each frame is read on its own, plus the line's last position and direction. The policy traces
+the line from the bottom of the picture away from the robot, then turns toward the middle of
+the near and far offsets. There is no map and no timed move.
+
+<table>
+  <tr><th>What it sees</th><th>Command</th></tr>
+  <tr><td>A line ahead, or off to one side</td><td>Forward, or a left or right pivot</td></tr>
+  <tr><td>A crossing</td><td>Keeps the direction it arrived with, at the slow speed</td></tr>
+  <tr><td>Two equally likely branches far off</td><td>Slow speed</td></tr>
+  <tr><td>Two equally likely branches close up, or two lines equally close</td><td>Stop</td></tr>
+  <tr><td>No line at the bottom of the view, or too short a stretch</td><td>Stop, then move only after <code>acquire_frames</code> good frames</td></tr>
+  <tr><td>The configured number of crossings passed</td><td>Stop until the next <code>arm</code></td></tr>
+</table>
+
+### Track and finish settings
+
+Copy `figure8.example.json` to `figure8.json` (git ignores it) and set it to the course track.
+The course's line color, width, start and finish rule are not known yet, so the defaults are
+guesses: a white line, and a finish after two crossings (one lap, passing the middle twice).
+
+<table>
+  <tr><th>Setting</th><th>Meaning</th></tr>
+  <tr><td><code>line</code></td><td><code>white</code> (lighter than the floor) or <code>black</code></td></tr>
+  <tr><td><code>rotate</code></td><td>Degrees clockwise (0, 90, 180, 270) that put "ahead" at the top of the picture</td></tr>
+  <tr><td><code>contrast</code></td><td>How much the line must differ from the floor around it, 1 to 255</td></tr>
+  <tr><td><code>min_width_px</code>, <code>max_width_px</code></td><td>Line width in a picture scaled to 320 pixels wide</td></tr>
+  <tr><td><code>near_row</code>, <code>far_row</code></td><td>Heights, as a fraction from the top, where the line is read. Keep <code>near_row</code> above any part of the robot in view.</td></tr>
+  <tr><td><code>turn_on</code>, <code>turn_off</code></td><td>Steering error (0 to 1) that starts and ends a pivot</td></tr>
+  <tr><td><code>slow_speed</code></td><td>Speed at crossings and forks. It must not exceed the profile's <code>speed</code>, or the controller faults. Whether the motors turn at 130 is untested.</td></tr>
+  <tr><td><code>acquire_frames</code></td><td>Good frames in a row before moving</td></tr>
+  <tr><td><code>finish_crossings</code></td><td>Crossings passed before stopping. 0 never stops by itself.</td></tr>
+</table>
+
+### What has and has not been checked
+
+Curves, crossings, a fork and line loss were checked on views cut from photos of other line
+tracks (`tests/robot/frames/`). It has not seen the course track or driven the robot, so it is
+not a claim that the robot can complete the course. Known limits:
+
+- Any thin, straight, high-contrast shape can pass for a line. Keep the floor around the track
+  clear, and check a filmed lap with the overlays before arming.
+- Something of the line's shade touching a faint line can pull the path onto it.
+- A corner sharper than 75 degrees is not followed.
+
 ## Safety rules
 
 <table>
   <tr><th>Rule</th><th>What happens</th></tr>
   <tr><td>Start</td><td>Disarmed. Nothing is sent until <code>arm</code>, <code>stop</code> or <code>quit</code>.</td></tr>
-  <tr><td>Arm</td><td>Needs a fresh picture and a stop command the robot answers.</td></tr>
+  <tr><td>Arm</td><td>Needs a fresh picture and a stop command the robot answers. A policy with a <code>reset()</code> method is reset.</td></tr>
   <tr><td>Lost, stale or frozen video</td><td>A dropped stream, no frame for <code>stale_ms</code>, or the same picture for <code>freeze_ms</code>, is a fault.</td></tr>
   <tr><td>Robot link</td><td>One request at a time. A late, wrong or missing reply is a fault. Nothing is retried or queued.</td></tr>
   <tr><td>Fault</td><td>One stop is sent and the state latches. Recovery is <code>stop</code>, then <code>arm</code>.</td></tr>
