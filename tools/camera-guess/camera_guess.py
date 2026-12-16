@@ -25,7 +25,9 @@ import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_URL = "http://192.168.4.4:4747/video"
+# DroidCam's address on the group's no-internet phone hotspot. The hotspot hands out addresses,
+# so it can change; --ask lets a run type the new one.
+DEFAULT_URL = "http://10.131.59.191:4747/video"
 DEFAULT_OUT = Path(__file__).resolve().parent / "results"
 # The last camera address that gave pictures, offered again by --ask on the next run.
 SAVED_URL = Path(__file__).resolve().parent / "camera-address.txt"

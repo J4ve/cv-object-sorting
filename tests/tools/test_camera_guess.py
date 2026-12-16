@@ -6,6 +6,7 @@ import importlib.util
 import io
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
@@ -51,6 +52,25 @@ class GrabFramesTest(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("PROBLEM: The program failed: OSError: [WinError 6] The handle is invalid", screen.getvalue())
         self.assertIn("Traceback", log)
+
+    def test_enter_alone_reads_the_hotspot_camera(self):
+        # Intent: the captain asked for 10.131.59.191:4747, the camera phone's address on their
+        # hotspot, to be what Enter alone uses when no earlier run saved an address.
+        asked = []
+
+        def note_url(url, *args, **kwargs):
+            asked.append(url)
+            raise camera_guess.CameraError("stopped before reading")
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(camera_guess, "SAVED_URL", Path(out) / "camera-address.txt"), \
+                mock.patch.object(camera_guess, "load_classifier", lambda: SimpleNamespace(class_names=["Cardboard"])), \
+                mock.patch.object(camera_guess, "grab_frames", note_url), \
+                mock.patch("sys.stdin", io.StringIO("\n")), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as screen:
+            camera_guess.main(["--ask", "--out", out, "--no-open"])
+        self.assertIn("Press Enter alone to use 10.131.59.191:4747: ", screen.getvalue())
+        self.assertEqual(asked, ["http://10.131.59.191:4747/video"])
 
     def test_refuses_the_robot_board(self):
         # Intent: the tool reads the camera only and never contacts the ESP32 robot board,

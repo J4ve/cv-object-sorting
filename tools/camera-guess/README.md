@@ -32,8 +32,8 @@ Inside a clone with a `.venv` set up from `requirements.txt`, the tool also runs
    data off, or the robot's own HarveyRobot Wi-Fi.
 2. Open DroidCam on the phone and close any other window showing the camera.
 3. Double-click the launcher. It asks for the IP address DroidCam shows; Enter alone reuses the
-   last address that gave pictures, or `192.168.4.4` (the phone's address on HarveyRobot Wi-Fi)
-   the first time.
+   last address that gave pictures, or `10.131.59.191` (the camera phone's address on the
+   group's phone hotspot) the first time.
 
 It loads the model, reads 5 frames from `http://<address>:4747/video`, one per second, prints
 each frame's top guess and confidence, and opens a page with each frame and its guess. Run
@@ -41,7 +41,7 @@ without the launcher, `python tools/camera-guess/camera_guess.py` reads `--url` 
 
 <table>
 <tr><th>Option</th><th>Default</th><th>Meaning</th></tr>
-<tr><td><code>--url</code></td><td><code>http://192.168.4.4:4747/video</code></td><td>The camera's MJPEG stream</td></tr>
+<tr><td><code>--url</code></td><td><code>http://10.131.59.191:4747/video</code></td><td>The camera's MJPEG stream</td></tr>
 <tr><td><code>--ask</code></td><td>off (the launcher turns it on)</td><td>Ask for the camera's IP address first, offering the last one that worked, kept in <code>camera-address.txt</code></td></tr>
 <tr><td><code>--frames</code></td><td>5</td><td>How many frames to keep</td></tr>
 <tr><td><code>--every</code></td><td>1</td><td>Seconds between kept frames</td></tr>
