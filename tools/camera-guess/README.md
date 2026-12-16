@@ -54,8 +54,10 @@ The model always answers with one of its five classes, even when a frame shows n
 ## Results
 
 Each run writes a folder named by its date and time under `results/`, which git ignores. It
-always holds `run-log.txt`, the run's screen text; a run that got pictures adds `frame-1.jpg` to
-`frame-5.jpg` and `guesses.html`. The frames show whatever the camera saw.
+always holds `run-log.txt`, the run's screen text plus the details of any failure; a run that
+got pictures adds `frame-1.jpg` to `frame-5.jpg` and `guesses.html`. The frames show whatever the
+camera saw. The launcher sends TensorFlow's start-up notices to `results/last-run-messages.txt`
+instead of the window, and every failure prints a line starting with `PROBLEM:`.
 
 ## Test
 
@@ -64,8 +66,8 @@ python -m unittest tests.tools.test_camera_guess
 ```
 
 Serves real sample pictures as a stand-in camera stream on this computer and checks that each
-frame arrives whole, that a typed camera address becomes its stream address, and that the robot
-board's motor route is refused. It needs no TensorFlow.
+frame arrives whole, that a typed camera address becomes its stream address with or without its
+port, that any failure prints a PROBLEM line, and that the robot board's motor route is refused. It needs no TensorFlow.
 For a run by hand without the phone, start the stand-in with
 `python -m tests.tools.standin_camera <folder of .jpg files> --port 4747` and run the tool with
 `--url http://127.0.0.1:4747/video`.
