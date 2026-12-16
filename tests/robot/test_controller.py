@@ -1,0 +1,172 @@
+"""Intent (the task's goal for the shared controller): start disarmed, gate motion behind one
+authority, never act on stale or frozen video, latch faults, re-arm only on purpose."""
+import io
+import json
+import unittest
+
+from standins import PHOTOS
+
+from src.robot.camera import LatestFrame
+from src.robot.controller import Controller, Decision
+from src.robot.drive import DriveError, NoMotionDrive
+from src.robot.events import EventLog
+
+
+class Rig:
+    def __init__(self):
+        self.now = 100.0
+        self.camera = LatestFrame()
+        self.drive = NoMotionDrive()
+        self.stream = io.StringIO()
+        self.frames = 0
+        self.policy = lambda frame: Decision("F", "test drive")
+        log = EventLog(self.stream, lambda: self.now, "recording")
+        self.controller = Controller(self.camera, self.drive, lambda f: self.policy(f), log,
+                                     lambda: self.now, speed=150, stale_s=0.5, freeze_s=1.0)
+
+    def see(self):
+        self.camera.put(PHOTOS[self.frames % len(PHOTOS)], self.now)
+        self.frames += 1
+
+    def armed(self):
+        self.see()
+        assert self.controller.arm() == (True, "armed")
+        self.drive.sent.clear()
+        return self
+
+    def events(self):
+        return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+
+
+class Arming(unittest.TestCase):
+    def test_starts_disarmed_and_sends_nothing(self):
+        rig = Rig()
+        rig.see()
+        rig.controller.step()
+        self.assertEqual(rig.controller.state, "disarmed")
+        self.assertEqual(rig.drive.sent, [])
+
+    def test_arm_refused_without_a_fresh_picture(self):
+        rig = Rig()
+        self.assertEqual(rig.controller.arm(), (False, "no video yet"))
+        rig.see()
+        rig.now += 0.6
+        self.assertEqual(rig.controller.arm(), (False, "video stale"))
+        self.assertEqual(rig.drive.sent, [])
+
+    def test_arm_refused_when_the_robot_does_not_answer_a_stop(self):
+        rig = Rig()
+        rig.see()
+
+        def refuse(command, speed):
+            raise DriveError("no reply from the robot")
+
+        rig.drive.send = refuse
+        self.assertEqual(rig.controller.arm(), (False, "no reply from the robot"))
+        self.assertEqual(rig.controller.state, "disarmed")
+
+
+class Driving(unittest.TestCase):
+    def test_fresh_frame_drives_and_is_logged_with_its_age(self):
+        rig = Rig().armed()
+        rig.now += 0.2
+        rig.controller.step()
+        self.assertEqual(rig.drive.sent, [("F", 150)])
+        line = rig.events()[-1]
+        self.assertEqual((line["event"], line["command"], line["speed"], line["frame_id"],
+                          line["frame_age_ms"], line["reason"], line["t_s"], line["clock"]),
+                         ("command", "F", 150, 1, 200, "test drive", 100.2, "recording"))
+
+    def test_what_the_policy_saw_is_logged_with_its_command(self):
+        rig = Rig().armed()
+        seen = {"line_offset": -0.25, "box": [12, 40, 96, 80]}
+        rig.policy = lambda frame: Decision("L", "line left", observed=seen)
+        rig.controller.step()
+        self.assertEqual(rig.events()[-1]["observed"], {"line_offset": -0.25, "box": [12, 40, 96, 80]})
+
+    def test_an_observation_that_cannot_be_logged_faults_before_any_drive(self):
+        for observed in ([1, 2], {"offset": float("nan")}, {"frame": b"jpeg"}):
+            rig = Rig().armed()
+            rig.policy = lambda frame: Decision("F", "bad", observed=observed)
+            rig.controller.step()
+            self.assertEqual(rig.controller.state, "fault", observed)
+            self.assertEqual(rig.drive.sent, [("S", 0)], observed)
+
+    def test_stale_video_stops_once_and_stays_latched_until_stop_then_arm(self):
+        rig = Rig().armed()
+        rig.now += 0.6
+        rig.controller.step()
+        self.assertEqual((rig.controller.state, rig.controller.fault_reason), ("fault", "video stale"))
+        for _ in range(3):
+            rig.see()
+            rig.controller.step()
+        self.assertEqual(rig.drive.sent, [("S", 0)])
+        self.assertEqual(rig.controller.arm(), (False, "fault: stop first"))
+        rig.controller.stop()
+        self.assertEqual(rig.controller.arm(), (True, "armed"))
+        rig.controller.step()
+        self.assertEqual(rig.drive.sent[-1], ("F", 150))
+
+    def test_the_same_picture_for_over_a_second_is_a_frozen_fault(self):
+        rig = Rig()
+        rig.camera.put(PHOTOS[0], rig.now)
+        rig.controller.arm()
+        for _ in range(12):
+            rig.now += 0.1
+            rig.camera.put(PHOTOS[0], rig.now)
+            rig.controller.step()
+        self.assertEqual(rig.controller.fault_reason, "video frozen")
+        self.assertEqual(rig.drive.sent[-1], ("S", 0))
+
+    def test_a_decision_made_before_a_stop_is_never_sent(self):
+        rig = Rig().armed()
+
+        def stopped_while_deciding(frame):
+            rig.controller.stop()
+            return Decision("F", "late")
+
+        rig.policy = stopped_while_deciding
+        rig.controller.step()
+        self.assertEqual(rig.drive.sent, [("S", 0)])
+
+    def test_a_frame_that_aged_while_the_policy_ran_does_not_drive(self):
+        rig = Rig().armed()
+
+        def slow(frame):
+            rig.now += 0.6
+            return Decision("F", "slow")
+
+        rig.policy = slow
+        rig.controller.step()
+        self.assertEqual(rig.controller.fault_reason, "video stale")
+        self.assertEqual(rig.drive.sent, [("S", 0)])
+
+    def test_a_broken_policy_faults(self):
+        def crash(frame):
+            raise RuntimeError("vision bug")
+
+        for policy in (crash, lambda f: None, lambda f: Decision("X", "bad"),
+                       lambda f: Decision("F", "too fast", 200), lambda f: Decision("F", "float", 100.0)):
+            rig = Rig().armed()
+            rig.policy = policy
+            rig.controller.step()
+            self.assertEqual(rig.controller.state, "fault")
+            self.assertEqual(rig.drive.sent, [("S", 0)])
+
+    def test_a_failed_send_faults_without_retrying_the_command(self):
+        rig = Rig().armed()
+        attempts = []
+
+        def fail(command, speed):
+            attempts.append(command)
+            raise DriveError("no reply from the robot")
+
+        rig.drive.send = fail
+        rig.controller.step()
+        rig.controller.step()
+        self.assertEqual(attempts, ["F", "S"])
+        self.assertEqual(rig.controller.state, "fault")
+
+
+if __name__ == "__main__":
+    unittest.main()

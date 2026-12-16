@@ -1,0 +1,112 @@
+"""Local stand-ins for the phone camera and the ESP32, on loopback sockets.
+
+The robot's replies follow firmware/HarveyRobot (200 "OK" on /cmd). The camera sends
+the repository's real sample photos as multipart MJPEG, the form phone camera apps use.
+"""
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+PHOTOS = [p.read_bytes() for p in sorted((REPO / "src" / "vision" / "samples").glob("*.jpg"))]
+
+
+class _Server:
+    def __init__(self, handler):
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.http.daemon_threads = True
+        self.http.owner = self
+        self.port = self.http.server_address[1]
+        threading.Thread(target=self.http.serve_forever, args=(0.05,), daemon=True).start()
+
+    def close(self):
+        self.http.shutdown()
+        self.http.server_close()
+
+
+class _RobotHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        robot = self.server.owner
+        robot.requests.append((time.monotonic(), self.path))
+        robot.connection_headers.append(self.headers.get("Connection"))
+        mode = robot.mode
+        try:
+            if mode == "hang":
+                time.sleep(1.0)
+            if mode == "wrong":
+                self.send_response(404)
+                self.send_header("Content-Length", "9")
+                self.end_headers()
+                self.wfile.write(b"Not found")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "2")
+            if mode == "trickle":
+                # A header line every 0.15 s: each read beats the socket timeout, the
+                # whole reply takes 1.5 s, so only a total deadline cuts it short.
+                for i in range(10):
+                    self.flush_headers()
+                    time.sleep(0.15)
+                    self.send_header("X-Slow", str(i))
+            self.end_headers()
+            self.wfile.write(b"OK")
+        except OSError:
+            pass  # the client gave up, which these modes exist to provoke
+
+    def log_message(self, *args):
+        pass
+
+
+class RobotStandIn(_Server):
+    def __init__(self):
+        self.requests = []
+        self.connection_headers = []
+        self.mode = "ok"
+        super().__init__(_RobotHandler)
+
+    def paths(self):
+        return [path for _, path in self.requests]
+
+
+class _CameraHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        camera = self.server.owner
+        if camera.mode == "down":
+            self.send_error(503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.end_headers()
+        sent = 0
+        try:
+            while camera.mode != "down" and not camera.closed:
+                if camera.mode != "pause":
+                    jpeg = PHOTOS[0] if camera.mode == "frozen" else PHOTOS[sent % len(PHOTOS)]
+                    sent += 1
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n")
+                    self.wfile.flush()
+                time.sleep(0.05)
+        except OSError:
+            pass
+
+    def log_message(self, *args):
+        pass
+
+
+class CameraStandIn(_Server):
+    """mode: play, pause (connection open, no frames), frozen (one picture over and over), down."""
+
+    def __init__(self):
+        self.mode = "play"
+        self.closed = False
+        super().__init__(_CameraHandler)
+        self.url = "http://127.0.0.1:%d/video" % self.port
+
+    def close(self):
+        self.closed = True
+        super().close()

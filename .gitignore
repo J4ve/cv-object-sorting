@@ -45,3 +45,7 @@ firmware/HarveyRobot/secrets.h
 
 # Local run results of the robot test tool
 tools/harveyrobot-test/results/
+
+# Local robot connection profile and run logs (see src/robot/README.md)
+src/robot/profile.json
+src/robot/logs/
