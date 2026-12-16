@@ -59,7 +59,7 @@ the near and far offsets. There is no map and no timed move.
   <tr><td>Two equally likely branches far off</td><td>Slow speed</td></tr>
   <tr><td>Two equally likely branches close up, or two lines equally close</td><td>Stop</td></tr>
   <tr><td>No line at the bottom of the view, or too short a stretch</td><td>Stop, then move only after <code>acquire_frames</code> good frames. After a stop, the line is looked for only near where it was last seen: a line elsewhere needs <code>stop</code>, then <code>arm</code></td></tr>
-  <tr><td>The configured number of crossings passed</td><td>Stop until the next <code>arm</code></td></tr>
+  <tr><td>The configured number of crossings passed (each counts once it has left the view; after the first, it must have been seen ahead before it came close)</td><td>Stop until the next <code>arm</code></td></tr>
 </table>
 
 ### Track and finish settings

@@ -272,6 +272,7 @@ class Figure8Policy:
         self._turning = "F"
         self._junction_frames = 0
         self._clear_frames = 0
+        self._came_from_afar = True     # the robot may be armed with the first crossing already near
         self.crossings = 0
 
     def __call__(self, frame):
@@ -335,16 +336,23 @@ class Figure8Policy:
         return Decision("S", why, observed=seen)
 
     def _count_crossing(self, junction, height):
-        """A crossing counts once: seen low in the view, then gone for three frames."""
+        """A crossing counts once: seen low in the view, then gone for three frames.
+
+        The next count needs a crossing seen farther up first, so one that drops out of sight
+        for a moment while still under the robot is not counted again.
+        """
         if junction is not None:
             self._clear_frames = 0
-            if junction[1] >= 0.55 * height:
+            if junction[1] < 0.55 * height:
+                self._came_from_afar = True
+            elif self._came_from_afar:
                 self._junction_frames += 1
         elif self._junction_frames:
             self._clear_frames += 1
             if self._clear_frames >= 3:
                 if self._junction_frames >= 2:
                     self.crossings += 1
+                    self._came_from_afar = False
                 self._junction_frames = self._clear_frames = 0
 
 

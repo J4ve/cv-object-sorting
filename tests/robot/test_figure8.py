@@ -113,6 +113,16 @@ class Crossing(unittest.TestCase):
                                      ("S", "finished: 1 crossings passed"))
 
 
+    def test_a_crossing_lost_for_a_moment_under_the_robot_is_not_counted_again(self):
+        # Sampled this finely, detection drops out for a few frames while the crossing is near.
+        for name, poses in (("up", self.UP), ("down", self.DOWN)):
+            for count in (60, 200):
+                with self.subTest(name, frames=count):
+                    policy = Figure8Policy(PEN_SETTINGS)
+                    decide(policy, [pen_view(*pose) for pose in along(poses, count)])
+                    self.assertEqual(policy.crossings, 1)
+
+
 class Ambiguity(unittest.TestCase):
     def test_a_fork_slows_the_robot_far_off_and_stops_it_close_up(self):
         # Toward a T: no branch continues the way the robot came.
