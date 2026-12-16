@@ -200,6 +200,14 @@ class Recorded(unittest.TestCase):
             drawn = cv2.imread(str(out / "00006.jpg"))[y * overlay.SCALE, x * overlay.SCALE]
             self.assertGreater(int(drawn[1]), 150)
             self.assertLess(int(drawn[2]), 100)
+            # Below the text banner, each overlay is its own frame, not the other pose.
+            def difference(picture, frame):
+                saved = cv2.imread(str(out / ("%05d.jpg" % picture)))
+                raw = cv2.imread(str(frames / ("%d.jpg" % frame)))
+                raw = cv2.resize(raw, (saved.shape[1], saved.shape[0]))
+                return cv2.absdiff(saved, raw)[80:].mean()
+            self.assertLess(difference(1, 0), difference(1, 5))
+            self.assertLess(difference(6, 5), difference(6, 0))
 
 
 class Settings(unittest.TestCase):
