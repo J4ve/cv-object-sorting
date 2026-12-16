@@ -3,7 +3,10 @@
 Run from the repository root: python -m unittest tests.tools.test_camera_guess
 """
 import importlib.util
+import io
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from tests.tools.standin_camera import StandinCamera
@@ -27,12 +30,27 @@ class GrabFramesTest(unittest.TestCase):
         self.assertEqual([jpeg for _, jpeg in frames], pictures[:3])
 
     def test_turns_the_address_droidcam_shows_into_its_stream(self):
-        # Intent: on the no-internet hotspot the camera has its own address, which the launcher
-        # asks for; a person may type it as DroidCam shows it, with or without the port.
-        for typed in ("192.168.43.12", "192.168.43.12:4747", " http://192.168.43.12:4747/video "):
+        # Intent: the launcher asks for the address DroidCam shows and accepts it with or
+        # without the port. The address is the one typed in a real run on the phone hotspot.
+        for typed in ("10.131.59.191", "10.131.59.191:4747", " http://10.131.59.191:4747/video "):
             self.assertEqual(
-                camera_guess.camera_url_from_address(typed), "http://192.168.43.12:4747/video"
+                camera_guess.camera_url_from_address(typed), "http://10.131.59.191:4747/video"
             )
+
+    def test_any_failure_prints_a_problem_line(self):
+        # Intent: a run that fails for any reason says PROBLEM on the screen instead of closing
+        # silently, as one did when the model loading step raised OSError in a console window.
+        def failing_load():
+            raise OSError("[WinError 6] The handle is invalid")
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(camera_guess, "load_classifier", failing_load), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as screen:
+            code = camera_guess.main(["--url", "http://127.0.0.1:4747/video", "--out", out, "--no-open"])
+            log = next(Path(out).glob("*/run-log.txt")).read_text(encoding="utf-8")
+        self.assertNotEqual(code, 0)
+        self.assertIn("PROBLEM: The program failed: OSError: [WinError 6] The handle is invalid", screen.getvalue())
+        self.assertIn("Traceback", log)
 
     def test_refuses_the_robot_board(self):
         # Intent: the tool reads the camera only and never contacts the ESP32 robot board,

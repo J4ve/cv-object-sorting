@@ -14,10 +14,10 @@ import argparse
 import datetime
 import html
 import io
-import os
 import socket
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,15 +57,19 @@ def check_camera_url(url: str) -> None:
 
 
 def camera_url_from_address(typed: str) -> str:
-    """Turns what a person copies from DroidCam's screen (an IP address, address:port, or a
-    whole http:// address) into the camera's stream URL. DroidCam serves its video at /video,
-    on port 4747 unless its settings say otherwise."""
-    typed = typed.strip()
-    if typed.lower().startswith("http://"):
-        return typed
-    if ":" not in typed:
-        typed = f"{typed}:{DROIDCAM_PORT}"
-    return f"http://{typed}/video"
+    """Turns what a person copies from DroidCam's screen (an IP address, with or without its
+    port, or a whole http:// address) into the camera's stream URL. DroidCam serves its video
+    at /video, on port 4747 unless its settings say otherwise. Raises ValueError for text that
+    is not an address."""
+    text = typed.strip()
+    if not text.lower().startswith("http://"):
+        text = "http://" + text
+    parts = urllib.parse.urlsplit(text)
+    if not parts.hostname:
+        raise ValueError(f"{typed.strip()!r} is not an IP address.")
+    port = parts.port or DROIDCAM_PORT  # .port raises ValueError for a port that is not a number
+    path = parts.path if parts.path not in ("", "/") else "/video"
+    return urllib.parse.urlunsplit(("http", f"{parts.hostname}:{port}", path, parts.query, ""))
 
 
 def _jpeg_end(buf: bytearray, start: int) -> int:
@@ -180,30 +184,10 @@ def grab_frames(url: str, count: int = 5, every_s: float = 1.0, log=print) -> li
 
 
 def load_classifier():
-    """Loads the model with TensorFlow's start-up notices (oneDNN, no GPU on Windows) held off
-    the console, where their WARNING lines would look like a failure, and shows them only if
-    loading fails. TF_CPP_MIN_LOG_LEVEL=2 does not stop them (checked with tensorflow 2.21.0)."""
-    import tempfile
-
     sys.path.insert(0, str(ROOT))
     from src.vision.classifier import WasteClassifier
 
-    sys.stderr.flush()
-    console = os.dup(2)
-    with tempfile.TemporaryFile() as held:
-        os.dup2(held.fileno(), 2)
-        failed = True
-        try:
-            classifier = WasteClassifier()
-            failed = False
-            return classifier
-        finally:
-            sys.stderr.flush()
-            os.dup2(console, 2)
-            os.close(console)
-            if failed:
-                held.seek(0)
-                sys.stderr.write(held.read().decode("utf-8", "replace"))
+    return WasteClassifier()
 
 
 def classify(frames: list, classifier) -> list:
@@ -288,17 +272,20 @@ def ask_for_url(default_url: str, log: RunLog) -> str:
     shown = urllib.parse.urlsplit(default_url).netloc
     log.say("Type the IP address DroidCam shows on the phone, then press Enter.")
     prompt = f"Press Enter alone to use {shown}: "
-    typed = input(prompt).strip()
+    # Not input(prompt): in a console window input() writes its prompt to stderr, which the
+    # launcher sends to a file, so the prompt would never show.
+    print(prompt, end="", flush=True)
+    typed = sys.stdin.readline().strip()
     log.keep(prompt + typed)
     return camera_url_from_address(typed) if typed else default_url
 
 
 def run(args, run_dir: Path, log: RunLog) -> int:
     url = args.url
-    if args.ask:
-        saved = SAVED_URL.read_text(encoding="utf-8").strip() if SAVED_URL.exists() else ""
-        url = ask_for_url(saved or args.url, log)
     try:
+        if args.ask:
+            saved = SAVED_URL.read_text(encoding="utf-8").strip() if SAVED_URL.exists() else ""
+            url = ask_for_url(saved or args.url, log)
         check_camera_url(url)
     except ValueError as e:
         log.say(f"STOPPED: {e}")
@@ -352,6 +339,13 @@ def main(argv=None) -> int:
     log = RunLog()
     try:
         return run(args, run_dir, log)
+    except Exception as e:
+        log.say()
+        log.say(f"PROBLEM: The program failed: {type(e).__name__}: {e}")
+        log.say("No pictures were saved. The details are in run-log.txt in the folder below.")
+        log.say(str(run_dir))
+        log.keep(traceback.format_exc())
+        return 3
     finally:
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "run-log.txt").write_text("\n".join(log.lines) + "\n", encoding="utf-8")
