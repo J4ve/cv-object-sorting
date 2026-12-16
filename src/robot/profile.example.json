@@ -1,0 +1,10 @@
+{
+  "camera_url": "http://<phone address>:4747/video",
+  "robot_address": "harveyrobot.local",
+  "robot_port": 80,
+  "speed": 150,
+  "stale_ms": 500,
+  "freeze_ms": 1000,
+  "command_timeout_ms": 300,
+  "tick_ms": 100
+}

@@ -1,0 +1,138 @@
+"""The one authority over the drive output.
+
+States: disarmed (the start, sends nothing), armed (the policy's decisions drive), fault
+(latched: one stop, then nothing). Leaving fault takes stop() and then arm(), both by
+the operator. Nothing re-arms by itself, so a returning camera or network never moves
+the robot.
+"""
+import threading
+from dataclasses import dataclass
+
+from drive import COMMANDS, DriveError
+
+DISARMED, ARMED, FAULT = "disarmed", "armed", "fault"
+
+
+@dataclass(frozen=True)
+class Decision:
+    command: str
+    reason: str
+    speed: int = None  # None: the profile's speed. Never above it.
+
+
+def hold_still(frame):
+    """The default policy. Mission policies replace it."""
+    return Decision("S", "no mission policy")
+
+
+class Controller:
+    def __init__(self, camera, drive, policy, log, clock, speed, stale_s, freeze_s):
+        self._camera = camera
+        self._drive = drive
+        self._policy = policy
+        self._log = log
+        self._clock = clock
+        self._speed = speed
+        self._stale = stale_s
+        self._freeze = freeze_s
+        # Held around every state change and every send, so no command can follow a stop.
+        self._lock = threading.RLock()
+        self._epoch = 0  # a decision made before a stop or fault must not be sent after it
+        self.state = DISARMED
+        self.fault_reason = None
+
+    def arm(self):
+        """(True, "armed") or (False, why not). Needs a fresh picture and a stop the robot answers."""
+        with self._lock:
+            if self.state != DISARMED:
+                return self._refuse("%s: stop first" % self.state)
+            problem = self._video_problem(self._camera.latest())
+            if problem:
+                return self._refuse(problem)
+            try:
+                self._drive.send("S", 0)
+            except DriveError as error:
+                return self._refuse(str(error))
+            self.state = ARMED
+            self._epoch += 1
+            self._log.write("arm", self.state)
+            return True, "armed"
+
+    def stop(self, reason="operator stop"):
+        """Always allowed: sends a stop and disarms. True if the stop was acknowledged."""
+        with self._lock:
+            self._epoch += 1
+            self.state = DISARMED
+            self.fault_reason = None
+            result = self._send_stop()
+            self._log.write("stop", self.state, reason=reason, result=result)
+            return result == "ok"
+
+    def fault(self, reason):
+        with self._lock:
+            if self.state != ARMED:
+                return
+            self._epoch += 1
+            self.state = FAULT
+            self.fault_reason = reason
+            self._log.write("fault", self.state, reason=reason, result=self._send_stop())
+
+    def step(self):
+        """One control tick: newest frame, one decision, at most one command."""
+        with self._lock:
+            if self.state != ARMED:
+                return
+            epoch = self._epoch
+        frame = self._camera.latest()
+        problem = self._video_problem(frame)
+        if problem:
+            return self.fault(problem)
+        try:
+            # Outside the lock: a slow policy must not delay a stop.
+            decision = self._policy(frame)
+            speed = self._speed if decision.speed is None else decision.speed
+            command, reason = decision.command, str(decision.reason)
+            if command not in COMMANDS or type(speed) is not int or not 0 <= speed <= self._speed:
+                return self.fault("policy returned an invalid decision")
+        except Exception as error:  # any policy bug must stop the robot, whatever it raises
+            return self.fault("policy failed: %s" % type(error).__name__)
+        with self._lock:
+            if self._epoch != epoch:
+                return
+            # The policy took time, so the frame behind its decision is checked again.
+            problem = self._video_problem(frame)
+            if problem:
+                return self.fault(problem)
+            if command == "S":
+                speed = 0
+            began = self._clock()
+            try:
+                self._drive.send(command, speed)
+            except DriveError as error:
+                return self.fault(str(error))
+            self._log.write("command", self.state, command=command, speed=speed, reason=reason,
+                            frame_id=frame.seq, frame_t_s=round(frame.t, 4),
+                            frame_age_ms=round((began - frame.t) * 1000),
+                            result="sent" if self._drive.moves_robot else "not sent: no-motion replay",
+                            latency_ms=round((self._clock() - began) * 1000))
+
+    def _video_problem(self, frame):
+        if frame is None:
+            return "no video yet"
+        now = self._clock()
+        if now - frame.t > self._stale:
+            return "video stale"
+        if now - frame.unchanged_since > self._freeze:
+            return "video frozen"
+        return None
+
+    def _refuse(self, why):
+        self._log.write("arm_refused", self.state, reason=why)
+        return False, why
+
+    def _send_stop(self):
+        try:
+            self._drive.send("S", 0)
+        except DriveError as error:
+            return str(error)
+        return "ok"
