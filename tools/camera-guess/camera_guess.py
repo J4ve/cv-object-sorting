@@ -8,7 +8,7 @@ and confidence, which it then opens.
 It contacts only the camera address it is given and needs no Internet. It never talks to the
 robot board: it refuses the board's hotspot address and the board's /cmd motor route.
 
-Run: python tools/camera-guess/camera_guess.py [--url URL] [--frames N] [--every SECONDS]
+Run: python tools/camera-guess/camera_guess.py [--ask | --url URL] [--frames N] [--every SECONDS]
 """
 import argparse
 import datetime
@@ -27,6 +27,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_URL = "http://192.168.4.4:4747/video"
 DEFAULT_OUT = Path(__file__).resolve().parent / "results"
+# The last camera address that gave pictures, offered again by --ask on the next run.
+SAVED_URL = Path(__file__).resolve().parent / "camera-address.txt"
+DROIDCAM_PORT = 4747
 # The ESP32 robot board's own address on its HarveyRobot hotspot.
 ROBOT_BOARD_HOST = "192.168.4.1"
 CONNECT_TIMEOUT_S = 5.0  # also the longest silence tolerated mid-stream
@@ -51,6 +54,18 @@ def check_camera_url(url: str) -> None:
         raise ValueError(
             f"{url} is the robot board, not the camera. This tool only reads the camera."
         )
+
+
+def camera_url_from_address(typed: str) -> str:
+    """Turns what a person copies from DroidCam's screen (an IP address, address:port, or a
+    whole http:// address) into the camera's stream URL. DroidCam serves its video at /video,
+    on port 4747 unless its settings say otherwise."""
+    typed = typed.strip()
+    if typed.lower().startswith("http://"):
+        return typed
+    if ":" not in typed:
+        typed = f"{typed}:{DROIDCAM_PORT}"
+    return f"http://{typed}/video"
 
 
 def _jpeg_end(buf: bytearray, start: int) -> int:
@@ -254,50 +269,92 @@ them.</p>
     return page_path
 
 
+class RunLog:
+    """Prints each line and keeps it, so a run's screen text can be read after the window is
+    closed."""
+
+    def __init__(self):
+        self.lines = []
+
+    def say(self, text: str = "") -> None:
+        print(text, flush=True)
+        self.lines.append(text)
+
+    def keep(self, text: str) -> None:
+        self.lines.append(text)
+
+
+def ask_for_url(default_url: str, log: RunLog) -> str:
+    shown = urllib.parse.urlsplit(default_url).netloc
+    log.say("Type the IP address DroidCam shows on the phone, then press Enter.")
+    prompt = f"Press Enter alone to use {shown}: "
+    typed = input(prompt).strip()
+    log.keep(prompt + typed)
+    return camera_url_from_address(typed) if typed else default_url
+
+
+def run(args, run_dir: Path, log: RunLog) -> int:
+    url = args.url
+    if args.ask:
+        saved = SAVED_URL.read_text(encoding="utf-8").strip() if SAVED_URL.exists() else ""
+        url = ask_for_url(saved or args.url, log)
+    try:
+        check_camera_url(url)
+    except ValueError as e:
+        log.say(f"STOPPED: {e}")
+        return 2
+
+    log.say("Loading the five-class model. This takes up to half a minute...")
+    classifier = load_classifier()
+    log.say(f"Model ready: {', '.join(classifier.class_names)}.")
+
+    log.say(f"Reading {args.frames} frames from {url}, one every {args.every:g} s...")
+    try:
+        frames = grab_frames(url, args.frames, args.every, log=log.say)
+    except CameraError as e:
+        log.say()
+        log.say(f"PROBLEM: {e}")
+        log.say("Check that the laptop and the camera phone are on the same Wi-Fi, that DroidCam")
+        log.say("is open on the phone and shows that address, and that no other window (a")
+        log.say("browser tab, the HarveyRobotTest live view) is showing the camera.")
+        log.say("No pictures were saved. Run this again once that is fixed.")
+        return 1
+    if args.ask:
+        SAVED_URL.write_text(url + "\n", encoding="utf-8")
+
+    results = classify(frames, classifier)
+    log.say()
+    log.say("Top guess per frame:")
+    for i, r in enumerate(results, start=1):
+        log.say(f"  Frame {i} at {r['seconds']:4.1f} s:  {r['label']:<9}  {r['confidence'] * 100:5.1f}%")
+
+    page = write_page(results, url, run_dir)
+    log.say()
+    log.say(f"Saved the frames and this list to {run_dir}")
+    if not args.no_open:
+        webbrowser.open(page.as_uri())
+        log.say("Opened the result page in the browser.")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--url", default=DEFAULT_URL, help=f"camera MJPEG stream (default {DEFAULT_URL})")
+    parser.add_argument("--ask", action="store_true",
+                        help="ask for the camera's IP address first, offering the last one that worked")
     parser.add_argument("--frames", type=int, default=5, help="how many frames to keep (default 5)")
     parser.add_argument("--every", type=float, default=1.0, help="seconds between kept frames (default 1)")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="folder for the result folders")
     parser.add_argument("--no-open", action="store_true", help="write the page without opening it")
     args = parser.parse_args(argv)
 
+    run_dir = args.out / datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    log = RunLog()
     try:
-        check_camera_url(args.url)
-    except ValueError as e:
-        print(f"STOPPED: {e}")
-        return 2
-
-    print("Loading the five-class model. This takes up to half a minute...", flush=True)
-    classifier = load_classifier()
-    print(f"Model ready: {', '.join(classifier.class_names)}.")
-
-    print(f"Reading {args.frames} frames from {args.url}, one every {args.every:g} s...")
-    try:
-        frames = grab_frames(args.url, args.frames, args.every)
-    except CameraError as e:
-        print()
-        print(f"PROBLEM: {e}")
-        print("Check that the laptop is on the HarveyRobot Wi-Fi, that DroidCam is open on the")
-        print("phone, and that no other window (a browser tab, the HarveyRobotTest live view)")
-        print("is showing the camera. Then run this again.")
-        return 1
-
-    results = classify(frames, classifier)
-    print()
-    print("Top guess per frame:")
-    for i, r in enumerate(results, start=1):
-        print(f"  Frame {i} at {r['seconds']:4.1f} s:  {r['label']:<9}  {r['confidence'] * 100:5.1f}%")
-
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    page = write_page(results, args.url, args.out / stamp)
-    print()
-    print(f"Saved the frames and this list to {page.parent}")
-    if not args.no_open:
-        webbrowser.open(page.as_uri())
-        print("Opened the result page in the browser.")
-    return 0
+        return run(args, run_dir, log)
+    finally:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run-log.txt").write_text("\n".join(log.lines) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

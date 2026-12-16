@@ -8,7 +8,8 @@ if not exist "%PY%" (
   echo Set it up first with install.py, see README.md next to this file.
   goto end
 )
-"%PY%" "%~dp0camera_guess.py" %*
+"%PY%" "%~dp0camera_guess.py" --ask %*
 :end
 echo.
-pause
+echo Press any key to close this window.
+pause >nul

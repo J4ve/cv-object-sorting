@@ -54,3 +54,4 @@ src/robot/logs/
 
 # Local run results of the camera guess tool
 tools/camera-guess/results/
+tools/camera-guess/camera-address.txt

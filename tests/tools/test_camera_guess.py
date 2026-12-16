@@ -26,6 +26,14 @@ class GrabFramesTest(unittest.TestCase):
             frames = camera_guess.grab_frames(camera.url, count=3, every_s=0, log=lambda _: None)
         self.assertEqual([jpeg for _, jpeg in frames], pictures[:3])
 
+    def test_turns_the_address_droidcam_shows_into_its_stream(self):
+        # Intent: on the no-internet hotspot the camera has its own address, which the launcher
+        # asks for; a person may type it as DroidCam shows it, with or without the port.
+        for typed in ("192.168.43.12", "192.168.43.12:4747", " http://192.168.43.12:4747/video "):
+            self.assertEqual(
+                camera_guess.camera_url_from_address(typed), "http://192.168.43.12:4747/video"
+            )
+
     def test_refuses_the_robot_board(self):
         # Intent: the tool reads the camera only and never contacts the ESP32 robot board,
         # neither its /cmd motor route nor its hotspot address.
