@@ -1,10 +1,16 @@
 #include <WiFi.h>
 #include <WebServer.h>
+#include <Preferences.h>
+#include <ESPmDNS.h>
 #include "StartBoost.h"
+#include "RobotNet.h"
 
-// Wi-Fi Hotspot Credentials
-const char* AP_SSID = "HarveyRobot";
 #include "secrets.h"  // defines AP_PASS; copy secrets.example.h to secrets.h
+
+// Name of the robot's own hotspot. secrets.h may define another.
+#ifndef AP_SSID
+#define AP_SSID "HarveyRobot"
+#endif
 
 // Confirmed Left & Right L298N Pins
 const int LEFT_EN   = 13;  // White  - ENB
@@ -29,6 +35,17 @@ bool isMoving = false;
 StartBoost boost;
 bool watchdogTripped = false;
 bool blueLedOn = false;
+
+// Saved on the board over USB serial, never in source.
+Preferences prefs;
+String netName;                  // empty: no saved network
+String netPass;
+String robotName;
+bool clientMode = false;         // joined a saved network at boot
+LineReader serialLine;
+String pendingName;              // set network is waiting for its password
+unsigned long lastRetryMs = 0;
+unsigned long lastStatusMs = 0;
 
 const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
@@ -168,8 +185,11 @@ void ledStartupSweep() {
 void updateStatusLEDs() {
   unsigned long now = millis();
 
-  // Green: solid ON when a client is connected to HarveyRobot, slow blink while waiting
-  if (WiFi.softAPgetStationNum() > 0) {
+  // Green: solid ON when joined to the saved network, or when a device is on the
+  // robot's hotspot; slow blink while waiting
+  bool linked = clientMode ? WiFi.status() == WL_CONNECTED
+                           : WiFi.softAPgetStationNum() > 0;
+  if (linked) {
     digitalWrite(LED_GREEN, HIGH);
   } else {
     digitalWrite(LED_GREEN, (now / 600) % 2 == 0 ? HIGH : LOW);
@@ -232,6 +252,149 @@ void driveRobot(char cmd, int spd) {
   }
 }
 
+// The one status line, shared by USB serial and GET /health. Never the password.
+void statusLine(char* out, size_t size) {
+  unsigned long up = millis() / 1000;
+  if (clientMode) {
+    bool joined = WiFi.status() == WL_CONNECTED;
+    snprintf(out, size, "mode=client ip=%s joined=%s rssi=%d uptime=%lus",
+             WiFi.localIP().toString().c_str(), joined ? "yes" : "no",
+             joined ? (int)WiFi.RSSI() : 0, up);
+  } else {
+    snprintf(out, size, "mode=ap ip=%s joined=no stations=%d uptime=%lus",
+             WiFi.softAPIP().toString().c_str(), (int)WiFi.softAPgetStationNum(), up);
+  }
+}
+
+void printStatus() {
+  char line[STATUS_LINE_MAX];
+  statusLine(line, sizeof(line));
+  Serial.println(line);
+  lastStatusMs = millis();
+}
+
+// Joins the saved network, or starts the robot's own hotspot when nothing is
+// saved or the join takes too long. The choice holds until the next restart.
+void startNetwork() {
+  WiFi.persistent(false);  // Preferences holds the only saved copy, so forget means forget
+  clientMode = netName.length() > 0;
+  if (clientMode) {
+    WiFi.setHostname(robotName.c_str());  // the core applies it only if set before mode()
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);  // modem sleep delays incoming commands
+    WiFi.begin(netName.c_str(), netPass.c_str());
+    unsigned long start = millis();
+    while (WiFi.status() != WL_CONNECTED && millis() - start < JOIN_TIMEOUT_MS) {
+      updateStatusLEDs();
+      delay(20);
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+      lastRetryMs = millis();
+      if (MDNS.begin(robotName.c_str())) {
+        Serial.print("Joined. Open: http://");
+        Serial.print(robotName);
+        Serial.println(".local");
+      } else {
+        Serial.println("Joined, but the .local name did not start. Use the IP address.");
+      }
+      return;
+    }
+    clientMode = false;
+    Serial.println("Saved network not joined.");
+  }
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASS);
+  Serial.print("Hotspot ready! Connect to ");
+  Serial.print(AP_SSID);
+  Serial.print(" and open: http://");
+  Serial.println(WiFi.softAPIP());
+}
+
+// Never switches to the hotspot: the laptop and camera stay on the saved network,
+// so the robot has to come back to it. Motors stay stopped until a new /cmd.
+void keepJoined() {
+  if (!clientMode) return;
+  if (WiFi.status() == WL_CONNECTED) {
+    lastRetryMs = millis();
+  } else if (millis() - lastRetryMs >= RETRY_MS) {
+    // The core's own auto-reconnect gives up on some disconnect reasons.
+    lastRetryMs = millis();
+    WiFi.reconnect();
+  }
+}
+
+void restartBoard() {
+  stopMotors();
+  Serial.println("Done. Restarting.");
+  Serial.flush();
+  ESP.restart();
+}
+
+void handleLine(const char* line) {
+  if (pendingName.length() > 0) {
+    // This whole line is the password. It is never printed.
+    String name = pendingName;
+    pendingName = "";
+    if (line[0] == 0) {
+      Serial.println("Cancelled. Nothing changed.");
+    } else if (!validPassword(line)) {
+      Serial.println("Error: the password needs 8 to 63 characters. Nothing changed.");
+    } else if (prefs.putString("ssid", name) == 0 || prefs.putString("pass", line) == 0) {
+      Serial.println("Error: could not save.");
+    } else {
+      restartBoard();
+    }
+  } else if (strncmp(line, "set network ", 12) == 0) {
+    if (!validNetworkName(line + 12)) {
+      Serial.println("Error: the network name needs 1 to 32 bytes.");
+    } else {
+      pendingName = line + 12;
+      Serial.println("Send the password as the next line, or an empty line to cancel.");
+    }
+  } else if (strncmp(line, "set robot name ", 15) == 0) {
+    if (!validRobotName(line + 15)) {
+      Serial.println("Error: use 1 to 31 letters, digits or inner hyphens.");
+    } else if (prefs.putString("name", line + 15) == 0) {
+      Serial.println("Error: could not save.");
+    } else {
+      restartBoard();
+    }
+  } else if (strcmp(line, "forget network") == 0) {
+    prefs.remove("ssid");
+    prefs.remove("pass");
+    restartBoard();
+  } else if (strcmp(line, "show settings") == 0) {
+    Serial.print("network: ");
+    Serial.println(netName.length() > 0 ? netName.c_str() : "(none)");
+    Serial.print("password: ");
+    Serial.println(netPass.length() > 0 ? "saved" : "(none)");
+    Serial.print("robot name: ");
+    Serial.println(robotName);
+  } else if (line[0] != 0) {
+    // The line is not repeated back: it could be a password sent at the wrong moment.
+    Serial.println("Unknown command. Use: set network <name>, set robot name <name>, forget network, show settings");
+  }
+}
+
+void readSerial() {
+  while (Serial.available() > 0) {
+    LineReader::Result r = serialLine.feed((char)Serial.read());
+    if (r == LineReader::LINE) {
+      handleLine(serialLine.buf);
+    } else if (r == LineReader::TOO_LONG) {
+      pendingName = "";
+      Serial.println("Error: line too long. Nothing changed.");
+    }
+  }
+}
+
+void loadSettings() {
+  prefs.begin("harvey", false);
+  netName = prefs.isKey("ssid") ? prefs.getString("ssid") : String("");
+  netPass = prefs.isKey("pass") ? prefs.getString("pass") : String("");
+  robotName = prefs.isKey("name") ? prefs.getString("name") : String("harveyrobot");
+}
+
 void setup() {
   Serial.begin(115200);
 
@@ -246,9 +409,8 @@ void setup() {
 
   ledStartupSweep();
 
-  WiFi.softAP(AP_SSID, AP_PASS);
-  Serial.print("Hotspot ready! Connect to HarveyRobot and open: http://");
-  Serial.println(WiFi.softAPIP());
+  loadSettings();
+  startNetwork();
 
   server.on("/", []() {
     server.send(200, "text/html", INDEX_HTML);
@@ -268,7 +430,14 @@ void setup() {
     server.send(200, "text/plain", blueLedOn ? "ON" : "OFF");
   });
 
+  server.on("/health", []() {
+    char line[STATUS_LINE_MAX];
+    statusLine(line, sizeof(line));
+    server.send(200, "text/plain", line);
+  });
+
   server.begin();
+  printStatus();
 }
 
 void loop() {
@@ -283,6 +452,10 @@ void loop() {
     analogWrite(LEFT_EN, boost.speed);
     analogWrite(RIGHT_EN, boost.speed);
   }
+
+  readSerial();
+  keepJoined();
+  if (millis() - lastStatusMs >= STATUS_MS) printStatus();
 
   updateStatusLEDs();
 }
