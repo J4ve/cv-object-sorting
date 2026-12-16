@@ -42,3 +42,6 @@ env/
 
 # Robot firmware Wi-Fi password (see firmware/HarveyRobot/secrets.example.h)
 firmware/HarveyRobot/secrets.h
+
+# Local run results of the robot test tool
+tools/harveyrobot-test/results/
