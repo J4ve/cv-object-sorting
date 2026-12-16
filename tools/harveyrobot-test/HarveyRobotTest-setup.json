@@ -1,0 +1,19 @@
+{
+    "parts": {
+        "camera": "",
+        "laptop": "",
+        "robot_board": ""
+    },
+    "network": {
+        "label": "",
+        "kind": ""
+    },
+    "camera_url": "",
+    "robot": {
+        "address_source": "",
+        "address": "",
+        "name": "",
+        "serial_port": "",
+        "check_path": ""
+    }
+}
