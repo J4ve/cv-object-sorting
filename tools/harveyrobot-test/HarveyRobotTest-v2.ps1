@@ -250,6 +250,7 @@ public class WheelsUp {
   [StructLayout(LayoutKind.Explicit, Size = 20)]
   struct InputRecord { [FieldOffset(0)] public ushort EventType; [FieldOffset(4)] public int KeyDown; }
   delegate bool CtrlHandler(uint type);
+  const uint CtrlBreak = 1;
   [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int which);
   [DllImport("kernel32.dll")] static extern bool GetNumberOfConsoleInputEvents(IntPtr input, out uint count);
   [DllImport("kernel32.dll", EntryPoint = "ReadConsoleInputW")] static extern bool ReadConsoleInput(IntPtr input, out InputRecord record, uint length, out uint read);
@@ -262,7 +263,7 @@ public class WheelsUp {
   Thread th, stopThread;
   Command lastStop;
   bool forwardSinceStop;
-  CtrlHandler onClose;
+  CtrlHandler onInterrupt;
   volatile bool abort;
   public volatile bool Done, KeyStopped, StopTestDone, Completed, Unanswered;
   public volatile string Phase = "", Error = "";
@@ -288,8 +289,10 @@ public class WheelsUp {
   }
 
   public void Start() {
-    // Ctrl+Break and closing the window end the process without running any finally block.
-    onClose = delegate(uint type) { abort = true; th.Join(4000); return false; };
+    // Ctrl+Break would leave the script paused in PowerShell's debugger, and closing the window
+    // ends the process. Neither runs a finally block. Break is answered here as handled, so the
+    // script goes on to save the results. A closing window must be held until the stop has gone.
+    onInterrupt = delegate(uint type) { abort = true; th.Join(4000); return type == CtrlBreak; };
     th = new Thread(delegate() {
       try { Run(); }
       catch (Exception e) { Error = e.Message; }
@@ -298,7 +301,7 @@ public class WheelsUp {
         finally { Done = true; }
       }
     });
-    SetConsoleCtrlHandler(onClose, true);
+    SetConsoleCtrlHandler(onInterrupt, true);
     sw.Start();
     th.Start();
   }
@@ -306,7 +309,7 @@ public class WheelsUp {
   public void Stop() {
     abort = true;
     if (th != null && th.IsAlive) th.Join();
-    if (onClose != null) SetConsoleCtrlHandler(onClose, false);
+    if (onInterrupt != null) SetConsoleCtrlHandler(onInterrupt, false);
   }
 
   public Command[] Snapshot() { lock (log) return log.ToArray(); }

@@ -61,16 +61,19 @@ class Console:
         # One log each: a killed console can hold its file a moment longer.
         case.consoles += 1
         script, self.log = case.dir / "console.ps1", case.dir / ("console-%d.txt" % case.consoles)
-        script.write_text("%s\n& '%s' %s\n" % (before, TOOL, quoted), encoding="utf-8-sig")
+        self.pid = self.log.with_suffix(".pid")
+        script.write_text("$PID | Set-Content -LiteralPath '%s'\n%s\n& '%s' %s\n" % (self.pid, before, TOOL, quoted),
+                          encoding="utf-8-sig")
         command = 'cmd /d /s /c ""%s" -NoProfile -ExecutionPolicy Bypass -File "%s" > "%s" 2>&1"' % (
             POWERSHELL, script, self.log)
         self.process = subprocess.Popen(command, creationflags=subprocess.CREATE_NO_WINDOW)
         case.addCleanup(self.close)
 
     def close(self):
+        # Ending PowerShell, not cmd: cmd exits only once PowerShell has, and so has let go of the log.
         if self.process.poll() is None:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.process.pid)], capture_output=True)
-            self.process.wait(10)
+            subprocess.run(["taskkill", "/F", "/PID", self.pid.read_text().strip()], capture_output=True)
+            self.process.wait(30)
 
     def output(self):
         return self.log.read_text(errors="replace") if self.log.exists() else ""
@@ -238,13 +241,16 @@ class WheelsUp(ToolCase):
         summary = (max(self.results.glob("wheels-up-*")) / "summary.txt").read_text(encoding="utf-8-sig")
         self.assertIn("ended early by an error or an interrupt", summary)
 
-    def test_ctrl_break_which_ends_the_process_sends_a_stop_first(self):
+    def test_ctrl_break_sends_a_stop_and_still_saves_the_results(self):
         console = self.start()
         self.wait_for_forwards(3)
         console.keys("break")
         pressed = time.monotonic()
         self.assert_stopped_after(pressed)
         self.assertLess(self.forwards(), 10)
+        summary, commands = self.finish(console, ("switched OFF now", "Y"))
+        self.assertIn("ended early by an error or an interrupt", summary)
+        self.assertEqual(commands[-1]["request"], "/cmd?d=S&s=0")
 
 
 if __name__ == "__main__":
