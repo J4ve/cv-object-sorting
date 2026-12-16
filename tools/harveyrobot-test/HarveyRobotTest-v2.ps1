@@ -137,7 +137,9 @@ public static class Rules {
           }
         return sum / (d.Width * d.Height);
       }
-    } catch (ArgumentException) { return -1; }
+    // GDI+ reports a damaged picture as ArgumentException, OutOfMemoryException or ExternalException,
+    // and one bad frame must not cost the run its results.
+    } catch (Exception) { return -1; }
   }
 
   // Called after the video window has closed, so it cannot delay the reading of a frame.
@@ -324,6 +326,10 @@ public class VideoReader {
 // can be subtracted.
 public class Flasher {
   public const string Title = "HarveyRobot flash";
+  // ES_CONTINUOUS alone clears the request; ES_DISPLAY_REQUIRED keeps the screen from switching
+  // off, which would hide the flashes. The request belongs to the calling thread.
+  const uint Continuous = 0x80000000, DisplayRequired = 0x00000002;
+  [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
   const double WhiteFor = 0.2;
   List<double> starts = new List<double>();
   Thread th; volatile bool stop;
@@ -336,6 +342,7 @@ public class Flasher {
         form.StartPosition = FormStartPosition.Manual; form.TopMost = true;
         form.Bounds = new Rectangle(screen.Left, screen.Top, (screen.Width + 1) / 2, screen.Height);
         form.Show();
+        SetThreadExecutionState(Continuous | DisplayRequired);
         Random random = new Random();
         double next = -1, off = -1;
         while (!stop) {
@@ -353,6 +360,7 @@ public class Flasher {
           }
           Thread.Sleep(1);
         }
+        SetThreadExecutionState(Continuous);
         form.Close();
       }
     });

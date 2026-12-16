@@ -10,6 +10,7 @@ import ctypes
 import csv
 import io
 import json
+import random
 import shutil
 import statistics
 import subprocess
@@ -68,6 +69,8 @@ class _FlashCameraHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         camera = self.server.owner
         dark, bright = jpeg(30), jpeg(220)
+        # A camera that sees no screen still has sensor noise: a few grey levels, frame to frame.
+        noise = [jpeg(level) for level in range(28, 33)]
         seen = []
         try:
             self.send_response(200)
@@ -81,7 +84,7 @@ class _FlashCameraHandler(BaseHTTPRequestHandler):
                 seen.append((now, bool(state and state[0] and not camera.blind)))
                 while len(seen) > 1 and seen[1][0] <= now - camera.delay:
                     seen.pop(0)
-                frame = bright if seen[0][1] else dark
+                frame = random.choice(noise) if camera.blind else bright if seen[0][1] else dark
                 self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame + b"\r\n")
                 self.wfile.flush()
                 time.sleep(0.03)

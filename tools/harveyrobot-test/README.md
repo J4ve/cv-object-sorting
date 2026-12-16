@@ -49,6 +49,7 @@ Firmware that does not print a status line or serve `/health` can still be teste
 
 Point the camera at the left half of the laptop screen. In the 120 s video window that half is
 covered by a black window that turns white for 200 ms at random intervals of 0.8 to 1.2 s.
+Windows is asked to keep the screen on while that window shows.
 The light flashes about once a second for two minutes, so anyone sensitive to flashing light
 should look away.
 
