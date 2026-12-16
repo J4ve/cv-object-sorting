@@ -5,7 +5,7 @@ import unittest
 
 from standins import RobotStandIn
 
-from drive import DriveError, Esp32Drive
+from src.robot.drive import DriveError, Esp32Drive
 
 
 class Cmd(unittest.TestCase):
@@ -18,6 +18,7 @@ class Cmd(unittest.TestCase):
         self.drive.send("L", 150)
         self.drive.send("S", 0)
         self.assertEqual(self.robot.paths(), ["/cmd?d=L&s=150", "/cmd?d=S&s=0"])
+        self.assertEqual(self.robot.connection_headers, ["close", "close"])
 
     def test_wrong_late_or_trickled_replies_fail_and_are_not_retried(self):
         for mode in ("wrong", "hang", "trickle"):

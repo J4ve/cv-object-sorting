@@ -3,16 +3,21 @@ and settings that keep the firmware's 600 ms watchdog as the backup."""
 import io
 import json
 import socket
+import statistics
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from standins import PHOTOS
+from standins import PHOTOS, REPO, CameraStandIn, RobotStandIn
 
-import run
-from camera import load_recording
-from controller import Decision
+from src.robot import run
+from src.robot.camera import load_recording
+from src.robot.controller import Decision
 
 
 def forward(frame):
@@ -49,11 +54,77 @@ class Replay(unittest.TestCase):
         self.assertEqual({line["result"] for line in lines if line["event"] == "command"},
                          {"not sent: no-motion replay"})
 
+    def test_every_frame_is_replayed_when_the_last_falls_between_ticks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recording = folder_of([0.0, 0.25], directory)
+            stream = io.StringIO()
+            run.replay(recording, forward, stream, run.load_profile(None, False))
+        ids = [json.loads(line).get("frame_id") for line in stream.getvalue().splitlines()]
+        self.assertEqual(max(i for i in ids if i), 2)
+
     def test_frames_without_times_play_at_the_given_rate(self):
         with tempfile.TemporaryDirectory() as directory:
             for name, photo in (("b.jpg", PHOTOS[1]), ("a.jpg", PHOTOS[0])):
                 (Path(directory) / name).write_bytes(photo)
             self.assertEqual(load_recording(directory, 4), [(0.0, PHOTOS[0]), (0.25, PHOTOS[1])])
+
+
+def wait_for(condition):
+    end = time.monotonic() + 5
+    while not condition():
+        if time.monotonic() > end:
+            raise AssertionError("timed out")
+        time.sleep(0.01)
+
+
+class Live(unittest.TestCase):
+    def setUp(self):
+        self.camera, self.robot = CameraStandIn(), RobotStandIn()
+        self.addCleanup(self.camera.close)
+        self.addCleanup(self.robot.close)
+        self.stream = io.StringIO()
+
+    def run_live(self, policy, commands, **settings):
+        profile = dict(run.load_profile(None, False), camera_url=self.camera.url,
+                       robot_address="127.0.0.1", robot_port=self.robot.port, **settings)
+        run.live(profile, policy, self.stream, commands, io.StringIO())
+        return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+
+    def test_a_dropped_stream_faults_at_once_and_cannot_be_armed(self):
+        def commands():
+            wait_for(lambda: '"camera_up"' in self.stream.getvalue())
+            yield "arm"
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+            self.camera.mode = "down"
+            wait_for(lambda: '"fault"' in self.stream.getvalue())
+            yield "stop"
+            yield "arm"
+
+        lines = self.run_live(forward, commands(), stale_ms=1000)
+        self.assertEqual([line["reason"] for line in lines if line["event"] in ("fault", "arm_refused")],
+                         ["camera lost", "no video yet"])
+
+    def test_the_policys_own_time_does_not_add_to_the_gap_between_commands(self):
+        def slow(frame):
+            time.sleep(0.2)
+            return Decision("F", "slow vision")
+
+        def commands():
+            wait_for(lambda: '"camera_up"' in self.stream.getvalue())
+            yield "arm"
+            time.sleep(2.0)
+
+        self.run_live(slow, commands(), tick_ms=250)
+        times = [t for t, path in self.robot.requests if path == "/cmd?d=F&s=150"]
+        # Paced start to start the gap is the 0.25 s tick; waiting after each step it was 0.45 s.
+        self.assertLess(statistics.median(b - a for a, b in zip(times, times[1:])), 0.35)
+
+
+class Imports(unittest.TestCase):
+    def test_the_robot_modules_import_from_the_repository_root(self):
+        done = subprocess.run([sys.executable, "-B", "-c", "import src.robot.run"], cwd=REPO,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class Profile(unittest.TestCase):

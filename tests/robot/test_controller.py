@@ -6,10 +6,10 @@ import unittest
 
 from standins import PHOTOS
 
-from camera import LatestFrame
-from controller import Controller, Decision
-from drive import DriveError, NoMotionDrive
-from events import EventLog
+from src.robot.camera import LatestFrame
+from src.robot.controller import Controller, Decision
+from src.robot.drive import DriveError, NoMotionDrive
+from src.robot.events import EventLog
 
 
 class Rig:
@@ -76,6 +76,21 @@ class Driving(unittest.TestCase):
         self.assertEqual((line["event"], line["command"], line["speed"], line["frame_id"],
                           line["frame_age_ms"], line["reason"], line["t_s"], line["clock"]),
                          ("command", "F", 150, 1, 200, "test drive", 100.2, "recording"))
+
+    def test_what_the_policy_saw_is_logged_with_its_command(self):
+        rig = Rig().armed()
+        seen = {"line_offset": -0.25, "box": [12, 40, 96, 80]}
+        rig.policy = lambda frame: Decision("L", "line left", observed=seen)
+        rig.controller.step()
+        self.assertEqual(rig.events()[-1]["observed"], {"line_offset": -0.25, "box": [12, 40, 96, 80]})
+
+    def test_an_observation_that_cannot_be_logged_faults_before_any_drive(self):
+        for observed in ([1, 2], {"offset": float("nan")}, {"frame": b"jpeg"}):
+            rig = Rig().armed()
+            rig.policy = lambda frame: Decision("F", "bad", observed=observed)
+            rig.controller.step()
+            self.assertEqual(rig.controller.state, "fault", observed)
+            self.assertEqual(rig.drive.sent, [("S", 0)], observed)
 
     def test_stale_video_stops_once_and_stays_latched_until_stop_then_arm(self):
         rig = Rig().armed()

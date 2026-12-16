@@ -55,7 +55,9 @@ class Esp32Drive:
             deadline = threading.Timer(max(0.0, self._timeout - (time.monotonic() - start)),
                                        _shut_down, (conn.sock,))
             deadline.start()
-            conn.request("GET", "/cmd?d=%s&s=%d" % (command, speed))
+            # The firmware serves one client at a time: a connection held open would delay
+            # the next command, a stop included.
+            conn.request("GET", "/cmd?d=%s&s=%d" % (command, speed), headers={"Connection": "close"})
             response = conn.getresponse()
             status, body = response.status, response.read(16)
         except (OSError, http.client.HTTPException) as error:

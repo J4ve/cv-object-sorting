@@ -42,7 +42,7 @@ the robot's own control page on every device before arming.
   <tr><th>Rule</th><th>What happens</th></tr>
   <tr><td>Start</td><td>Disarmed. Nothing is sent until <code>arm</code>, <code>stop</code> or <code>quit</code>.</td></tr>
   <tr><td>Arm</td><td>Needs a fresh picture and a stop command the robot answers.</td></tr>
-  <tr><td>Stale or frozen video</td><td>No frame for <code>stale_ms</code>, or the same picture for <code>freeze_ms</code>, is a fault.</td></tr>
+  <tr><td>Lost, stale or frozen video</td><td>A dropped stream, no frame for <code>stale_ms</code>, or the same picture for <code>freeze_ms</code>, is a fault.</td></tr>
   <tr><td>Robot link</td><td>One request at a time. A late, wrong or missing reply is a fault. Nothing is retried or queued.</td></tr>
   <tr><td>Fault</td><td>One stop is sent and the state latches. Recovery is <code>stop</code>, then <code>arm</code>.</td></tr>
   <tr><td>Firmware watchdog</td><td>The ESP32 stops the motors after 600 ms without a command, whatever this computer does.</td></tr>
@@ -59,5 +59,13 @@ Two limits this software cannot remove:
 ## Writing a mission policy
 
 A policy is a function that takes a `Frame` (`seq`, arrival time `t`, `jpeg` bytes) and returns
-a `Decision(command, reason, speed=None)`. `command` is `F`, `B`, `L`, `R` or `S`, and `speed`
-may not exceed the profile's. Run it with `--policy module:function`.
+a `Decision(command, reason, speed=None, observed=None)`. `command` is `F`, `B`, `L`, `R` or `S`,
+and `speed` may not exceed the profile's. `observed` is an optional dict of JSON values (such as a
+line offset or a found object's box) written to the command's log line. Import from the repository
+root:
+
+```python
+from src.robot.controller import Decision
+```
+
+Run it with `--policy module:function`.

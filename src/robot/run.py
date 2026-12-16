@@ -13,10 +13,11 @@ import threading
 import time
 from pathlib import Path
 
-from camera import LatestFrame, MjpegReader, load_recording
-from controller import FAULT, Controller, hold_still
-from drive import WATCHDOG_MS, DriveError, Esp32Drive, NoMotionDrive
-from events import EventLog
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from src.robot.camera import LatestFrame, MjpegReader, load_recording  # noqa: E402
+from src.robot.controller import FAULT, Controller, hold_still  # noqa: E402
+from src.robot.drive import WATCHDOG_MS, DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
+from src.robot.events import EventLog  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # Provisional: the site logs set the real camera-age and stop-time budgets.
@@ -69,7 +70,7 @@ def replay(recording, policy, stream, profile):
     tick = profile["tick_ms"] / 1000
     log.write("session", controller.state, mode="replay", frames=len(recording))
     index, armed, step = 0, False, 0
-    while now[0] <= recording[-1][0] + 1e-9:
+    while index < len(recording):
         while index < len(recording) and recording[index][0] <= now[0] + 1e-9:
             camera.put(recording[index][1], recording[index][0])
             index += 1
@@ -95,17 +96,27 @@ def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout):
     camera = LatestFrame()
     drive = Esp32Drive(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000)
     controller = make_controller(camera, drive, policy, log, clock, profile)
-    reader = MjpegReader(profile["camera_url"], camera, clock,
-                         lambda up, why: log.write("camera_up" if up else "camera_lost",
-                                                   controller.state, reason=why))
+
+    def on_link(up, why):
+        log.write("camera_up" if up else "camera_lost", controller.state, reason=why)
+        if not up:
+            controller.fault("camera lost")
+
+    reader = MjpegReader(profile["camera_url"], camera, clock, on_link)
     quitting = threading.Event()
 
     def loop():
-        while not quitting.wait(profile["tick_ms"] / 1000):
+        tick = profile["tick_ms"] / 1000
+        wait = tick
+        while not quitting.wait(wait):
+            began = clock()
             try:
                 controller.step()
             except Exception as error:  # a dead loop would leave "armed" on screen with nothing driving
                 controller.fault("control loop failed: %s" % type(error).__name__)
+            # Ticks are paced start to start: the step's own time must not add to the gap
+            # between commands, or a healthy loop could outlast the firmware's watchdog.
+            wait = max(0.0, tick - (clock() - began))
 
     log.write("session", controller.state, mode="live")
     reader.start()

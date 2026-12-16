@@ -32,12 +32,19 @@ class LatestFrame:
     def __init__(self):
         self._lock = threading.Lock()
         self._frame = None
+        self._seq = 0
 
     def put(self, jpeg, t):
         with self._lock:
             old = self._frame
             same = old is not None and old.jpeg == jpeg
-            self._frame = Frame(old.seq + 1 if old else 1, t, jpeg, old.unchanged_since if same else t)
+            self._seq += 1
+            self._frame = Frame(self._seq, t, jpeg, old.unchanged_since if same else t)
+
+    def drop(self):
+        """Forgets the frame of a lost stream, so nothing acts on it or arms with it."""
+        with self._lock:
+            self._frame = None
 
     def latest(self):
         with self._lock:
@@ -45,15 +52,31 @@ class LatestFrame:
 
 
 def _jpeg_end(buf, start):
-    """Index just past the picture that starts at `start`, or None if it is incomplete."""
+    """Index just past the picture that starts at `start`, None if it is incomplete,
+    or -1 if what starts there is not a picture."""
     p = start + 2
     # Skip header segments by their length: an EXIF thumbnail inside one has its own end marker.
-    while p + 4 <= len(buf) and buf[p] == 0xFF and buf[p + 1] != 0xDA:
-        p += 2 + int.from_bytes(buf[p + 2:p + 4], "big")
-    if p + 4 > len(buf):
-        return None
-    end = buf.find(b"\xff\xd9", p)
-    return None if end < 0 else end + 2
+    while p + 2 <= len(buf):
+        if buf[p] != 0xFF:
+            return -1
+        marker = buf[p + 1]
+        if marker == 0xFF:  # a fill byte, allowed before any marker
+            p += 1
+        elif marker == 0x01 or 0xD0 <= marker <= 0xD7:  # markers with no length
+            p += 2
+        elif marker in (0x00, 0xD8, 0xD9):
+            return -1
+        else:
+            if p + 4 > len(buf):
+                return None
+            length = int.from_bytes(buf[p + 2:p + 4], "big")
+            if length < 2:
+                return -1
+            p += 2 + length
+            if marker == 0xDA:  # picture data follows, up to the end marker
+                end = buf.find(b"\xff\xd9", p)
+                return None if end < 0 else end + 2
+    return None
 
 
 class JpegSplitter:
@@ -74,6 +97,9 @@ class JpegSplitter:
             if end is None:
                 del self._buf[:start]
                 break
+            if end < 0:
+                del self._buf[:start + 2]
+                continue
             pictures.append(bytes(self._buf[start:end]))
             del self._buf[:end]
         if len(self._buf) > MAX_BUFFER:
@@ -125,6 +151,7 @@ class MjpegReader(threading.Thread):
                 conn.close()
             if connected is not False and not self._halt.is_set():
                 connected = False
+                self._mailbox.drop()
                 self._on_link(False, why)
             self._halt.wait(RECONNECT_S)
 

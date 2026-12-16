@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "src" / "robot"))
+sys.path.insert(0, str(REPO))
 
 PHOTOS = [p.read_bytes() for p in sorted((REPO / "src" / "vision" / "samples").glob("*.jpg"))]
 
@@ -32,6 +32,7 @@ class _RobotHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         robot = self.server.owner
         robot.requests.append((time.monotonic(), self.path))
+        robot.connection_headers.append(self.headers.get("Connection"))
         mode = robot.mode
         try:
             if mode == "hang":
@@ -64,6 +65,7 @@ class _RobotHandler(BaseHTTPRequestHandler):
 class RobotStandIn(_Server):
     def __init__(self):
         self.requests = []
+        self.connection_headers = []
         self.mode = "ok"
         super().__init__(_RobotHandler)
 

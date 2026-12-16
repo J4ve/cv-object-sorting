@@ -4,7 +4,7 @@ import unittest
 
 from standins import PHOTOS, CameraStandIn
 
-from camera import JpegSplitter, LatestFrame, MjpegReader
+from src.robot.camera import JpegSplitter, LatestFrame, MjpegReader
 
 
 def part(jpeg):
@@ -35,6 +35,16 @@ class Splitting(unittest.TestCase):
         with_thumbnail = outer[:2] + b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload + outer[2:]
         self.assertEqual(JpegSplitter().feed(part(with_thumbnail)), [with_thumbnail])
 
+    def test_fill_bytes_and_lengthless_markers_stay_inside_their_picture(self):
+        photo = PHOTOS[0]
+        for extra in (b"\xff\xff", b"\xff\x01", b"\xff\xd0"):
+            marked = photo[:2] + extra + photo[2:]
+            self.assertEqual(JpegSplitter().feed(part(marked) + part(PHOTOS[1])), [marked, PHOTOS[1]], extra)
+
+    def test_a_false_start_of_picture_does_not_swallow_the_next_one(self):
+        for junk in (b"\xff\xd8\xff\xd9", b"\xff\xd8\xff\xe0\x00\x00", b"\xff\xd8\xff\x00"):
+            self.assertEqual(JpegSplitter().feed(junk + part(PHOTOS[0])), [PHOTOS[0]], junk)
+
 
 class Newest(unittest.TestCase):
     def test_only_the_newest_frame_is_kept(self):
@@ -50,11 +60,12 @@ class Newest(unittest.TestCase):
         try:
             reader.start()
             wait_for(lambda: box.latest())
+            seen = box.latest().seq
             camera.mode = "down"
             wait_for(lambda: links == [True, False])
-            seen = box.latest().seq
+            self.assertIsNone(box.latest())
             camera.mode = "play"
-            wait_for(lambda: box.latest().seq > seen)
+            wait_for(lambda: box.latest() and box.latest().seq > seen)
             wait_for(lambda: links == [True, False, True])
         finally:
             reader.stop()

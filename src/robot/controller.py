@@ -5,10 +5,11 @@ States: disarmed (the start, sends nothing), armed (the policy's decisions drive
 the operator. Nothing re-arms by itself, so a returning camera or network never moves
 the robot.
 """
+import json
 import threading
 from dataclasses import dataclass
 
-from drive import COMMANDS, DriveError
+from src.robot.drive import COMMANDS, DriveError
 
 DISARMED, ARMED, FAULT = "disarmed", "armed", "fault"
 
@@ -18,6 +19,7 @@ class Decision:
     command: str
     reason: str
     speed: int = None  # None: the profile's speed. Never above it.
+    observed: dict = None  # what the policy saw (JSON values only), copied into the log
 
 
 def hold_still(frame):
@@ -94,6 +96,12 @@ class Controller:
             command, reason = decision.command, str(decision.reason)
             if command not in COMMANDS or type(speed) is not int or not 0 <= speed <= self._speed:
                 return self.fault("policy returned an invalid decision")
+            observed = decision.observed
+            if observed is not None:
+                if not isinstance(observed, dict):
+                    return self.fault("policy returned an invalid decision")
+                # Copied before anything is sent, so the log line cannot fail afterwards.
+                observed = json.loads(json.dumps(observed, allow_nan=False))
         except Exception as error:  # any policy bug must stop the robot, whatever it raises
             return self.fault("policy failed: %s" % type(error).__name__)
         with self._lock:
@@ -110,7 +118,7 @@ class Controller:
                 self._drive.send(command, speed)
             except DriveError as error:
                 return self.fault(str(error))
-            self._log.write("command", self.state, command=command, speed=speed, reason=reason,
+            self._log.write("command", self.state, command=command, speed=speed, reason=reason, observed=observed,
                             frame_id=frame.seq, frame_t_s=round(frame.t, 4),
                             frame_age_ms=round((began - frame.t) * 1000),
                             result="sent" if self._drive.moves_robot else "not sent: no-motion replay",
