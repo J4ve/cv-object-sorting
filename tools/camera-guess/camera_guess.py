@@ -1,0 +1,304 @@
+"""Shows the waste classifier's top guess on a few frames from the robot's phone camera.
+
+Reads the phone camera's MJPEG stream (a series of JPEG pictures over one HTTP connection, as
+the DroidCam app serves it), keeps a few frames spaced over a few seconds, classifies each one
+with the five-class model in models/, and writes a page showing every frame with its top guess
+and confidence, which it then opens.
+
+It contacts only the camera address it is given and needs no Internet. It never talks to the
+robot board: it refuses the board's hotspot address and the board's /cmd motor route.
+
+Run: python tools/camera-guess/camera_guess.py [--url URL] [--frames N] [--every SECONDS]
+"""
+import argparse
+import datetime
+import html
+import io
+import os
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_URL = "http://192.168.4.4:4747/video"
+DEFAULT_OUT = Path(__file__).resolve().parent / "results"
+# The ESP32 robot board's own address on its HarveyRobot hotspot.
+ROBOT_BOARD_HOST = "192.168.4.1"
+CONNECT_TIMEOUT_S = 5.0  # also the longest silence tolerated mid-stream
+FIRST_FRAME_TIMEOUT_S = 10.0
+MAX_BUFFER_BYTES = 8 * 1024 * 1024  # a 1280x720 camera frame is about 20 to 70 KB
+
+SOI = b"\xff\xd8\xff"
+EOI = b"\xff\xd9"
+
+
+class CameraError(Exception):
+    """The camera could not be read; the message says what was seen."""
+
+
+def check_camera_url(url: str) -> None:
+    """Raises ValueError for anything other than a plain http camera address, and for the
+    robot board's address or motor route, so a mistyped URL can never move the robot."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "http" or not parts.hostname:
+        raise ValueError(f"{url} is not an http:// camera address.")
+    if parts.hostname == ROBOT_BOARD_HOST or parts.path.lower().startswith("/cmd"):
+        raise ValueError(
+            f"{url} is the robot board, not the camera. This tool only reads the camera."
+        )
+
+
+def _jpeg_end(buf: bytearray, start: int) -> int:
+    """Index just past the end of the JPEG whose start marker is at `start`; -1 when `buf`
+    does not hold all of it yet, -2 when the bytes there are not a JPEG.
+
+    Walks the marker segments by their stated lengths instead of searching for the first
+    end marker, because an EXIF thumbnail is a whole JPEG inside a segment and would end the
+    frame early. After the start-of-scan header, FF D9 can only be the real end: the
+    compressed data stuffs every FF byte with a 00."""
+    p = start + 2
+    while p + 4 <= len(buf):
+        if buf[p] != 0xFF:
+            return -2
+        marker = buf[p + 1]
+        if marker == 0xFF:  # fill byte before a marker
+            p += 1
+            continue
+        if marker == 0xD9:
+            return p + 2
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # markers without a length
+            p += 2
+            continue
+        length = (buf[p + 2] << 8) | buf[p + 3]
+        if marker == 0xDA:
+            end = buf.find(EOI, p + 2 + length)
+            return -1 if end < 0 else end + 2
+        p += 2 + length
+    return -1
+
+
+def _what_came(content_type: str, head: bytes) -> str:
+    text = head.decode("latin-1")
+    printable = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    shown = f"Content-Type {content_type or 'none'}"
+    return f"{shown}, first bytes: {printable[:160]!r}" if printable else shown
+
+
+def grab_frames(url: str, count: int = 5, every_s: float = 1.0, log=print) -> list:
+    """Reads `count` JPEG frames from an MJPEG stream, the first as soon as it arrives and
+    each next one `every_s` seconds after the previous one. Reads the stream without pause
+    in between, so each kept frame is the camera's newest, not one left waiting in a buffer.
+    Returns a list of (seconds after the first frame, JPEG bytes)."""
+    check_camera_url(url)
+    parts = urllib.parse.urlsplit(url)
+    where = f"{parts.hostname}:{parts.port or 80}"
+    # An empty proxy table: a system proxy would send a local camera request somewhere else.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    request = urllib.request.Request(url, headers={"User-Agent": "HarveyRobotCameraGuess"})
+    try:
+        response = opener.open(request, timeout=CONNECT_TIMEOUT_S)
+    except urllib.error.HTTPError as e:
+        raise CameraError(f"The camera at {where} answered HTTP {e.code} {e.reason}, not video.")
+    except (urllib.error.URLError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise CameraError(f"Could not reach the camera at {where} ({reason}).")
+
+    frames = []
+    with response:
+        content_type = response.headers.get("Content-Type", "")
+        buf = bytearray()
+        head = b""
+        started = time.monotonic()
+        first_at = None
+        while len(frames) < count:
+            try:
+                chunk = response.read1(65536)
+            except (TimeoutError, socket.timeout):
+                raise CameraError(
+                    f"The camera at {where} sent nothing for {CONNECT_TIMEOUT_S:.0f} s."
+                )
+            except OSError as e:
+                raise CameraError(f"The camera at {where} broke the connection ({e}).")
+            if not chunk:
+                if first_at is None:
+                    raise CameraError(
+                        f"The camera at {where} closed the connection without sending a "
+                        f"picture. {_what_came(content_type, head)}"
+                    )
+                raise CameraError(f"The camera at {where} closed the connection.")
+            if len(head) < 512:
+                head += chunk[: 512 - len(head)]
+            buf += chunk
+            while len(frames) < count:
+                soi = buf.find(SOI)
+                if soi < 0:
+                    del buf[:-2]  # an SOI may be split across two reads
+                    break
+                end = _jpeg_end(buf, soi)
+                if end == -1:
+                    del buf[:soi]
+                    break
+                if end == -2:
+                    del buf[: soi + 2]
+                    continue
+                jpeg = bytes(buf[soi:end])
+                del buf[:end]
+                now = time.monotonic()
+                if first_at is None:
+                    first_at = now
+                if now >= first_at + len(frames) * every_s:
+                    frames.append((now - first_at, jpeg))
+                    log(f"  Got frame {len(frames)} of {count}.")
+            if first_at is None and time.monotonic() - started > FIRST_FRAME_TIMEOUT_S:
+                raise CameraError(
+                    f"The camera at {where} answered but sent no picture in "
+                    f"{FIRST_FRAME_TIMEOUT_S:.0f} s. {_what_came(content_type, head)}"
+                )
+            if len(buf) > MAX_BUFFER_BYTES:
+                raise CameraError(f"The camera at {where} sent data that holds no whole picture.")
+    return frames
+
+
+def load_classifier():
+    """Loads the model with TensorFlow's start-up notices (oneDNN, no GPU on Windows) held off
+    the console, where their WARNING lines would look like a failure, and shows them only if
+    loading fails. TF_CPP_MIN_LOG_LEVEL=2 does not stop them (checked with tensorflow 2.21.0)."""
+    import tempfile
+
+    sys.path.insert(0, str(ROOT))
+    from src.vision.classifier import WasteClassifier
+
+    sys.stderr.flush()
+    console = os.dup(2)
+    with tempfile.TemporaryFile() as held:
+        os.dup2(held.fileno(), 2)
+        failed = True
+        try:
+            classifier = WasteClassifier()
+            failed = False
+            return classifier
+        finally:
+            sys.stderr.flush()
+            os.dup2(console, 2)
+            os.close(console)
+            if failed:
+                held.seek(0)
+                sys.stderr.write(held.read().decode("utf-8", "replace"))
+
+
+def classify(frames: list, classifier) -> list:
+    from PIL import Image
+
+    results = []
+    for seconds, jpeg in frames:
+        guess = classifier.predict(Image.open(io.BytesIO(jpeg)))
+        results.append(
+            {
+                "seconds": seconds,
+                "jpeg": jpeg,
+                "label": guess["raw_label"],
+                "confidence": guess["confidence"],
+            }
+        )
+    return results
+
+
+def write_page(results: list, url: str, out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cards = []
+    for i, r in enumerate(results, start=1):
+        name = f"frame-{i}.jpg"
+        (out_dir / name).write_bytes(r["jpeg"])
+        cards.append(
+            f"""<figure>
+  <img src="{name}" alt="Camera frame {i}">
+  <figcaption>
+    <div class="n">Frame {i}, at {r['seconds']:.1f} s</div>
+    <div class="label">{html.escape(r['label'])}</div>
+    <div class="conf">{r['confidence'] * 100:.1f}% confidence</div>
+  </figcaption>
+</figure>"""
+        )
+    taken = out_dir.name
+    page = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Camera guesses {html.escape(taken)}</title>
+<style>
+body {{ font-family: Segoe UI, Arial, sans-serif; margin: 24px; background: #f4f4f5; color: #18181b; }}
+h1 {{ font-size: 22px; margin: 0 0 4px; }}
+p {{ margin: 4px 0 16px; color: #52525b; }}
+.grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }}
+figure {{ margin: 0; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px #0002; }}
+img {{ width: 100%; display: block; }}
+figcaption {{ padding: 10px 14px 14px; }}
+.n {{ color: #71717a; font-size: 14px; }}
+.label {{ font-size: 28px; font-weight: 600; }}
+.conf {{ font-size: 18px; }}
+</style></head><body>
+<h1>Five-class model, top guess per camera frame</h1>
+<p>Read from {html.escape(url)} ({html.escape(taken)}). The model always answers with one of
+its five classes (Cardboard, Glass, Metal, Paper, Plastic), even when the frame shows none of
+them.</p>
+<div class="grid">
+{chr(10).join(cards)}
+</div>
+</body></html>
+"""
+    page_path = out_dir / "guesses.html"
+    page_path.write_text(page, encoding="utf-8")
+    return page_path
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--url", default=DEFAULT_URL, help=f"camera MJPEG stream (default {DEFAULT_URL})")
+    parser.add_argument("--frames", type=int, default=5, help="how many frames to keep (default 5)")
+    parser.add_argument("--every", type=float, default=1.0, help="seconds between kept frames (default 1)")
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="folder for the result folders")
+    parser.add_argument("--no-open", action="store_true", help="write the page without opening it")
+    args = parser.parse_args(argv)
+
+    try:
+        check_camera_url(args.url)
+    except ValueError as e:
+        print(f"STOPPED: {e}")
+        return 2
+
+    print("Loading the five-class model. This takes up to half a minute...", flush=True)
+    classifier = load_classifier()
+    print(f"Model ready: {', '.join(classifier.class_names)}.")
+
+    print(f"Reading {args.frames} frames from {args.url}, one every {args.every:g} s...")
+    try:
+        frames = grab_frames(args.url, args.frames, args.every)
+    except CameraError as e:
+        print()
+        print(f"PROBLEM: {e}")
+        print("Check that the laptop is on the HarveyRobot Wi-Fi, that DroidCam is open on the")
+        print("phone, and that no other window (a browser tab, the HarveyRobotTest live view)")
+        print("is showing the camera. Then run this again.")
+        return 1
+
+    results = classify(frames, classifier)
+    print()
+    print("Top guess per frame:")
+    for i, r in enumerate(results, start=1):
+        print(f"  Frame {i} at {r['seconds']:4.1f} s:  {r['label']:<9}  {r['confidence'] * 100:5.1f}%")
+
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    page = write_page(results, args.url, args.out / stamp)
+    print()
+    print(f"Saved the frames and this list to {page.parent}")
+    if not args.no_open:
+        webbrowser.open(page.as_uri())
+        print("Opened the result page in the browser.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
