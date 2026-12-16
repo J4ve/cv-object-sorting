@@ -47,6 +47,8 @@ _HARD_BEND = 45                        # more than a curve asks of one step
 _AMBIGUOUS = 20                        # two branches this close in bend are equally plausible
 _JUNCTION_ARMS = 4                     # a crossing has four ways out; a plain line has two
 _MIN_CLIMB = 0.2                       # of the height: a shorter stretch could be any edge
+_MIN_ROW_GAP = 0.3                     # less between near_row and far_row leaves no way to count
+_AHEAD = 0.3                           # of that gap, from far_row: a crossing above is still ahead
 
 
 def load_settings(path=CONFIG):
@@ -66,8 +68,8 @@ def load_settings(path=CONFIG):
             raise ValueError("Figure-8 %s must be a number from %s to %s" % (key, low, high))
     if settings["rotate"] not in (0, 90, 180, 270):
         raise ValueError("Figure-8 rotate must be 0, 90, 180 or 270")
-    if not settings["far_row"] < settings["near_row"]:
-        raise ValueError("Figure-8 far_row must be above (smaller than) near_row")
+    if round(settings["near_row"] - settings["far_row"], 6) < _MIN_ROW_GAP:
+        raise ValueError("Figure-8 far_row must be at least %s smaller than near_row" % _MIN_ROW_GAP)
     if settings["turn_off"] > settings["turn_on"] or settings["min_width_px"] >= settings["max_width_px"]:
         raise ValueError("Figure-8 turn_off or min_width_px is larger than its partner")
     return settings
@@ -343,7 +345,8 @@ class Figure8Policy:
         """
         if junction is not None:
             self._clear_frames = 0
-            if junction[1] < 0.55 * height:
+            far, near = self.settings["far_row"], self.settings["near_row"]
+            if junction[1] < (far + _AHEAD * (near - far)) * height:
                 self._came_from_afar = True
             elif self._came_from_afar:
                 self._junction_frames += 1

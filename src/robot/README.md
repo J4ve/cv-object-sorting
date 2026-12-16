@@ -74,7 +74,7 @@ guesses: a white line, and a finish after two crossings (one lap, passing the mi
   <tr><td><code>rotate</code></td><td>Degrees clockwise (0, 90, 180, 270) that put "ahead" at the top of the picture</td></tr>
   <tr><td><code>contrast</code></td><td>How much the line must differ from the floor around it, 1 to 255</td></tr>
   <tr><td><code>min_width_px</code>, <code>max_width_px</code></td><td>Line width in a picture scaled to 320 pixels wide</td></tr>
-  <tr><td><code>near_row</code>, <code>far_row</code></td><td>Heights, as a fraction from the top, where the line is read. Keep <code>near_row</code> above any part of the robot in view.</td></tr>
+  <tr><td><code>near_row</code>, <code>far_row</code></td><td>Heights, as a fraction from the top, where the line is read. Keep <code>near_row</code> above any part of the robot in view, and at least 0.3 below <code>far_row</code> in the picture (<code>near_row</code> minus <code>far_row</code>). Crossings are counted between these two rows.</td></tr>
   <tr><td><code>turn_on</code>, <code>turn_off</code></td><td>Steering error (0 to 1) that starts and ends a pivot</td></tr>
   <tr><td><code>slow_speed</code></td><td>Speed at crossings and forks. It must not exceed the profile's <code>speed</code>, or the controller faults. Whether the motors turn at 130 is untested.</td></tr>
   <tr><td><code>acquire_frames</code></td><td>Good frames in a row before moving</td></tr>

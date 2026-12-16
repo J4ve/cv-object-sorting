@@ -123,6 +123,21 @@ class Crossing(unittest.TestCase):
                     self.assertEqual(policy.crossings, 1)
 
 
+    def test_a_second_pass_counts_again_wherever_the_rows_are_set(self):
+        # Rows moved for a part of the robot in view, or for a short look ahead.
+        for near, far in ((0.9, 0.4), (0.55, 0.2), (0.9, 0.6)):
+            with self.subTest(near_row=near, far_row=far):
+                policy = Figure8Policy(dict(PEN_SETTINGS, near_row=near, far_row=far))
+                jpegs = [pen_view(*pose) for pose in along(self.UP, 90)]
+                counts = []
+                for lap in range(2):
+                    policy._expected = None     # round the loop, the line is met afresh
+                    for i, jpeg in enumerate(jpegs):
+                        policy(Frame(lap * len(jpegs) + i + 1, 0.0, jpeg, 0.0))
+                    counts.append(policy.crossings)
+                self.assertEqual(counts, [1, 2])
+
+
 class Ambiguity(unittest.TestCase):
     def test_a_fork_slows_the_robot_far_off_and_stops_it_close_up(self):
         # Toward a T: no branch continues the way the robot came.
@@ -235,7 +250,7 @@ class Settings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, "figure8.json")
             for bad in ({"colour": "white"}, {"line": "red"}, {"contrast": "40"}, {"rotate": 45},
-                        {"far_row": 0.9, "near_row": 0.8}, {"turn_off": 0.5}):
+                        {"far_row": 0.9, "near_row": 0.8}, {"far_row": 0.65}, {"turn_off": 0.5}):
                 path.write_text(json.dumps(bad), encoding="utf-8")
                 with self.assertRaises(ValueError, msg=bad):
                     load_settings(path)
