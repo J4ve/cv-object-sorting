@@ -212,10 +212,10 @@ def classify(frames: list, classifier) -> list:
         guess = classifier.predict(Image.open(io.BytesIO(jpeg)))
         image = decode(jpeg)
         boxes = find_items(image)
-        picked = pick_item(boxes)
-        item = None
-        if picked is not None:
-            item = classifier.predict(Image.fromarray(crop(image, boxes[picked])))
+        guesses = []
+        for box in boxes:
+            item = classifier.predict(Image.fromarray(crop(image, box)))
+            guesses.append((item["raw_label"], item["confidence"]))
         results.append(
             {
                 "seconds": seconds,
@@ -223,9 +223,8 @@ def classify(frames: list, classifier) -> list:
                 "label": guess["raw_label"],
                 "confidence": guess["confidence"],
                 "boxes": boxes,
-                "picked": picked,
-                "item_label": item["raw_label"] if item else None,
-                "item_confidence": item["confidence"] if item else None,
+                "guesses": guesses,  # (class, confidence) for each box, in the same order
+                "picked": pick_item(boxes),
             }
         )
     return results
@@ -246,8 +245,9 @@ def write_page(results: list, url: str, out_dir: Path) -> Path:
     for i, r in enumerate(results, start=1):
         name = f"frame-{i}.jpg"
         (out_dir / name).write_bytes(r["jpeg"])
+        tags = [f"{html.escape(name)} {conf * 100:.1f}%" for name, conf in r["guesses"]]
         boxes = [
-            f'<div class="box other" style="{_box_style(box)}"></div>'
+            f'<div class="box other" style="{_box_style(box)}"><span class="tag">{tags[j]}</span></div>'
             for j, box in enumerate(r["boxes"])
             if j != r["picked"]
         ]
@@ -255,7 +255,8 @@ def write_page(results: list, url: str, out_dir: Path) -> Path:
         if r["picked"] is None:
             label, detail = "No item found", whole
         else:
-            label = f"{html.escape(r['item_label'])} {r['item_confidence'] * 100:.1f}%"
+            label = tags[r["picked"]]
+            # Last, so the picked box and its tag sit on top where boxes overlap.
             boxes.append(
                 f'<div class="box picked" style="{_box_style(r["boxes"][r["picked"]])}">'
                 f'<span class="tag">{label}</span></div>'
@@ -288,8 +289,10 @@ img {{ width: 100%; display: block; }}
 .box {{ position: absolute; box-sizing: border-box; }}
 .other {{ border: 2px solid {OTHER_COLOR}; }}
 .picked {{ border: 4px solid {PICKED_COLOR}; }}
-.tag {{ position: absolute; left: -4px; top: -4px; background: {PICKED_COLOR}; color: #fff;
-  font-weight: 600; font-size: 14px; padding: 1px 6px; white-space: nowrap; }}
+.tag {{ position: absolute; left: -4px; top: -4px; font-weight: 600; font-size: 14px;
+  padding: 1px 6px; white-space: nowrap; }}
+.other .tag {{ left: -2px; top: -2px; background: {OTHER_COLOR}; color: #000; font-size: 12px; }}
+.picked .tag {{ background: {PICKED_COLOR}; color: #fff; }}
 .key {{ display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 4px; }}
 figcaption {{ padding: 10px 14px 14px; }}
 .n {{ color: #71717a; font-size: 14px; }}
@@ -299,9 +302,10 @@ figcaption {{ padding: 10px 14px 14px; }}
 <h1>Five-class model on each camera frame</h1>
 <p>Read from {html.escape(url)} ({html.escape(taken)}).
 <span class="key" style="background:{OTHER_COLOR}"></span>Boxes mark each item that stands out
-from the floor's color; the bottom middle, where the robot's scoop shows, is not searched.
-<span class="key" style="background:{PICKED_COLOR}"></span>The largest box is the picked item,
-labeled with the model's guess for a square cut around it alone. The model always answers with
+from the floor's color; the bottom middle, where the robot's scoop shows, is not searched. Each
+box is labeled with the model's guess for a square cut around that item alone.
+<span class="key" style="background:{PICKED_COLOR}"></span>The largest box is the picked item.
+The model always answers with
 one of its five classes (Cardboard, Glass, Metal, Paper, Plastic), even when the picture shows
 none of them.</p>
 <div class="grid">
@@ -378,7 +382,8 @@ def run(args, run_dir: Path, log: RunLog) -> int:
         if r["picked"] is None:
             item = "no item found"
         else:
-            item = f"{r['item_label']:<9} {r['item_confidence'] * 100:5.1f}%  ({len(r['boxes'])} found)"
+            name, conf = r["guesses"][r["picked"]]
+            item = f"{name:<9} {conf * 100:5.1f}%  ({len(r['boxes'])} found)"
         log.say(f"  Frame {i} at {r['seconds']:4.1f} s:  {item:<28}  {whole}")
 
     page = write_page(results, url, run_dir)

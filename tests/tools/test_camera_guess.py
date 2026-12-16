@@ -23,31 +23,35 @@ _spec = importlib.util.spec_from_file_location(
 camera_guess = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(camera_guess)
 
-# The item finder's boxes on a real robot camera frame from an earlier HarveyRobot test run:
-# two narrow upright shapes and a wide dark area on the left.
+# The item finder's boxes on a real robot camera frame from an earlier HarveyRobot test run
+# (two narrow upright shapes and a wide dark area on the left), and the model's guess for each.
 ROBOT_FRAME_BOXES = [(0.83, 0.09, 0.93, 0.85), (0.6, 0.0, 0.72, 0.82), (0.0, 0.0, 0.4, 1.0)]
+ROBOT_FRAME_GUESSES = [("Cardboard", 0.642), ("Cardboard", 0.686), ("Cardboard", 0.987)]
 
 
 class ItemBoxesTest(unittest.TestCase):
-    # Intent: the captain asked that the view find several items but select one, and draw the
-    # selected one's box in its own color.
+    # Intent: the captain asked that the view find several items but select one, draw the
+    # selected one's box in its own color, and show a guess on every box.
 
     def test_picks_the_largest_box(self):
         # Areas by hand: 0.10 x 0.76 = 0.076, 0.12 x 0.82 = 0.098, 0.40 x 1.00 = 0.40.
         self.assertEqual(camera_guess.pick_item(ROBOT_FRAME_BOXES), 2)
         self.assertIsNone(camera_guess.pick_item([]))
 
-    def test_page_boxes_every_item_and_colors_the_picked_one_apart(self):
+    def test_page_labels_every_box_and_colors_the_picked_one_apart(self):
         result = {
             "seconds": 0.0, "jpeg": SAMPLES[0].read_bytes(), "label": "Cardboard", "confidence": 0.677,
-            "boxes": ROBOT_FRAME_BOXES, "picked": 2, "item_label": "Plastic", "item_confidence": 0.81,
+            "boxes": ROBOT_FRAME_BOXES, "guesses": ROBOT_FRAME_GUESSES, "picked": 2,
         }
         with tempfile.TemporaryDirectory() as out:
             page = camera_guess.write_page([result], "http://127.0.0.1:4747/video", Path(out)).read_text(encoding="utf-8")
-        others = re.findall(r'class="box other" style="([^"]*)"', page)
+        others = re.findall(r'class="box other" style="([^"]*)"><span class="tag">([^<]*)<', page)
         picked = re.findall(r'class="box picked" style="([^"]*)"><span class="tag">([^<]*)<', page)
-        self.assertEqual(len(others), 2)
-        self.assertEqual(picked, [("left:0.00%;top:0.00%;width:40.00%;height:100.00%", "Plastic 81.0%")])
+        self.assertEqual(others, [
+            ("left:83.00%;top:9.00%;width:10.00%;height:76.00%", "Cardboard 64.2%"),
+            ("left:60.00%;top:0.00%;width:12.00%;height:82.00%", "Cardboard 68.6%"),
+        ])
+        self.assertEqual(picked, [("left:0.00%;top:0.00%;width:40.00%;height:100.00%", "Cardboard 98.7%")])
         other_border = re.search(r"\.other \{ border: (\S+) solid (\S+?);", page).groups()
         picked_border = re.search(r"\.picked \{ border: (\S+) solid (\S+?);", page).groups()
         self.assertNotEqual(other_border[1], picked_border[1])

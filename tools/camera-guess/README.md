@@ -1,8 +1,8 @@
 # Camera guess
 
 Shows the trained five-class waste model's top guess and confidence on a few frames from the
-robot's phone camera, with a box around each item found on a frame and the model's guess for
-the largest one. It is a tool for the robot work planned for the Final project and is not
+robot's phone camera, with a box around each item found on a frame, the model's guess for each
+item, and the largest item picked. It is a tool for the robot work planned for the Final project and is not
 part of the Midterm deliverable.
 
 It reads only the camera's MJPEG stream (MJPEG: a series of JPEG pictures over one HTTP
@@ -60,9 +60,10 @@ marks as an item each patch that differs from the picture's typical (median) col
 the floor, and skips the bottom middle of the picture, where the robot's scoop shows. Patches
 smaller than 0.8% or larger than 60% of the picture are not items.
 
-On each frame the page draws every item's box in cyan and picks the box with the largest area,
-drawn in magenta with the model's guess for a square cut around it alone. Below each frame it
-also gives the guess for the whole frame. The finder works best when most of the picture is
+On each frame the page draws every item's box, tagged with the model's guess for a square cut
+around that item alone. The box with the largest area is the picked item, drawn in magenta; the
+others are cyan. Below each frame it repeats the picked item's guess and gives the guess for the
+whole frame. The finder works best when most of the picture is
 plain floor: when something covers half the lens, the uncovered floor itself can show up as an
 item.
 
@@ -83,7 +84,7 @@ python -m unittest tests.tools.test_camera_guess
 Serves real sample pictures as a stand-in camera stream on this computer and checks that each
 frame arrives whole, that a typed camera address becomes its stream address with or without its
 port, that any failure prints a PROBLEM line, that the robot board's motor route is refused, and
-that the page boxes every item and colors the picked one apart. It needs no TensorFlow.
+that the page labels every box and colors the picked one apart. It needs no TensorFlow.
 `python -m unittest tests.tools.test_item_finder` checks the item finder on a sample photo and
 needs OpenCV from `requirements.txt`.
 For a run by hand without the phone, start the stand-in with
