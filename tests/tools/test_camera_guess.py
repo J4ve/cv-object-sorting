@@ -45,13 +45,15 @@ class ItemBoxesTest(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as out:
             page = camera_guess.write_page([result], "http://127.0.0.1:4747/video", Path(out)).read_text(encoding="utf-8")
-        others = re.findall(r'class="box other" style="([^"]*)"><span class="tag">([^<]*)<', page)
-        picked = re.findall(r'class="box picked" style="([^"]*)"><span class="tag">([^<]*)<', page)
+        others = re.findall(r'class="box other" style="([^"]*)"><span class="([^"]*)">([^<]*)<', page)
+        picked = re.findall(r'class="box picked" style="([^"]*)"><span class="([^"]*)">([^<]*)<', page)
+        # The box starting at 83% across hangs its tag from its right edge, or the tag would run
+        # past the picture's edge and be cut off.
         self.assertEqual(others, [
-            ("left:83.00%;top:9.00%;width:10.00%;height:76.00%", "Cardboard 64.2%"),
-            ("left:60.00%;top:0.00%;width:12.00%;height:82.00%", "Cardboard 68.6%"),
+            ("left:83.00%;top:9.00%;width:10.00%;height:76.00%", "tag right", "Cardboard 64.2%"),
+            ("left:60.00%;top:0.00%;width:12.00%;height:82.00%", "tag", "Cardboard 68.6%"),
         ])
-        self.assertEqual(picked, [("left:0.00%;top:0.00%;width:40.00%;height:100.00%", "Cardboard 98.7%")])
+        self.assertEqual(picked, [("left:0.00%;top:0.00%;width:40.00%;height:100.00%", "tag", "Cardboard 98.7%")])
         other_border = re.search(r"\.other \{ border: (\S+) solid (\S+?);", page).groups()
         picked_border = re.search(r"\.picked \{ border: (\S+) solid (\S+?);", page).groups()
         self.assertNotEqual(other_border[1], picked_border[1])

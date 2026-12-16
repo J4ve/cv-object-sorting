@@ -239,15 +239,22 @@ def _box_style(box) -> str:
     return f"left:{x0 * 100:.2f}%;top:{y0 * 100:.2f}%;width:{(x1 - x0) * 100:.2f}%;height:{(y1 - y0) * 100:.2f}%"
 
 
+def _tag(box, text: str) -> str:
+    # A tag is up to about a third of a 340-pixel-wide frame, so one on a box that starts in the
+    # right third would run past the picture's edge and be cut off; it hangs from the right instead.
+    side = " right" if box[0] > 0.65 else ""
+    return f'<span class="tag{side}">{text}</span>'
+
+
 def write_page(results: list, url: str, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     cards = []
     for i, r in enumerate(results, start=1):
         name = f"frame-{i}.jpg"
         (out_dir / name).write_bytes(r["jpeg"])
-        tags = [f"{html.escape(name)} {conf * 100:.1f}%" for name, conf in r["guesses"]]
+        tags = [f"{html.escape(cls)} {conf * 100:.1f}%" for cls, conf in r["guesses"]]
         boxes = [
-            f'<div class="box other" style="{_box_style(box)}"><span class="tag">{tags[j]}</span></div>'
+            f'<div class="box other" style="{_box_style(box)}">{_tag(box, tags[j])}</div>'
             for j, box in enumerate(r["boxes"])
             if j != r["picked"]
         ]
@@ -257,10 +264,8 @@ def write_page(results: list, url: str, out_dir: Path) -> Path:
         else:
             label = tags[r["picked"]]
             # Last, so the picked box and its tag sit on top where boxes overlap.
-            boxes.append(
-                f'<div class="box picked" style="{_box_style(r["boxes"][r["picked"]])}">'
-                f'<span class="tag">{label}</span></div>'
-            )
+            box = r["boxes"][r["picked"]]
+            boxes.append(f'<div class="box picked" style="{_box_style(box)}">{_tag(box, label)}</div>')
             count = len(r["boxes"])
             found = "1 item found" if count == 1 else f"{count} items found, picked the largest"
             detail = f"{found}. {whole}"
@@ -293,6 +298,7 @@ img {{ width: 100%; display: block; }}
   padding: 1px 6px; white-space: nowrap; }}
 .other .tag {{ left: -2px; top: -2px; background: {OTHER_COLOR}; color: #000; font-size: 12px; }}
 .picked .tag {{ background: {PICKED_COLOR}; color: #fff; }}
+.box .tag.right {{ left: auto; right: -2px; }}
 .key {{ display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 4px; }}
 figcaption {{ padding: 10px 14px 14px; }}
 .n {{ color: #71717a; font-size: 14px; }}
