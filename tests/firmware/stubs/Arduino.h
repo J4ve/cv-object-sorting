@@ -1,9 +1,10 @@
 // Minimal host stand-ins for the Arduino core, enough to compile HarveyRobot.ino
-// unchanged and watch what it writes to each pin.
+// unchanged and watch what it writes to each pin and to USB serial.
 #pragma once
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <string>
 
 #define PROGMEM
@@ -31,13 +32,37 @@ class String {
   String(const char* s) : s_(s) {}
   char charAt(unsigned i) const { return i < s_.size() ? s_[i] : 0; }
   int toInt() const { return atoi(s_.c_str()); }
+  unsigned length() const { return s_.size(); }
+  const char* c_str() const { return s_.c_str(); }
  private:
   std::string s_;
 };
 
 struct SerialStub {
+  std::deque<char> in;  // bytes typed on the computer, not yet read by the sketch
+  std::string out;      // everything the sketch printed
   void begin(long) {}
-  template <class T> void print(const T&) {}
-  template <class T> void println(const T&) {}
+  int available() { return in.size(); }
+  int read() {
+    if (in.empty()) return -1;
+    char c = in.front();
+    in.pop_front();
+    return (unsigned char)c;
+  }
+  void flush() {}
+  void print(const char* s) { out += s; }
+  void print(const String& s) { out += s.c_str(); }
+  template <class T> void println(const T& v) { print(v); out += "\r\n"; }
 };
 inline SerialStub Serial;
+
+struct EspStub {
+  int restarts = 0;
+  int dutyAtRestart = 0;  // summed PWM of every pin when restart() was called
+  void restart() {
+    restarts++;
+    dutyAtRestart = 0;
+    for (int d : board.duty) dutyAtRestart += d;
+  }
+};
+inline EspStub ESP;
