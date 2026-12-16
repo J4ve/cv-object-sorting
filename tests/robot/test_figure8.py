@@ -152,6 +152,20 @@ class Ambiguity(unittest.TestCase):
         self.assertEqual({d.command for d in decisions} - {"F", "S"}, set())
 
 
+    def test_moving_the_rows_moves_what_counts_as_a_close_fork(self):
+        # Rows raised to keep a part of the robot out of view: the same T, now close.
+        policy = Figure8Policy(dict(PEN_SETTINGS, near_row=0.55, far_row=0.2))
+        decision = decide(policy, held(pen_view(535, 1120, 0)))[-1]
+        self.assertEqual((decision.command, decision.reason),
+                         ("S", "ambiguous: two branches are equally likely"))
+
+    def test_moving_the_rows_moves_what_counts_as_a_short_view(self):
+        # A short look ahead: a line seen up to far_row is not a short view of it.
+        policy = Figure8Policy(dict(PEN_SETTINGS, far_row=0.6))
+        decisions = decide(policy, [pen_view(525, y, 0) for y in range(1300, 1240, -15)])
+        self.assertEqual([(d.command, d.speed) for d in decisions[2:]], [("F", None)] * 2)
+
+
 class LineLoss(unittest.TestCase):
     def test_bare_paper_stops_and_the_line_must_be_seen_again_several_times_to_move(self):
         line = view(LOOP, 35, 700, 0)

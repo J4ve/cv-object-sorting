@@ -48,7 +48,9 @@ _AMBIGUOUS = 20                        # two branches this close in bend are equ
 _JUNCTION_ARMS = 4                     # a crossing has four ways out; a plain line has two
 _MIN_CLIMB = 0.2                       # of the height: a shorter stretch could be any edge
 _MIN_ROW_GAP = 0.3                     # less between near_row and far_row leaves no way to count
-_AHEAD = 0.3                           # of that gap, from far_row: a crossing above is still ahead
+# How far down from far_row to near_row (0 to 1) something ends before it counts as close.
+_AHEAD = 0.3                           # a crossing still coming, and a line seen far enough
+_FORK_CLOSE = 0.5                      # a fork the robot must not drive into
 
 
 def load_settings(path=CONFIG):
@@ -295,7 +297,7 @@ class Figure8Policy:
         seen["path"] = [[int(round(x)), int(round(y))] for x, y in points]
         if path["why"]:
             return self._halt(path["why"], seen)
-        if path["fork"] is not None and (path["fork"] >= 0.65 * height or len(points) < 3):
+        if path["fork"] is not None and (path["fork"] >= self._row(_FORK_CLOSE, height) or len(points) < 3):
             return self._halt("ambiguous: two branches are equally likely", seen)
 
         offset = lambda x: (x - width / 2) / (width / 2)
@@ -325,9 +327,14 @@ class Figure8Policy:
             speed, side = s["slow_speed"], side + ", slow: fork ahead"
         elif path["junction"] is not None:
             speed, side = s["slow_speed"], side + ", slow: crossing"
-        elif fy > 0.55 * height:
+        elif fy > self._row(_AHEAD, height):
             speed, side = s["slow_speed"], side + ", slow: short view of the line"
         return Decision(self._turning, side, speed, observed=seen)
+
+    def _row(self, share, height):
+        """A height between the two rows the line is read at, so moving them moves it too."""
+        far, near = self.settings["far_row"], self.settings["near_row"]
+        return (far + share * (near - far)) * height
 
     def _halt(self, why, seen):
         # The remembered position stays, so the same line is picked up again, never a new one
@@ -345,8 +352,7 @@ class Figure8Policy:
         """
         if junction is not None:
             self._clear_frames = 0
-            far, near = self.settings["far_row"], self.settings["near_row"]
-            if junction[1] < (far + _AHEAD * (near - far)) * height:
+            if junction[1] < self._row(_AHEAD, height):
                 self._came_from_afar = True
             elif self._came_from_afar:
                 self._junction_frames += 1
