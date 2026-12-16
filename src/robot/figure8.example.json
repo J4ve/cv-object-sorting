@@ -1,0 +1,14 @@
+{
+  "line": "white",
+  "rotate": 0,
+  "contrast": 40,
+  "min_width_px": 4,
+  "max_width_px": 40,
+  "near_row": 0.9,
+  "far_row": 0.4,
+  "turn_on": 0.22,
+  "turn_off": 0.1,
+  "slow_speed": 130,
+  "acquire_frames": 3,
+  "finish_crossings": 2
+}

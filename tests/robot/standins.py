@@ -86,7 +86,8 @@ class _CameraHandler(BaseHTTPRequestHandler):
         try:
             while camera.mode != "down" and not camera.closed:
                 if camera.mode != "pause":
-                    jpeg = PHOTOS[0] if camera.mode == "frozen" else PHOTOS[sent % len(PHOTOS)]
+                    photos = camera.photos
+                    jpeg = photos[0] if camera.mode == "frozen" else photos[sent % len(photos)]
                     sent += 1
                     self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n")
                     self.wfile.flush()
@@ -101,7 +102,8 @@ class _CameraHandler(BaseHTTPRequestHandler):
 class CameraStandIn(_Server):
     """mode: play, pause (connection open, no frames), frozen (one picture over and over), down."""
 
-    def __init__(self):
+    def __init__(self, photos=PHOTOS):
+        self.photos = photos    # may be replaced while playing: the robot's view changes
         self.mode = "play"
         self.closed = False
         super().__init__(_CameraHandler)
