@@ -5,7 +5,8 @@ time, and records which parts were in use. It is a tool for the robot work plann
 project and is not part of the Midterm deliverable.
 
 It runs on Windows 10 or 11 with Windows PowerShell 5.1, installs nothing and needs no Internet.
-It sends no motor command: the only requests to the robot are `GET /` or `GET /health`.
+It sends stop commands and no other drive command: the only requests to the robot are
+`GET /cmd?d=S&s=0` (stop), `GET /` and `GET /health`, so nothing it sends can move the motors.
 
 ## Start
 
@@ -15,9 +16,10 @@ It sends no motor command: the only requests to the robot are `GET /` or `GET /h
    keep them.
 4. Choose what to do:
    - **Check (C):** a 10-minute stage A or stage B log.
-   - **Test run (T):** 30 s of ESP32 checks alone, then 120 s of video plus checks, with a live view.
+   - **Test run (T):** 30 s of stop commands alone, then 120 s of video plus stop commands, with a
+     live view and a flashing window that the camera films.
    - **Robot Wi-Fi settings (R):** save the network the robot should join, over USB.
-   - **Compare (M):** two test runs side by side.
+   - **Compare (M):** two test runs side by side, or all full-length runs grouped by network label.
 
 A value the chosen action needs and does not have is asked for. See
 [`SWAP-CHECKLIST.md`](SWAP-CHECKLIST.md) before changing a camera, network, laptop or board.
@@ -36,23 +38,79 @@ your filled-in one.
 <tr><td><code>robot.address_source</code></td><td><code>usb</code> (read from the board's status line), <code>name</code> (<code>&lt;name&gt;.local</code>) or <code>typed</code></td></tr>
 <tr><td><code>robot.address</code>, <code>robot.name</code></td><td>Used by the <code>typed</code> and <code>name</code> sources</td></tr>
 <tr><td><code>robot.serial_port</code></td><td>Picked from the ports Windows lists</td></tr>
-<tr><td><code>robot.check_path</code></td><td><code>/</code> (the control page) or <code>/health</code> (a short status line)</td></tr>
+<tr><td><code>robot.test_check</code></td><td>What a test run sends: <code>stop</code> (<code>GET /cmd?d=S&amp;s=0</code>, the default), <code>/</code> (the control page) or <code>/health</code> (a short status line)</td></tr>
 </table>
 
 Firmware that does not print a status line or serve `/health` can still be tested: use the
-`typed` source and the `/` check path.
+`typed` source. A setup file from an earlier version keeps its labels and addresses; its
+`check_path` is ignored, so its test runs send stop commands.
 
-## Test run pass rule
+## Test run
 
-All of these, in the 120 s video window:
+Point the camera at the left half of the laptop screen. In the 120 s video window that half is
+covered by a black window that turns white for 200 ms at random intervals of 0.8 to 1.2 s.
+Windows is asked to keep the screen on while that window shows.
+The light flashes about once a second for two minutes, so anyone sensitive to flashing light
+should look away.
 
-- 0 missed ESP32 checks. A check is sent on each 1 s tick (skipped while the last one is still
-  running) and has 1.5 s in total to be answered.
-- The first frame arrives within 5 s of starting to connect.
-- Every wait between frames after the first one, and the wait still open at the end, is under
-  1.00 s.
+One request is sent every 100 ms, start to start, with `Connection: close` and 1.5 s in total
+to be answered. A tick that comes while the last request is still running is skipped, never
+queued. With `stop` this is the rate of the drive loop in `src/robot`.
 
-An ESP32 restart seen on USB or in `/health` is noted in the summary.
+### What a run reports
+
+For the 120 s video window:
+
+- requests sent, answered and lost;
+- reply time p50, p95, p99 and max, and replies over 300 ms (where the drive loop faults);
+- gaps over 600 ms (the firmware watchdog) between answered requests, and the longest gap,
+  counting the wait for the first answer and the wait still open at the end;
+- frames, frames per second after the first (frames divided by the time from the first frame
+  to the end of the window), frame gap p95 and max (max includes the wait still open at the
+  end), and when the first frame arrived;
+- frame age p50 and p95, and flashes seen of flashes sent.
+
+The 30 s of requests alone are reported apart.
+
+Percentiles are linear interpolations between the two closest ranks (as Excel
+`PERCENTILE.INC`). Reply percentiles are over answered requests; lost ones are counted apart.
+
+**Frame age** is the time from a flash starting to the arrival of the first frame whose
+brightness crosses halfway between the dark and bright levels, both read from the laptop's own
+clock. It includes the screen's own delay. A flash with no such frame within 2 s is unseen.
+Flashes come closer together than 2 s, so when delays are long the tool pairs flashes with
+crossings, in order, so that the age changes least from one flash to the next. Brightness is
+worked out after the window closes, so it cannot slow the reading of frames. If dark and bright
+differ by less than 10 grey levels of 255, the camera did not see the screen and every flash is
+unseen.
+
+### Verdict
+
+A run reads **measured, no verdict** unless `HarveyRobotTest-thresholds.json`, beside the
+script, holds limits for the run's network label. The tool never writes that file. Its form is:
+
+```json
+{ "<network label>": { "reply_p95_ms": 0, "lost": 0, "longest_gap_ms": 0,
+                       "frames_per_second": 0, "frame_age_p95_ms": 0 } }
+```
+
+The zeros are placeholders, not proposed limits. All five are needed for a verdict; any other
+measure named in `run.json` may be limited too, except the two sent counts.
+`frames_per_second`, `frames`, `answered` and `flashes_seen` are lowest allowed values, the
+rest highest allowed values. Each limited measure is marked within or outside, and the run is
+PASS only with all within, otherwise FAIL. A shortened run, or one that did not send stop
+commands, gets no verdict.
+
+An ESP32 restart seen on USB is noted in the summary (`/health` checks also show one).
+
+### Laptop hotspot
+
+A test run also works while the laptop itself hosts the network with Windows mobile hotspot.
+Use the `typed` or `usb` address source, or `name` if the name resolves there. The run records
+that the hotspot was on, the band it is set to (or `unknown` when Windows does not say) and the
+laptop's own Wi-Fi connectivity, which shows whether it was sharing an Internet connection.
+Stage A and B checks expect the laptop to be joined to a network, so they do not apply to this
+setup.
 
 ## Stage A and stage B checks
 
@@ -73,15 +131,17 @@ Each test run or check writes a folder under `results/`, which git ignores.
 <tr><th>File</th><th>Holds</th></tr>
 <tr><td><code>summary.txt</code></td><td>Verdict, reasons and counts, with part labels and no network names</td></tr>
 <tr><td><code>run.json</code></td><td>Part labels, laptop model, Wi-Fi adapter, driver and power-saving values, JPEG quality, your yes or no answers, and the measured numbers</td></tr>
-<tr><td><code>video-frames.csv</code></td><td>Each frame's arrival time, the wait before it, its size and which socket read completed it</td></tr>
-<tr><td><code>robot-replies.csv</code></td><td>Each ESP32 check</td></tr>
+<tr><td><code>video-frames.csv</code></td><td>Each frame's arrival time, the wait before it, its size, which socket read completed it and its mean brightness</td></tr>
+<tr><td><code>flashes.csv</code></td><td>Each flash's start on the same clock, and its frame age when seen</td></tr>
+<tr><td><code>robot-replies.csv</code></td><td>Each request to the robot</td></tr>
 <tr><td><code>sample-frames</code></td><td>Pictures from the stream. They show whatever the camera saw.</td></tr>
 <tr><td><code>check-log.csv</code></td><td>Stage A or B samples</td></tr>
 <tr><td><code>usb.txt</code></td><td>The robot's USB lines</td></tr>
 </table>
 
 A full test run also updates `HarveyRobotTest-parts.csv`, the record of which parts are
-`verified` (passed a run), `works` (ran, no pass), `failed` or `untested`. A status only moves up.
+`verified` (passed a run), `works` (frames arrived and requests were answered), `failed` or
+`untested`. A status only moves up.
 
 ## Self-check
 
@@ -89,8 +149,12 @@ A full test run also updates `HarveyRobotTest-parts.csv`, the record of which pa
 powershell -ExecutionPolicy Bypass -File HarveyRobotTest-v2.ps1 -SelfCheck
 ```
 
-Re-scores the frame times of every saved run under `results/` with the pass rule's wait
-counting. It contacts nothing. It also reads runs saved by the first version of this tool.
+Re-scores every saved run under `results/` on what its files hold, and applies the thresholds
+file when there is one. It contacts nothing. It also reads runs saved by earlier versions of
+this tool, which hold no frame age; with one check a second their gaps are not counted.
 
 The options `-RobotOnlySeconds`, `-VideoSeconds` and `-CheckMinutes` shorten a trial. A shortened
-run can never pass and does not change the parts record.
+run gets no verdict and does not change the parts record. `-NoUsb` opens no serial port.
+
+The tool's tests run it against stand-ins on this computer (Windows only; the flash window
+appears while they run): `python -m unittest discover -s tests/tool`.

@@ -1,12 +1,16 @@
 # HarveyRobot test tool v2. Windows PowerShell 5.1, installs nothing, needs no Internet.
-# It never sends a motor command: the only robot requests are GET / or GET /health, and the
-# only USB command that changes anything is the network save typed in "robot Wi-Fi settings".
+# The only robot requests are GET /cmd?d=S&s=0 (stop, the test run's default), GET / and
+# GET /health, so nothing here can move the robot. The only USB command that changes anything is
+# the network save typed in "robot Wi-Fi settings".
 # Addresses, ports and part names come from the setup file or are asked for, never built in.
 param(
   [string]$SetupPath = '',
   [string]$ResultsRoot = '',
   [string]$PartsPath = '',
-  # Re-score the saved frame times of earlier runs. Contacts nothing.
+  [string]$ThresholdsPath = '',
+  # Open no serial port, for a computer whose ports are not the robot's.
+  [switch]$NoUsb,
+  # Re-score the saved files of earlier runs. Contacts nothing.
   [switch]$SelfCheck,
   [string[]]$Runs = @(),
   # Shorter values are for trying the tool. A shortened run can never PASS.
@@ -19,6 +23,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 if (-not $SetupPath) { $SetupPath = Join-Path $here 'HarveyRobotTest-setup.json' }
 if (-not $ResultsRoot) { $ResultsRoot = Join-Path $here 'results' }
 if (-not $PartsPath) { $PartsPath = Join-Path $here 'HarveyRobotTest-parts.csv' }
+if (-not $ThresholdsPath) { $ThresholdsPath = Join-Path $here 'HarveyRobotTest-thresholds.json' }
 
 # The USB command lines, replies and baud rate belong to firmware/HarveyRobot.
 $UsbBaud = 115200
@@ -28,39 +33,121 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.IO.Ports;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
-public class Score { public double FirstFrame = -1; public int Frames; public int LongWaits; public double MaxWait; public double OpenEnd; }
-
 public static class Rules {
-  // Waits are counted only after the first frame, and the wait still open at the end of the
-  // window counts too. Whole milliseconds, so a wait of exactly 1.000 s is not lost to rounding.
-  public static Score Rate(double[] t, double window) {
-    Score s = new Score();
-    long end = (long)Math.Round(window * 1000), prev = -1, max = 0;
-    foreach (double x in t) {
-      long ms = (long)Math.Round(x * 1000);
-      if (ms > end) break;
-      if (prev < 0) s.FirstFrame = ms / 1000.0;
-      else {
-        if (ms - prev >= 1000) s.LongWaits++;
-        if (ms - prev > max) max = ms - prev;
+  // The one request that uses /cmd. No setting, address or typed value is ever part of it.
+  public const string StopPath = "/cmd?d=S&s=0";
+
+  public static string CheckPath(string choice) {
+    if (choice == "/" || choice == "/health") return choice;
+    return StopPath;
+  }
+
+  // A host that held a slash, ? or # would put its own path in front of the chosen one.
+  public static string CheckUrl(string host, string choice) {
+    if (host == null || !Regex.IsMatch(host, @"\A[A-Za-z0-9][A-Za-z0-9.\-]*(:[0-9]{1,5})?\z"))
+      throw new ArgumentException("The robot address must be an IP address or a host name, optionally with :port.");
+    return "http://" + host + CheckPath(choice);
+  }
+
+  // Linear interpolation between the two closest ranks, as Excel's PERCENTILE.INC does it.
+  public static double Percentile(double[] values, double p) {
+    double[] v = (double[])values.Clone();
+    Array.Sort(v);
+    double at = (v.Length - 1) * p;
+    int low = (int)Math.Floor(at);
+    int high = Math.Min(low + 1, v.Length - 1);
+    return v[low] + (v[high] - v[low]) * (at - low);
+  }
+
+  // Under this many grey levels (of 255) between dark and bright the camera did not see the
+  // flashes, and crossings of the midpoint would be sensor noise.
+  public const double MinContrast = 10;
+  public const double SeenWithin = 2.0;
+  const double UnseenCost = 2.0;
+
+  // Seconds from each flash start to the first bright frame that answers it, or -1 for unseen.
+  public static double[] FlashAges(double[] t, double[] brightness, double[] flash) {
+    double[] ages = new double[flash.Length];
+    for (int i = 0; i < ages.Length; i++) ages[i] = -1;
+    if (t.Length < 2 || flash.Length == 0) return ages;
+    // A flash is white for about a fifth of the time, so the median is a dark frame.
+    double dark = Percentile(brightness, 0.5), bright = Percentile(brightness, 0.95);
+    if (bright - dark < MinContrast) return ages;
+    double mid = (dark + bright) / 2;
+    List<double> rise = new List<double>();
+    for (int j = 1; j < t.Length; j++) if (brightness[j] >= mid && brightness[j - 1] < mid) rise.Add(t[j]);
+
+    // Flashes are closer together than the 2 s limit, so "the first crossing after the start"
+    // can name the previous flash's crossing. The flash spacing is random and the camera's delay
+    // is nearly steady, so take the in-order pairing whose ages change least between flashes.
+    List<int> fi = new List<int>(), ri = new List<int>(), back = new List<int>();
+    List<double> cost = new List<double>(), age = new List<double>();
+    double best = UnseenCost * flash.Length;
+    int bestEnd = -1;
+    for (int i = 0; i < flash.Length; i++)
+      for (int j = 0; j < rise.Count; j++) {
+        double a = rise[j] - flash[i];
+        if (a <= 0 || a > SeenWithin) continue;
+        double c = UnseenCost * i;
+        int from = -1;
+        for (int k = 0; k < fi.Count; k++) {
+          if (fi[k] >= i || ri[k] >= j) continue;
+          double via = cost[k] + Math.Abs(a - age[k]) + UnseenCost * (i - fi[k] - 1);
+          if (via < c) { c = via; from = k; }
+        }
+        fi.Add(i); ri.Add(j); age.Add(a); cost.Add(c); back.Add(from);
+        double total = c + UnseenCost * (flash.Length - 1 - i);
+        if (total < best) { best = total; bestEnd = cost.Count - 1; }
       }
-      prev = ms; s.Frames++;
-    }
-    if (prev >= 0) {
-      s.OpenEnd = (end - prev) / 1000.0;
-      if (end - prev >= 1000) s.LongWaits++;
-      if (end - prev > max) max = end - prev;
-    }
-    s.MaxWait = max / 1000.0;
-    return s;
+    for (int k = bestEnd; k >= 0; k = back[k]) ages[fi[k]] = age[k];
+    return ages;
+  }
+
+  // Mean grey level of one JPEG picture, 0 to 255, or -1 when it cannot be decoded.
+  static double Brightness(byte[] jpeg) {
+    try {
+      using (Image full = Image.FromStream(new MemoryStream(jpeg)))
+      using (Bitmap small = new Bitmap(64, 36, PixelFormat.Format24bppRgb)) {
+        using (Graphics g = Graphics.FromImage(small)) {
+          g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+          g.DrawImage(full, 0, 0, small.Width, small.Height);
+        }
+        BitmapData d = small.LockBits(new Rectangle(0, 0, small.Width, small.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        byte[] px = new byte[d.Stride * d.Height];
+        Marshal.Copy(d.Scan0, px, 0, px.Length);
+        small.UnlockBits(d);
+        double sum = 0;
+        for (int y = 0; y < d.Height; y++)
+          for (int x = 0; x < d.Width; x++) {
+            int o = y * d.Stride + x * 3;
+            sum += 0.114 * px[o] + 0.587 * px[o + 1] + 0.299 * px[o + 2];
+          }
+        return sum / (d.Width * d.Height);
+      }
+    // GDI+ reports a damaged picture as ArgumentException, OutOfMemoryException or ExternalException,
+    // and one bad frame must not cost the run its results.
+    } catch (Exception) { return -1; }
+  }
+
+  // Called after the video window has closed, so it cannot delay the reading of a frame.
+  public static double[] BrightnessOf(Frame[] frames) {
+    double[] b = new double[frames.Length];
+    Parallel.For(0, frames.Length, delegate(int i) { b[i] = Brightness(frames[i].Jpeg); });
+    for (int i = 0; i < b.Length; i++) if (b[i] < 0) b[i] = i > 0 ? b[i - 1] : 0;
+    return b;
   }
 }
 
@@ -68,6 +155,7 @@ public class Reply { public string Phase; public double T; public string Status;
 
 public class Checker {
   public const int LimitMs = 1500;
+  public const int TickMs = 100;
   List<Reply> replies = new List<Reply>();
   public int Skipped;
   public volatile bool Done;
@@ -84,7 +172,8 @@ public class Checker {
     Thread t = new Thread(delegate() {
       try {
         q = (HttpWebRequest)WebRequest.Create(url);
-        q.Proxy = null; q.KeepAlive = false; q.Timeout = LimitMs; q.ReadWriteTimeout = LimitMs;
+        // A redirect would let the other end choose the next path, /cmd included.
+        q.Proxy = null; q.KeepAlive = false; q.AllowAutoRedirect = false; q.Timeout = LimitMs; q.ReadWriteTimeout = LimitMs;
         q.UserAgent = "HarveyRobotTest";
         using (HttpWebResponse resp = (HttpWebResponse)q.GetResponse())
         using (Stream s = resp.GetResponseStream()) {
@@ -119,11 +208,12 @@ public class Checker {
   public void Start(string url, int seconds, string phase) {
     ticker = new Thread(delegate() {
       Stopwatch sw = Stopwatch.StartNew();
-      for (int i = 0; i < seconds && !stop; i++) {
-        while (sw.ElapsedMilliseconds < i * 1000L && !stop) Thread.Sleep(5);
+      for (long due = 0; due < seconds * 1000L && !stop; due += TickMs) {
+        while (sw.ElapsedMilliseconds < due && !stop) Thread.Sleep(1);
         if (stop) break;
-        // A tick that finds the last request still running is skipped, never queued, so a slow reply cannot cause a burst.
-        if (request != null && request.IsAlive) { Skipped++; continue; }
+        // A tick that finds the last request still running, or that is a whole period late, is
+        // skipped and never queued, so a slow reply cannot cause a burst.
+        if ((request != null && request.IsAlive) || sw.ElapsedMilliseconds >= due + TickMs) { Skipped++; continue; }
         double at = sw.ElapsedMilliseconds / 1000.0;
         request = new Thread(delegate() {
           Reply r = Once(url);
@@ -145,12 +235,13 @@ public class Checker {
   public Reply[] Snapshot() { lock (replies) return replies.ToArray(); }
 }
 
-public class Frame { public double T; public int Bytes; public int Read; }
+public class Frame { public double T; public int Bytes; public int Read; public byte[] Jpeg; }
 
 public class VideoReader {
   List<Frame> frames = new List<Frame>();
   public int Width, Height;
   public double ConnectT = -1;
+  public volatile int Count;
   public volatile string Error = "";
   public volatile bool Ended;
   // Newest frame only. The reader overwrites it and never waits for whoever looks at it.
@@ -163,10 +254,11 @@ public class VideoReader {
       int nextSample = 0, reads = 0;
       try {
         req = (HttpWebRequest)WebRequest.Create(url);
-        req.Proxy = null; req.KeepAlive = false; req.Timeout = 5000; req.ReadWriteTimeout = Timeout.Infinite;
+        req.Proxy = null; req.KeepAlive = false; req.AllowAutoRedirect = false; req.Timeout = 5000; req.ReadWriteTimeout = Timeout.Infinite;
         req.UserAgent = "HarveyRobotTest";
         using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
         using (Stream s = resp.GetResponseStream()) {
+          if (resp.StatusCode != HttpStatusCode.OK) throw new InvalidOperationException("the camera answered HTTP " + (int)resp.StatusCode);
           ConnectT = sw.ElapsedMilliseconds / 1000.0;
           byte[] buf = new byte[4 * 1024 * 1024]; int len = 0, scan = 0, soi = -1;
           while (!stop) {
@@ -198,9 +290,10 @@ public class VideoReader {
               }
               if (w > 0 && h > 0 && !stop) {
                 Frame f = new Frame(); f.T = t; f.Bytes = eoi - soi; f.Read = reads;
-                lock (frames) { frames.Add(f); Width = w; Height = h; }
                 byte[] copy = new byte[eoi - soi];
                 Buffer.BlockCopy(buf, soi, copy, 0, copy.Length);
+                f.Jpeg = copy;
+                lock (frames) { frames.Add(f); Width = w; Height = h; Count = frames.Count; }
                 Latest = copy;
                 if (nextSample < sampleTimes.Length && t >= sampleTimes[nextSample]) {
                   File.WriteAllBytes(Path.Combine(sampleDir, "frame-" + (nextSample + 1).ToString("00") + "-at-" + ((int)t).ToString("000") + "s.jpg"), copy);
@@ -226,7 +319,57 @@ public class VideoReader {
     if (th != null) th.Join(3000);
   }
   public Frame[] Snapshot() { lock (frames) return frames.ToArray(); }
-  public double[] Times() { Frame[] f = Snapshot(); double[] t = new double[f.Length]; for (int i = 0; i < f.Length; i++) t[i] = f[i].T; return t; }
+}
+
+// A borderless window over the left half of the screen, black, white for 200 ms at random
+// intervals. Each start is read from the video reader's clock, so it and a frame's arrival
+// can be subtracted.
+public class Flasher {
+  public const string Title = "HarveyRobot flash";
+  // ES_CONTINUOUS alone clears the request; ES_DISPLAY_REQUIRED keeps the screen from switching
+  // off, which would hide the flashes. The request belongs to the calling thread.
+  const uint Continuous = 0x80000000, DisplayRequired = 0x00000002;
+  [DllImport("kernel32.dll")] static extern uint SetThreadExecutionState(uint flags);
+  const double WhiteFor = 0.2;
+  List<double> starts = new List<double>();
+  Thread th; volatile bool stop;
+
+  public void Start(VideoReader video, double lastStart) {
+    th = new Thread(delegate() {
+      Rectangle screen = Screen.PrimaryScreen.Bounds;
+      using (Form form = new Form()) {
+        form.Text = Title; form.FormBorderStyle = FormBorderStyle.None; form.BackColor = Color.Black;
+        form.StartPosition = FormStartPosition.Manual; form.TopMost = true;
+        form.Bounds = new Rectangle(screen.Left, screen.Top, (screen.Width + 1) / 2, screen.Height);
+        form.Show();
+        SetThreadExecutionState(Continuous | DisplayRequired);
+        Random random = new Random();
+        double next = -1, off = -1;
+        while (!stop) {
+          Application.DoEvents();
+          double now = video.Elapsed();
+          // Flashes wait for the first frame: before it nothing could be seen.
+          if (next < 0 && video.Count > 0) next = now + 0.8 + 0.4 * random.NextDouble();
+          if (off >= 0 && now >= off) { form.BackColor = Color.Black; form.Refresh(); off = -1; }
+          if (next >= 0 && now >= next && next <= lastStart) {
+            form.BackColor = Color.White; form.Refresh();
+            double at = video.Elapsed();
+            lock (starts) starts.Add(at);
+            off = at + WhiteFor;
+            next = at + 0.8 + 0.4 * random.NextDouble();
+          }
+          Thread.Sleep(1);
+        }
+        SetThreadExecutionState(Continuous);
+        form.Close();
+      }
+    });
+    th.SetApartmentState(ApartmentState.STA);
+    th.IsBackground = true;
+    th.Start();
+  }
+  public void Stop() { stop = true; if (th != null) th.Join(2000); }
+  public double[] Starts() { lock (starts) return starts.ToArray(); }
 }
 
 // Runs on its own thread and only reads from the reader and the checker.
@@ -236,6 +379,10 @@ public class Preview {
     th = new Thread(delegate() {
       try {
         form = new Form(); form.Text = "HarveyRobot live view"; form.ClientSize = new Size(640, 420);
+        // The right half: the flash window owns the left one.
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(area.Left + area.Width / 2 + Math.Max(0, (area.Width / 2 - form.Width) / 2), area.Top + Math.Max(0, (area.Height - form.Height) / 2));
         PictureBox box = new PictureBox(); box.Dock = DockStyle.Fill; box.SizeMode = PictureBoxSizeMode.Zoom; box.BackColor = Color.Black;
         Label age = new Label(); age.Dock = DockStyle.Bottom; age.Height = 34; age.Font = new Font("Segoe UI", 14, FontStyle.Bold); age.TextAlign = ContentAlignment.MiddleCenter;
         Label robot = new Label(); robot.Dock = DockStyle.Bottom; robot.Height = 26; robot.Font = new Font("Segoe UI", 10); robot.TextAlign = ContentAlignment.MiddleCenter;
@@ -353,6 +500,8 @@ Add-Type -TypeDefinition $code -Language CSharp -ReferencedAssemblies System.Dra
 function Say($m) { Write-Host $m }
 function Stamp([double]$s) { '{0}:{1:00}' -f [int][math]::Floor($s / 60), [int][math]::Floor($s % 60) }
 function Num($v) { ([double]$v).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture) }
+function Exact($v) { ([double]$v).ToString('0.000', [Globalization.CultureInfo]::InvariantCulture) }
+function Parse-Number($text) { [double]::Parse("$text", [Globalization.CultureInfo]::InvariantCulture) }
 
 # One reader for all input: Read-Host and [Console]::In do not share what they have buffered
 # when input is piped in.
@@ -392,7 +541,7 @@ $Fields = @(
   @{ Key = '8'; Path = 'robot.address'; Name = 'Robot typed address'; Hint = 'used when the source is typed' }
   @{ Key = '9'; Path = 'robot.name'; Name = 'Robot name'; Hint = 'used when the source is name' }
   @{ Key = 'P'; Path = 'robot.serial_port'; Name = 'Serial port'; Hint = 'picked from the ports Windows lists' }
-  @{ Key = 'H'; Path = 'robot.check_path'; Name = 'Check path'; Hint = '/ (page check) or /health (health check)'; Choices = @('/', '/health') }
+  @{ Key = 'H'; Path = 'robot.test_check'; Name = 'Test check'; Hint = 'stop (GET /cmd?d=S&s=0, the default), / (page) or /health'; Choices = @('stop', '/', '/health') }
 )
 
 function Read-Setup {
@@ -406,6 +555,8 @@ function Read-Setup {
       if ($v) { $s[$f.Path] = [string]$v }
     }
   }
+  # An older setup file's robot.check_path is not read: test runs default to the stop command.
+  if (@('/', '/health') -cnotcontains $s['robot.test_check']) { $s['robot.test_check'] = 'stop' }
   return $s
 }
 
@@ -488,8 +639,34 @@ function Get-Connectivity($adapter) {
   try { return "$((Get-NetConnectionProfile -InterfaceIndex $adapter.ifIndex).IPv4Connectivity)" } catch { return 'none' }
 }
 
+# Windows mobile hotspot: a Wi-Fi Direct virtual adapter holding the sharing service's address.
+function Get-HotspotState {
+  try {
+    foreach ($ip in @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object { $_.IPAddress -eq '192.168.137.1' })) {
+      if ("$((Get-NetAdapter -InterfaceIndex $ip.InterfaceIndex -ErrorAction Stop).InterfaceDescription)" -match 'Wi-Fi Direct Virtual') { return 'on' }
+    }
+    return 'off'
+  } catch { return 'unknown' }
+}
+
+# The band the hotspot is set to. "Any available" does not say which one is in use.
+function Get-HotspotBand {
+  try {
+    $info = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]
+    $tethering = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
+    $connection = $info::GetInternetConnectionProfile()
+    if (-not $connection) { $connection = @($info::GetConnectionProfiles())[0] }
+    switch ("$($tethering::CreateFromConnectionProfile($connection).GetCurrentAccessPointConfiguration().Band)") {
+      'TwoPointFourGigahertz' { return '2.4 GHz' }
+      'FiveGigahertz' { return '5 GHz' }
+    }
+  } catch { }
+  return 'unknown'
+}
+
 function Get-LaptopFacts {
-  $facts = [ordered]@{ model = 'unavailable'; windows = [Environment]::OSVersion.Version.ToString(); wifi_adapter = 'unavailable'; wifi_driver = 'unavailable'; connectivity = 'unavailable'; power_saving = [ordered]@{} }
+  $facts = [ordered]@{ model = 'unavailable'; windows = [Environment]::OSVersion.Version.ToString(); wifi_adapter = 'unavailable'; wifi_driver = 'unavailable'; connectivity = 'unavailable'; hotspot = (Get-HotspotState); hotspot_band = ''; power_saving = [ordered]@{} }
+  if ($facts.hotspot -eq 'on') { $facts.hotspot_band = Get-HotspotBand }
   try { $c = Get-CimInstance Win32_ComputerSystem; $facts.model = ($c.Manufacturer + ' ' + $c.Model).Trim() } catch { }
   $a = Get-WifiAdapter
   if ($a) {
@@ -539,6 +716,7 @@ function Count-Resets([string[]]$texts) {
 }
 
 function Open-Usb($s) {
+  if ($NoUsb) { return $null }
   if (-not $s['robot.serial_port'] -or (@([System.IO.Ports.SerialPort]::GetPortNames()) -notcontains $s['robot.serial_port'])) {
     $s['robot.serial_port'] = Select-SerialPort
     Save-Setup $s
@@ -604,20 +782,177 @@ function Update-Parts($labels, [string]$status, [string]$runName) {
   $rows | Export-Csv -LiteralPath $PartsPath -NoTypeInformation -Encoding UTF8
 }
 
+# ---- measures ----
+
+$PercentileNote = 'Percentiles: linear interpolation between the two closest ranks (as Excel PERCENTILE.INC); reply percentiles are over answered requests, lost ones are counted apart.'
+$HigherIsBetter = @('answered', 'frames', 'frames_per_second', 'flashes_seen')
+# A verdict needs a limit for each of these.
+$CoreMeasures = @('reply_p95_ms', 'lost', 'longest_gap_ms', 'frames_per_second', 'frame_age_p95_ms')
+$MeasureNames = @('sent', 'answered', 'lost', 'reply_p50_ms', 'reply_p95_ms', 'reply_p99_ms', 'reply_max_ms', 'replies_over_300_ms', 'gaps_over_600_ms', 'longest_gap_ms',
+  'frames', 'frames_per_second', 'frame_gap_p95_s', 'frame_gap_max_s', 'first_frame_s', 'frame_age_p50_ms', 'frame_age_p95_ms', 'flashes_seen', 'flashes_sent')
+
+function Percent([double[]]$values, [double]$p, [int]$digits = 0) {
+  if (-not $values.Count) { return $null }
+  return [math]::Round([Rules]::Percentile($values, $p), $digits, [MidpointRounding]::AwayFromZero)
+}
+
+# Request measures of one phase. Gaps are between the arrivals of answered requests, the wait
+# for the first one and the wait still open at the end of the window included.
+function Measure-Replies($rows, [double]$window, [int]$tickMs) {
+  $answered = @($rows | Where-Object { $_.ok -eq 'True' })
+  $ms = [double[]]@($answered | ForEach-Object { Parse-Number $_.reply_ms })
+  $m = [ordered]@{
+    sent = @($rows).Count; answered = $answered.Count; lost = @($rows).Count - $answered.Count
+    reply_p50_ms = (Percent $ms 0.5); reply_p95_ms = (Percent $ms 0.95); reply_p99_ms = (Percent $ms 0.99)
+    reply_max_ms = $(if ($ms.Count) { ($ms | Measure-Object -Maximum).Maximum }); replies_over_300_ms = @($ms | Where-Object { $_ -gt 300 }).Count
+    gaps_over_600_ms = $null; longest_gap_ms = $null
+  }
+  # Runs saved with one check a second have every gap over 600 ms by design.
+  if ($tickMs -le 600) {
+    $end = $window * 1000; $last = 0.0; $over = 0; $longest = 0.0
+    $arrivals = @($answered | ForEach-Object { [math]::Min($end, [math]::Round((Parse-Number $_.seconds_into_phase) * 1000) + (Parse-Number $_.reply_ms)) } | Sort-Object)
+    foreach ($a in @($arrivals) + @($end)) {
+      $gap = $a - $last; $last = $a
+      if ($gap -gt 600) { $over++ }
+      if ($gap -gt $longest) { $longest = $gap }
+    }
+    $m.gaps_over_600_ms = $over; $m.longest_gap_ms = [math]::Round($longest)
+  }
+  return $m
+}
+
+# Everything is worked out from the saved files, so a run and its later re-scoring agree.
+# A measure the files do not hold is null.
+function Get-Measures([string]$dir) {
+  $run = $null
+  $json = Join-Path $dir 'run.json'
+  if (Test-Path -LiteralPath $json) { $run = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json }
+  # Runs from the first tester have no run.json: GET /, one a second, 30 s alone and 120 s of video.
+  $window = 120.0; $robotWindow = 30.0; $tick = 1000; $check = '/'
+  if ($run) {
+    $window = [double]$run.video_seconds
+    if ($run.check) { $check = [string]$run.check } else { $check = [string]$run.check_path }
+    if ($run.check_interval_ms) { $tick = [int]$run.check_interval_ms }
+    if ($run.robot_only_seconds) { $robotWindow = [double]$run.robot_only_seconds }
+  }
+  $video = $null; $alone = $null
+  $csv = Join-Path $dir 'robot-replies.csv'
+  if (Test-Path -LiteralPath $csv) {
+    $rows = @(Import-Csv -LiteralPath $csv)
+    $video = Measure-Replies @($rows | Where-Object { $_.phase -eq 'video-and-robot' }) $window $tick
+    $alone = Measure-Replies @($rows | Where-Object { $_.phase -eq 'robot-only' }) $robotWindow $tick
+  }
+  $m = [ordered]@{}
+  foreach ($n in $MeasureNames) { $m[$n] = $(if ($video -and $video.Contains($n)) { $video[$n] }) }
+
+  $csv = Join-Path $dir 'video-frames.csv'
+  if (Test-Path -LiteralPath $csv) {
+    $frames = @(Import-Csv -LiteralPath $csv | Where-Object { (Parse-Number $_.seconds) -le $window })
+    $t = [double[]]@($frames | ForEach-Object { Parse-Number $_.seconds })
+    $m.frames = $t.Count
+    if ($t.Count) {
+      $gaps = [double[]]@(for ($i = 1; $i -lt $t.Count; $i++) { $t[$i] - $t[$i - 1] })
+      $m.first_frame_s = [math]::Round($t[0], 3)
+      if ($window -gt $t[0]) { $m.frames_per_second = [math]::Round($t.Count / ($window - $t[0]), 1) }
+      $m.frame_gap_p95_s = Percent $gaps 0.95 3
+      $m.frame_gap_max_s = [math]::Round((@($gaps) + @($window - $t[-1]) | Measure-Object -Maximum).Maximum, 3)
+    }
+    $flashCsv = Join-Path $dir 'flashes.csv'
+    if (Test-Path -LiteralPath $flashCsv) {
+      $starts = [double[]]@(Import-Csv -LiteralPath $flashCsv | ForEach-Object { Parse-Number $_.seconds })
+      $levels = [double[]]@($frames | ForEach-Object { Parse-Number $_.brightness })
+      $ages = [double[]]@([Rules]::FlashAges($t, $levels, $starts) | Where-Object { $_ -ge 0 } | ForEach-Object { $_ * 1000 })
+      $m.flashes_sent = $starts.Count; $m.flashes_seen = $ages.Count
+      $m.frame_age_p50_ms = Percent $ages 0.5; $m.frame_age_p95_ms = Percent $ages 0.95
+    }
+  }
+  return @{ name = (Split-Path -Leaf $dir); run = $run; check = $check; tick = $tick; window = $window; robot_window = $robotWindow; video = $m; robot_only = $alone }
+}
+
+function Check-Words([string]$check) {
+  if ($check -eq [Rules]::StopPath) { return 'stops' }
+  if ($check -eq '/') { return 'page checks' }
+  return 'health checks'
+}
+
+function Or-None($v, [string]$unit = '') { if ($null -eq $v) { 'not recorded' } else { "$v$unit" } }
+
+function Format-Replies($m, [string]$what, [double]$window) {
+  "$what in $window s: $($m.sent) sent, $($m.answered) answered, $($m.lost) lost"
+  "  reply p50 $(Or-None $m.reply_p50_ms ' ms'), p95 $(Or-None $m.reply_p95_ms ' ms'), p99 $(Or-None $m.reply_p99_ms ' ms'), max $(Or-None $m.reply_max_ms ' ms'); over 300 ms: $($m.replies_over_300_ms)"
+  "  gaps over 600 ms between answered ones: $(Or-None $m.gaps_over_600_ms); longest gap: $(Or-None $m.longest_gap_ms ' ms')"
+}
+
+function Format-Measures($r) {
+  $what = Check-Words $r.check
+  $v = $r.video
+  if ($null -ne $v.sent) { Format-Replies $v ($what + ' with video') $r.window }
+  "video in $($r.window) s: $(Or-None $v.frames) frames, $(Or-None $v.frames_per_second) frames/s after the first; frame gap p95 $(Or-None $v.frame_gap_p95_s ' s'), max $(Or-None $v.frame_gap_max_s ' s'); first frame at $(Or-None $v.first_frame_s ' s')"
+  if ($null -eq $v.flashes_sent) { 'frame age: not recorded' }
+  else { "frame age p50 $(Or-None $v.frame_age_p50_ms ' ms'), p95 $(Or-None $v.frame_age_p95_ms ' ms'); $($v.flashes_seen) of $($v.flashes_sent) flashes seen" }
+  if ($r.robot_only) { Format-Replies $r.robot_only ($what + ' alone') $r.robot_window }
+}
+
+# ---- verdict ----
+
+# A verdict exists only for a full-length run of stop commands whose network label has a limit
+# for every core measure. Anything else reads "measured, no verdict".
+function Get-Verdict($r) {
+  $none = @{ verdict = 'measured, no verdict'; lines = @() }
+  if (-not (Test-Path -LiteralPath $ThresholdsPath) -or -not $r.run) { return $none }
+  try { $all = Get-Content -LiteralPath $ThresholdsPath -Raw | ConvertFrom-Json }
+  catch { $none.lines = @('The thresholds file is not readable JSON.'); return $none }
+  $label = [string]$r.run.parts.network
+  $entry = $all.PSObject.Properties | Where-Object { $_.Name -ceq $label } | Select-Object -First 1
+  if (-not $entry) { return $none }
+  if (-not $r.run.full_length) { $none.lines = @('No verdict for a shortened run.'); return $none }
+  if ($r.check -ne [Rules]::StopPath) { $none.lines = @('No verdict: the limits are for stop commands.'); return $none }
+  $lines = @(); $names = @(); $bad = @(); $outside = 0
+  foreach ($p in $entry.Value.PSObject.Properties) {
+    $limit = 0.0
+    if ($MeasureNames -cnotcontains $p.Name -or $p.Name -like '*sent' -or -not [double]::TryParse("$($p.Value)", [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$limit)) { $bad += $p.Name; continue }
+    $names += $p.Name
+    $value = $r.video[$p.Name]
+    $higher = $HigherIsBetter -ccontains $p.Name
+    $within = $null -ne $value -and $(if ($higher) { $value -ge $limit } else { $value -le $limit })
+    if (-not $within) { $outside++ }
+    $lines += "Limit $($p.Name): $(Or-None $value) against $(if ($higher) { 'at least' } else { 'at most' }) $($p.Value): $(if ($within) { 'within' } else { 'outside' })"
+  }
+  $missing = @($CoreMeasures | Where-Object { $names -cnotcontains $_ })
+  if ($bad.Count) { $lines += 'No verdict: limits not understood: ' + ($bad -join ', ') }
+  if ($missing.Count) { $lines += 'No verdict: no limit for ' + ($missing -join ', ') }
+  if ($bad.Count -or $missing.Count) { return @{ verdict = 'measured, no verdict'; lines = $lines } }
+  return @{ verdict = $(if ($outside) { 'FAIL' } else { 'PASS' }); lines = $lines }
+}
+
 # ---- test run ----
 
+# The camera address is fetched too, so it must not lead to the robot.
+function Test-CameraUrl([string]$cameraUrl, [string]$robotHost) {
+  $camera = [Uri]$cameraUrl
+  if ([Uri]::UnescapeDataString($camera.AbsolutePath) -match '^/+cmd(/|$)') { throw 'Stopped: the camera URL names the robot command path.' }
+  $robot = [Uri]('http://' + $robotHost)
+  if ($camera.Port -ne $robot.Port) { return }
+  $resolve = { param($name) try { [Net.Dns]::GetHostAddresses($name) | ForEach-Object { $_.ToString() } } catch { $name } }
+  $robotAt = @(& $resolve $robot.Host)
+  if (@(& $resolve $camera.Host | Where-Object { $robotAt -contains $_ }).Count) { throw 'Stopped: the camera URL points at the robot.' }
+}
+
 function Invoke-TestRun($s) {
-  Need $s @('parts.camera', 'parts.laptop', 'parts.robot_board', 'network.label', 'network.kind', 'camera_url', 'robot.check_path')
+  Need $s @('parts.camera', 'parts.laptop', 'parts.robot_board', 'network.label', 'network.kind', 'camera_url')
   $runName = 'run-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
   $runDir = Join-Path $ResultsRoot $runName
   $sampleDir = Join-Path $runDir 'sample-frames'
-  $usb = $null; $vr = $null; $preview = $null; $p1 = $null; $p2 = $null
+  $usb = $null; $vr = $null; $preview = $null; $flasher = $null; $p1 = $null; $p2 = $null
   try {
     $usb = Open-Usb $s
     $robotHost = Get-RobotHost $s $usb
-    $url = 'http://' + $robotHost + $s['robot.check_path']
+    $url = [Rules]::CheckUrl($robotHost, $s['robot.test_check'])
+    $check = [Rules]::CheckPath($s['robot.test_check'])
+    Test-CameraUrl $s['camera_url'] $robotHost
+    $what = Check-Words $check
     $motorOff = Ask-YesNo 'Is the robot motor battery switched OFF?'
-    if ($motorOff -eq 'N') { Say '  Warning: switch the motor battery OFF before testing. This tool sends no motor command.' }
+    if ($motorOff -eq 'N') { Say '  Warning: switch the motor battery OFF before testing. This tool sends only stop and read requests.' }
     $dataOff = Ask-YesNo 'Is mobile data off on every phone in use?'
     while ($true) {
       $first = [Checker]::Once($url)
@@ -630,7 +965,8 @@ function Invoke-TestRun($s) {
     New-Item -ItemType Directory -Force -Path $sampleDir | Out-Null
 
     Say ''
-    Say ('Part 1 of 2: ' + $RobotOnlySeconds + ' seconds of ESP32 checks alone')
+    Say ('Part 1 of 2: ' + $RobotOnlySeconds + ' seconds of ' + $what + ' alone (GET ' + $check + ')')
+    Say '  Now point the camera at the left half of this screen. In part 2 it turns black and flashes white about once a second.'
     $p1 = New-Object Checker
     $p1.Start($url, $RobotOnlySeconds, 'robot-only')
     $seen = 0
@@ -642,8 +978,8 @@ function Invoke-TestRun($s) {
     $p1.Join()
 
     Say ''
-    Say ('Part 2 of 2: ' + $VideoSeconds + ' seconds of video plus ESP32 checks')
-    Say '  Keep the camera on something you can see. Wave at it at 0:30 and again at 1:30.'
+    Say ('Part 2 of 2: ' + $VideoSeconds + ' seconds of video plus ' + $what)
+    Say '  Keep the camera on the flashing half of the screen.'
     $vr = New-Object VideoReader
     $p2 = New-Object Checker
     $sampleTimes = [double[]]@(2, 17, 32, 47, 62, 77, 92, 107 | Where-Object { $_ -lt $VideoSeconds })
@@ -651,100 +987,110 @@ function Invoke-TestRun($s) {
     $p2.Start($url, $VideoSeconds, 'video-and-robot')
     $preview = New-Object Preview
     $preview.Start($vr, $p2)
-    $seen = 0; $lastSec = 0; $waved = @{}
+    # The last flash leaves the full 2 s in which it may still be seen.
+    $flasher = New-Object Flasher
+    $flasher.Start($vr, $VideoSeconds - [Rules]::SeenWithin)
+    $seen = 0; $lastSec = 0
     while ($vr.Elapsed() -lt $VideoSeconds) {
       Start-Sleep -Milliseconds 250
       $el = $vr.Elapsed()
       $snap = @($p2.Snapshot())
       for (; $seen -lt $snap.Count; $seen++) { if (-not $snap[$seen].Ok) { Say ('  [' + (Stamp $snap[$seen].T) + '] Missed reply: ' + $snap[$seen].Status) } }
-      foreach ($wt in 30, 90) { if ($VideoSeconds -gt ($wt + 5) -and $el -ge $wt -and -not $waved[$wt]) { $waved[$wt] = $true; Say ('  [' + (Stamp $el) + '] WAVE AT THE CAMERA NOW') } }
       $sec = [int][math]::Floor($el)
       if ($sec -ne $lastSec -and $sec % 10 -eq 0) {
         $lastSec = $sec
-        $now = [Rules]::Rate([double[]]$vr.Times(), $el)
-        Say ('  [' + (Stamp $el) + '] frames: ' + $now.Frames + ', waits of 1.00 s or more: ' + $now.LongWaits)
+        Say ('  [' + (Stamp $el) + '] frames: ' + $vr.Count + ', ' + $what + ' answered: ' + @($snap | Where-Object { $_.Ok }).Count + ' of ' + $snap.Count)
       }
     }
     $videoError = $vr.Error
     $vr.Stop()
+    $flasher.Stop()
     $preview.Close()
     $p2.Join()
   } finally {
     if ($p1) { $p1.Stop() }
     if ($p2) { $p2.Stop() }
     if ($vr) { $vr.Stop() }
+    if ($flasher) { $flasher.Stop() }
     if ($preview) { $preview.Close() }
     if ($usb) { $usb.Close() }
   }
 
   $frames = @($vr.Snapshot() | Where-Object { $_.T -le $VideoSeconds })
-  $score = [Rules]::Rate([double[]]$vr.Times(), $VideoSeconds)
   $r1 = @($p1.Snapshot()); $r2 = @($p2.Snapshot())
-  $miss1 = @($r1 | Where-Object { -not $_.Ok }).Count
-  $miss2 = @($r2 | Where-Object { -not $_.Ok }).Count
   $usbLines = @()
   if ($usb) { $usbLines = @($usb.Snapshot()) }
+  # Of the three requests only /health replies with an uptime, so only it can show a restart.
   $resets = [math]::Max((Count-Resets @($usbLines | ForEach-Object { $_.Text })), (Count-Resets @(($r1 + $r2) | ForEach-Object { $_.Body })))
   $qualities = @(Get-ChildItem -LiteralPath $sampleDir -Filter *.jpg | ForEach-Object { [Probe]::JpegQuality([IO.File]::ReadAllBytes($_.FullName)) } | Where-Object { $_ -ge 0 } | Sort-Object -Unique)
   $quality = if ($qualities.Count -eq 0) { 'unavailable' } elseif ($qualities.Count -eq 1) { '' + $qualities[0] } else { '' + $qualities[0] + ' to ' + $qualities[-1] }
   $full = ($RobotOnlySeconds -ge 30 -and $VideoSeconds -ge 120)
 
-  $reasons = @()
-  if ($r2.Count -eq 0) { $reasons += 'No ESP32 check ran while the video ran.' }
-  if ($miss2 -gt 0) { $reasons += "Missed $miss2 of $($r2.Count) ESP32 checks while the video ran (needs 0)." }
-  if ($score.Frames -eq 0) { $reasons += 'No video frames arrived.' }
-  else {
-    if ($score.FirstFrame -gt 5) { $reasons += "First frame after $(Num $score.FirstFrame) s (needs 5 s or less)." }
-    if ($score.LongWaits -gt 0) { $reasons += "$($score.LongWaits) waits of 1.00 s or more after the first frame, longest $(Num $score.MaxWait) s (needs none)." }
-  }
-  $passed = ($reasons.Count -eq 0 -and $full)
-  if (-not $full) { $reasons += 'Shortened run: it cannot PASS.' }
-  $verdict = if ($passed) { 'PASS' } else { 'FAIL' }
+  ($r1 + $r2) | ForEach-Object { [pscustomobject]@{ phase = $_.Phase; seconds_into_phase = (Exact $_.T); status = $_.Status; reply_ms = $_.Ms; ok = $_.Ok } } |
+    Export-Csv -NoTypeInformation -LiteralPath (Join-Path $runDir 'robot-replies.csv')
+  Say '  Reading the brightness of each frame'
+  $levels = [Rules]::BrightnessOf([Frame[]]$frames)
+  $prev = 0.0
+  $frameRows = @(for ($i = 0; $i -lt $frames.Count; $i++) {
+    $f = $frames[$i]
+    [pscustomobject]@{ seconds = (Exact $f.T); gap_since_previous = (Exact ($f.T - $prev)); bytes = $f.Bytes; socket_read = $f.Read; brightness = (Exact $levels[$i]) }
+    $prev = $f.T
+  })
+  $frameCsv = Join-Path $runDir 'video-frames.csv'
+  if ($frameRows.Count) { $frameRows | Export-Csv -NoTypeInformation -LiteralPath $frameCsv }
+  else { '"seconds","gap_since_previous","bytes","socket_read","brightness"' | Set-Content -LiteralPath $frameCsv -Encoding UTF8 }
+  # The ages are worked out from the rounded values the files hold, as re-scoring does.
+  $starts = [double[]]@($flasher.Starts() | ForEach-Object { Parse-Number (Exact $_) })
+  $ages = [Rules]::FlashAges([double[]]@($frameRows | ForEach-Object { Parse-Number $_.seconds }), [double[]]@($frameRows | ForEach-Object { Parse-Number $_.brightness }), $starts)
+  $flashRows = @(for ($i = 0; $i -lt $starts.Count; $i++) { [pscustomobject]@{ seconds = (Exact $starts[$i]); age_ms = $(if ($ages[$i] -ge 0) { [math]::Round($ages[$i] * 1000) } else { '' }) } })
+  $flashCsv = Join-Path $runDir 'flashes.csv'
+  if ($flashRows.Count) { $flashRows | Export-Csv -NoTypeInformation -LiteralPath $flashCsv }
+  else { '"seconds","age_ms"' | Set-Content -LiteralPath $flashCsv -Encoding UTF8 }
+  if ($usbLines.Count) { $usbLines | ForEach-Object { (Num $_.T) + ' ' + $_.Text } | Set-Content -LiteralPath (Join-Path $runDir 'usb.txt') -Encoding UTF8 }
 
   $labels = [ordered]@{ camera = $s['parts.camera']; network = $s['network.label']; laptop = $s['parts.laptop']; robot_board = $s['parts.robot_board'] }
   $run = [ordered]@{
-    run = $runName; verdict = $verdict; full_length = $full; parts = $labels; network_kind = $s['network.kind']
-    check_path = $s['robot.check_path']; address_source = $s['robot.address_source']
+    run = $runName; verdict = ''; full_length = $full; parts = $labels; network_kind = $s['network.kind']
+    check = $check; check_interval_ms = [Checker]::TickMs; address_source = $s['robot.address_source']
     motor_battery_off = $motorOff; mobile_data_off = $dataOff; laptop_facts = $facts
     resolution = $(if ($vr.Width) { "$($vr.Width)x$($vr.Height)" } else { 'none' }); jpeg_quality = $quality
-    connect_s = [math]::Round($vr.ConnectT, 3); first_frame_s = [math]::Round($score.FirstFrame, 3)
-    frames = $score.Frames; long_waits = $score.LongWaits; max_wait_s = $score.MaxWait; video_seconds = $VideoSeconds
-    robot_only_checks = $r1.Count; robot_only_missed = $miss1; checks = $r2.Count; missed = $miss2; skipped_ticks = $p2.Skipped
-    robot_resets = $resets; usb_monitored = [bool]$usb; video_error = $videoError
+    connect_s = [math]::Round($vr.ConnectT, 3); robot_only_seconds = $RobotOnlySeconds; video_seconds = $VideoSeconds
+    skipped_ticks = $p2.Skipped; robot_resets = $resets; usb_monitored = [bool]$usb; video_error = $videoError
   }
-  $run | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runDir 'run.json') -Encoding UTF8
+  $runJson = Join-Path $runDir 'run.json'
+  $run | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $runJson -Encoding UTF8
+  $measured = Get-Measures $runDir
+  $judged = Get-Verdict $measured
+  $run.verdict = $judged.verdict
+  $run.measures = $measured.video
+  $run.robot_only = $measured.robot_only
+  $run | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $runJson -Encoding UTF8
 
-  ($r1 + $r2) | ForEach-Object { [pscustomobject]@{ phase = $_.Phase; seconds_into_phase = (Num $_.T); status = $_.Status; reply_ms = $_.Ms; ok = $_.Ok } } |
-    Export-Csv -NoTypeInformation -LiteralPath (Join-Path $runDir 'robot-replies.csv')
-  $prev = 0.0
-  $frames | ForEach-Object {
-    [pscustomobject]@{ seconds = $_.T.ToString('0.000', [Globalization.CultureInfo]::InvariantCulture); gap_since_previous = ($_.T - $prev).ToString('0.000', [Globalization.CultureInfo]::InvariantCulture); bytes = $_.Bytes; socket_read = $_.Read }
-    $prev = $_.T
-  } | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $runDir 'video-frames.csv')
-  if ($usbLines.Count) { $usbLines | ForEach-Object { (Num $_.T) + ' ' + $_.Text } | Set-Content -LiteralPath (Join-Path $runDir 'usb.txt') -Encoding UTF8 }
-
-  $lines = @("HarveyRobot test run: $verdict", "Run: $runName")
+  $lines = @("HarveyRobot test run: $($judged.verdict)", "Run: $runName")
   $lines += "Parts: camera [$($labels.camera)], network [$($labels.network), $($s['network.kind'])], laptop [$($labels.laptop)], robot board [$($labels.robot_board)]"
-  $lines += "Motor battery OFF: $motorOff. Mobile data off: $dataOff. Laptop connectivity: $($facts.connectivity)."
+  $lines += "Motor battery OFF: $motorOff. Mobile data off: $dataOff. Laptop connectivity: $($facts.connectivity). Laptop hotspot: $($facts.hotspot)$(if ($facts.hotspot_band) { ', band ' + $facts.hotspot_band })."
   $lines += "Laptop: $($facts.model); Wi-Fi $($facts.wifi_adapter); driver $($facts.wifi_driver)"
-  $lines += "Video: connected at $(if ($vr.ConnectT -ge 0) { (Num $vr.ConnectT) + ' s' } else { 'never' }), first frame at $(if ($score.Frames) { (Num $score.FirstFrame) + ' s' } else { 'never' }), $($score.Frames) frames in $VideoSeconds s, $($run.resolution), JPEG quality $quality"
-  $lines += "Waits of 1.00 s or more after the first frame, open end included: $($score.LongWaits) (longest $(Num $score.MaxWait) s)"
-  $lines += "ESP32 checks (GET $($s['robot.check_path'])): $($r2.Count - $miss2) of $($r2.Count) answered with video, $($p2.Skipped) ticks skipped; $($r1.Count - $miss1) of $($r1.Count) answered alone"
+  $lines += "Video: connected at $(if ($vr.ConnectT -ge 0) { (Num $vr.ConnectT) + ' s' } else { 'never' }), $($run.resolution), JPEG quality $quality"
+  $lines += "Check: GET $check every $([Checker]::TickMs) ms, $($p2.Skipped) ticks skipped with video"
+  $lines += Format-Measures $measured
+  $lines += $PercentileNote
   $lines += "ESP32 restarts seen: $resets$(if (-not $usb) { ' (USB not monitored)' })"
   if ($resets -gt 0) { $lines += 'Note: the ESP32 restarted during this run.' }
   if ($videoError) { $lines += "Note: $videoError" }
-  foreach ($r in $reasons) { $lines += "Reason: $r" }
+  if (-not $full) { $lines += 'Note: shortened run.' }
+  $lines += $judged.lines
   $lines | Set-Content -LiteralPath (Join-Path $runDir 'summary.txt') -Encoding UTF8
 
   if ($full) {
-    $status = if ($passed) { 'verified' } elseif ($score.Frames -gt 0 -and $miss2 -lt $r2.Count) { 'works' } else { 'failed' }
+    $status = if ($judged.verdict -eq 'PASS') { 'verified' } elseif ($measured.video.frames -gt 0 -and $measured.video.answered -gt 0) { 'works' } else { 'failed' }
     Update-Parts $labels $status $runName
   }
 
   Say ''
   foreach ($l in $lines) { Say (' ' + $l) }
   Say ''
-  if ($passed) { Write-Host ' RESULT: PASS' -ForegroundColor Green } else { Write-Host ' RESULT: FAIL' -ForegroundColor Red }
+  $color = switch ($judged.verdict) { 'PASS' { 'Green' } 'FAIL' { 'Red' } default { 'Gray' } }
+  Write-Host (' RESULT: ' + $judged.verdict) -ForegroundColor $color
   Say (' Results are in: ' + $runDir)
 }
 
@@ -788,7 +1134,7 @@ function Invoke-Check($s, [string]$stage) {
         $ok = [Probe]::Reach($camera.Host, $camera.Port, 1500)
         $camTries += $ok; $row.camera_reach = $(if ($ok) { 'ok' } else { 'no' })
         if ($stage -eq 'B') {
-          $h = [Checker]::Once('http://' + $robotHost + '/health')
+          $h = [Checker]::Once([Rules]::CheckUrl($robotHost, '/health'))
           $robotTries += $h.Ok; $row.robot_health = $h.Status
         }
         Say ('  [' + (Stamp $at) + '] joined: ' + $w.joined + ', ' + $row.connectivity + ', camera: ' + $row.camera_reach + $(if ($stage -eq 'B') { ', robot: ' + $row.robot_health }))
@@ -915,28 +1261,8 @@ function Invoke-RobotWifi($s) {
 
 # ---- compare and self-check ----
 
-function Get-FrameTimes([string]$dir) {
-  $csv = Join-Path $dir 'video-frames.csv'
-  if (-not (Test-Path -LiteralPath $csv)) { return @() }
-  return @(Import-Csv -LiteralPath $csv | ForEach-Object { [double]::Parse($_.seconds, [Globalization.CultureInfo]::InvariantCulture) })
-}
-
-function Get-RunInfo([string]$dir) {
-  $json = Join-Path $dir 'run.json'
-  $run = $null
-  if (Test-Path -LiteralPath $json) { $run = Get-Content -LiteralPath $json -Raw | ConvertFrom-Json }
-  $window = 120
-  if ($run) { $window = $run.video_seconds }
-  $score = [Rules]::Rate([double[]](Get-FrameTimes $dir), $window)
-  # Runs from the first tester have no run.json: their parts are unknown.
-  $missed = 'unknown'
-  $replies = Join-Path $dir 'robot-replies.csv'
-  if (Test-Path -LiteralPath $replies) { $missed = @(Import-Csv -LiteralPath $replies | Where-Object { $_.phase -eq 'video-and-robot' -and $_.ok -ne 'True' }).Count }
-  return @{ name = (Split-Path -Leaf $dir); run = $run; score = $score; missed = $missed }
-}
-
 function Show-Compare([string]$dirA, [string]$dirB) {
-  $a = Get-RunInfo $dirA; $b = Get-RunInfo $dirB
+  $a = Get-Measures $dirA; $b = Get-Measures $dirB
   $rows = @()
   function Row($what, $x, $y) { [pscustomobject]@{ item = $what; first = "$x"; second = "$y" } }
   $rows += Row 'run' $a.name $b.name
@@ -948,11 +1274,13 @@ function Show-Compare([string]$dirA, [string]$dirB) {
     if (-not $a.run -or -not $b.run) { $unknown += $role.Replace('_', ' ') }
     elseif ($x -cne $y) { $differ += $role.Replace('_', ' ') }
   }
+  $rows += Row 'check' ('GET ' + $a.check) ('GET ' + $b.check)
+  if ($a.check -ne $b.check) { $other += 'check' }
   if ($a.run -and $b.run) {
     $fa = $a.run.laptop_facts; $fb = $b.run.laptop_facts
     # A different machine or adapter under the same label is still a swapped laptop.
     if (($differ -notcontains 'laptop') -and ($fa.model -ne $fb.model -or $fa.wifi_adapter -ne $fb.wifi_adapter)) { $differ += 'laptop' }
-    foreach ($k in 'network_kind', 'check_path', 'resolution', 'jpeg_quality', 'motor_battery_off', 'mobile_data_off') {
+    foreach ($k in 'network_kind', 'resolution', 'jpeg_quality', 'motor_battery_off', 'mobile_data_off') {
       $rows += Row ($k.Replace('_', ' ')) $a.run.$k $b.run.$k
       if ("$($a.run.$k)" -ne "$($b.run.$k)") { $other += $k.Replace('_', ' ') }
     }
@@ -962,11 +1290,7 @@ function Show-Compare([string]$dirA, [string]$dirB) {
     if ($pa -ne $pb) { $other += 'adapter power saving' }
     $rows += Row 'verdict' $a.run.verdict $b.run.verdict
   }
-  $rows += Row 'first frame (s)' (Num $a.score.FirstFrame) (Num $b.score.FirstFrame)
-  $rows += Row 'frames' $a.score.Frames $b.score.Frames
-  $rows += Row 'waits of 1.00 s or more' $a.score.LongWaits $b.score.LongWaits
-  $rows += Row 'longest wait (s)' (Num $a.score.MaxWait) (Num $b.score.MaxWait)
-  $rows += Row 'missed ESP32 checks' $a.missed $b.missed
+  foreach ($n in $MeasureNames) { $rows += Row $n (Or-None $a.video[$n]) (Or-None $b.video[$n]) }
   ($rows | Format-Table item, first, second -AutoSize -Wrap | Out-String).TrimEnd() | Write-Host
   Say ''
   if ($unknown.Count) { Say 'Parts unknown: at least one run records no part labels.' }
@@ -976,12 +1300,42 @@ function Show-Compare([string]$dirA, [string]$dirB) {
   if ($differ.Count -gt 1) { Write-Host 'WARNING: more than one part differs, so a change in the result cannot be tied to one of them.' -ForegroundColor Yellow }
 }
 
+# Full-length runs side by side by network label. Runs with different checks are not pooled:
+# a page check once a second and a stop command ten times a second time different things.
+function Show-Setups {
+  $runs = @(Get-RunDirs | ForEach-Object { Get-Measures $_.FullName })
+  $full = @($runs | Where-Object { $_.run -and $_.run.full_length })
+  if ($runs.Count -gt $full.Count) { Say ("$($runs.Count - $full.Count) runs left out: shortened, or with no record of their length and labels.") }
+  if (-not $full.Count) { Say 'No full-length run in the results folder.'; return }
+  foreach ($g in ($full | Group-Object -CaseSensitive { "$($_.run.parts.network)`n$($_.check)" } | Sort-Object Name)) {
+    $first = $g.Group[0]
+    Say ''
+    Say ('Network ' + $first.run.parts.network + ', ' + (Check-Words $first.check) + ' (GET ' + $first.check + '): ' + $g.Count + ' full runs')
+    $rows = foreach ($n in $MeasureNames) {
+      $v = [double[]]@($g.Group | ForEach-Object { $_.video[$n] } | Where-Object { $null -ne $_ })
+      $median = 'not recorded'; $worst = 'not recorded'
+      if ($v.Count) {
+        $median = [math]::Round([Rules]::Percentile($v, 0.5), 3)
+        $m = $v | Measure-Object -Minimum -Maximum
+        $worst = if ($n -like '*sent') { '-' } elseif ($HigherIsBetter -ccontains $n) { $m.Minimum } else { $m.Maximum }
+      }
+      [pscustomobject]@{ measure = $n; median = "$median"; worst = "$worst"; runs = $v.Count }
+    }
+    ($rows | Format-Table measure, median, worst, runs -AutoSize | Out-String).TrimEnd() | Write-Host
+  }
+  Say ''
+  Say ('Each figure is for one run''s video window. ' + $PercentileNote)
+}
+
 function Get-RunDirs {
   if (-not (Test-Path -LiteralPath $ResultsRoot)) { return @() }
   return @(Get-ChildItem -LiteralPath $ResultsRoot -Directory -Filter 'run-*' | Sort-Object Name)
 }
 
 function Invoke-Compare {
+  $view = ''
+  while ('1', '2' -notcontains $view) { $view = Read-Key1 '  [1] Two runs  [2] Setups (full runs by network label)' }
+  if ($view -eq '2') { Show-Setups; return }
   $dirs = @(Get-RunDirs)
   if ($dirs.Count -lt 2) { Say 'Compare needs two run folders in the results folder.'; return }
   for ($i = 0; $i -lt $dirs.Count; $i++) { Say ('  ' + ($i + 1) + '. ' + $dirs[$i].Name) }
@@ -1001,11 +1355,17 @@ function Invoke-Compare {
 if ($SelfCheck) {
   $dirs = if ($Runs.Count) { @($Runs) } else { @(Get-RunDirs | ForEach-Object { $_.FullName }) }
   if ($dirs.Count -eq 0) { Say ('No run folders in ' + $ResultsRoot); exit 1 }
-  Say 'Offline self-check: saved frame times re-scored over a 120 s window. Nothing is contacted.'
+  Say 'Offline self-check: saved files re-scored. Nothing is contacted.'
+  Say $PercentileNote
   foreach ($d in $dirs) {
-    $i = Get-RunInfo $d
-    if ($i.score.Frames -eq 0) { Say ('  ' + $i.name + ': no frames'); continue }
-    Say ('  ' + $i.name + ': first frame ' + (Num $i.score.FirstFrame) + ' s; ' + $i.score.LongWaits + ' waits of 1.00 s or more after it, open end included (max ' + (Num $i.score.MaxWait) + ' s)')
+    $r = Get-Measures $d
+    if ($null -eq $r.video.frames -and $null -eq $r.video.sent) { Say ($r.name + ': no saved replies or frames'); continue }
+    Say ''
+    Say ($r.name + ': GET ' + $r.check + ', one every ' + $r.tick + ' ms')
+    foreach ($l in (Format-Measures $r)) { Say ('  ' + $l) }
+    $judged = Get-Verdict $r
+    foreach ($l in $judged.lines) { Say ('  ' + $l) }
+    Say ('  Verdict: ' + $judged.verdict)
   }
   exit 0
 }
@@ -1020,7 +1380,7 @@ while ($true) {
     continue
   }
   Say ''
-  Say '  [C] Check (stage A or B)  [T] Test run  [R] Robot Wi-Fi settings  [M] Compare two runs  [S] Setup  [Q] Quit'
+  Say '  [C] Check (stage A or B)  [T] Test run  [R] Robot Wi-Fi settings  [M] Compare runs  [S] Setup  [Q] Quit'
   $k = ''
   while ('C', 'T', 'R', 'M', 'S', 'Q' -notcontains $k) { $k = Read-Key1 'Choose' }
   if ($k -eq 'Q') { break }
