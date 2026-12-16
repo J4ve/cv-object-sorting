@@ -1,7 +1,8 @@
 # Camera guess
 
 Shows the trained five-class waste model's top guess and confidence on a few frames from the
-robot's phone camera. It is a tool for the robot work planned for the Final project and is not
+robot's phone camera, with a box around each item found on a frame and the model's guess for
+the largest one. It is a tool for the robot work planned for the Final project and is not
 part of the Midterm deliverable.
 
 It reads only the camera's MJPEG stream (MJPEG: a series of JPEG pictures over one HTTP
@@ -18,11 +19,11 @@ python tools/camera-guess/install.py --dest C:\Users\<you>\Desktop\HarveyRobotCa
 ```
 
 This copies the tool, `src/vision/classifier.py` and the model files into the folder, creates a
-Python environment there with TensorFlow and Pillow at the versions pinned in
+Python environment there with TensorFlow, Pillow and OpenCV at the versions pinned in
 `requirements.txt`, checks that the model loads, and writes a one-line launcher. Keep the folder
 path at most 71 characters: with Windows long paths off, TensorFlow's longest files would not fit
 otherwise. To install with no Internet, first run `pip download -c requirements.txt tensorflow
-pillow -d <wheels>` while online, then add `--find-links <wheels>`.
+pillow opencv-python-headless -d <wheels>` while online, then add `--find-links <wheels>`.
 
 Inside a clone with a `.venv` set up from `requirements.txt`, the tool also runs in place.
 
@@ -36,7 +37,7 @@ Inside a clone with a `.venv` set up from `requirements.txt`, the tool also runs
    group's phone hotspot) the first time.
 
 It loads the model, reads 5 frames from `http://<address>:4747/video`, one per second, prints
-each frame's top guess and confidence, and opens a page with each frame and its guess. Run
+each frame's picked item and guesses, and opens a page with each frame, its boxes and guesses. Run
 without the launcher, `python tools/camera-guess/camera_guess.py` reads `--url` without asking.
 
 <table>
@@ -50,6 +51,20 @@ without the launcher, `python tools/camera-guess/camera_guess.py` reads `--url` 
 </table>
 
 The model always answers with one of its five classes, even when a frame shows none of them.
+
+## Item boxes
+
+`item_finder.py` is a copy of the item-finding part of `src/robot/sorting_vision.py`, from the
+robot sorting code that is not merged yet; once it is, the tool should import it instead. It
+marks as an item each patch that differs from the picture's typical (median) color, taken to be
+the floor, and skips the bottom middle of the picture, where the robot's scoop shows. Patches
+smaller than 0.8% or larger than 60% of the picture are not items.
+
+On each frame the page draws every item's box in cyan and picks the box with the largest area,
+drawn in magenta with the model's guess for a square cut around it alone. Below each frame it
+also gives the guess for the whole frame. The finder works best when most of the picture is
+plain floor: when something covers half the lens, the uncovered floor itself can show up as an
+item.
 
 ## Results
 
@@ -67,7 +82,10 @@ python -m unittest tests.tools.test_camera_guess
 
 Serves real sample pictures as a stand-in camera stream on this computer and checks that each
 frame arrives whole, that a typed camera address becomes its stream address with or without its
-port, that any failure prints a PROBLEM line, and that the robot board's motor route is refused. It needs no TensorFlow.
+port, that any failure prints a PROBLEM line, that the robot board's motor route is refused, and
+that the page boxes every item and colors the picked one apart. It needs no TensorFlow.
+`python -m unittest tests.tools.test_item_finder` checks the item finder on a sample photo and
+needs OpenCV from `requirements.txt`.
 For a run by hand without the phone, start the stand-in with
 `python -m tests.tools.standin_camera <folder of .jpg files> --port 4747` and run the tool with
 `--url http://127.0.0.1:4747/video`.

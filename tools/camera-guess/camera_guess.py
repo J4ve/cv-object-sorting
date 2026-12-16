@@ -3,7 +3,8 @@
 Reads the phone camera's MJPEG stream (a series of JPEG pictures over one HTTP connection, as
 the DroidCam app serves it), keeps a few frames spaced over a few seconds, classifies each one
 with the five-class model in models/, and writes a page showing every frame with its top guess
-and confidence, which it then opens.
+and confidence, which it then opens. On each frame it also boxes every item that stands out from
+the floor, picks the largest, and shows the model's guess for that item alone.
 
 It contacts only the camera address it is given and needs no Internet. It never talks to the
 robot board: it refuses the board's hotspot address and the board's /cmd motor route.
@@ -28,9 +29,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # DroidCam's address on the group's no-internet phone hotspot. The hotspot hands out addresses,
 # so it can change; --ask lets a run type the new one.
 DEFAULT_URL = "http://10.131.59.191:4747/video"
-DEFAULT_OUT = Path(__file__).resolve().parent / "results"
+HERE = Path(__file__).resolve().parent
+DEFAULT_OUT = HERE / "results"
 # The last camera address that gave pictures, offered again by --ask on the next run.
-SAVED_URL = Path(__file__).resolve().parent / "camera-address.txt"
+SAVED_URL = HERE / "camera-address.txt"
 DROIDCAM_PORT = 4747
 # The ESP32 robot board's own address on its HarveyRobot hotspot.
 ROBOT_BOARD_HOST = "192.168.4.1"
@@ -192,21 +194,50 @@ def load_classifier():
     return WasteClassifier()
 
 
+def pick_item(boxes: list):
+    """The index of the box with the largest area, or None when there is no box."""
+    if not boxes:
+        return None
+    return max(range(len(boxes)), key=lambda i: (boxes[i][2] - boxes[i][0]) * (boxes[i][3] - boxes[i][1]))
+
+
 def classify(frames: list, classifier) -> list:
     from PIL import Image
+
+    sys.path.insert(0, str(HERE))
+    from item_finder import crop, decode, find_items
 
     results = []
     for seconds, jpeg in frames:
         guess = classifier.predict(Image.open(io.BytesIO(jpeg)))
+        image = decode(jpeg)
+        boxes = find_items(image)
+        picked = pick_item(boxes)
+        item = None
+        if picked is not None:
+            item = classifier.predict(Image.fromarray(crop(image, boxes[picked])))
         results.append(
             {
                 "seconds": seconds,
                 "jpeg": jpeg,
                 "label": guess["raw_label"],
                 "confidence": guess["confidence"],
+                "boxes": boxes,
+                "picked": picked,
+                "item_label": item["raw_label"] if item else None,
+                "item_confidence": item["confidence"] if item else None,
             }
         )
     return results
+
+
+PICKED_COLOR = "#ff1fa8"  # magenta: stands out on light floor tiles and in the dark
+OTHER_COLOR = "#00e5ff"
+
+
+def _box_style(box) -> str:
+    x0, y0, x1, y1 = box
+    return f"left:{x0 * 100:.2f}%;top:{y0 * 100:.2f}%;width:{(x1 - x0) * 100:.2f}%;height:{(y1 - y0) * 100:.2f}%"
 
 
 def write_page(results: list, url: str, out_dir: Path) -> Path:
@@ -215,13 +246,30 @@ def write_page(results: list, url: str, out_dir: Path) -> Path:
     for i, r in enumerate(results, start=1):
         name = f"frame-{i}.jpg"
         (out_dir / name).write_bytes(r["jpeg"])
+        boxes = [
+            f'<div class="box other" style="{_box_style(box)}"></div>'
+            for j, box in enumerate(r["boxes"])
+            if j != r["picked"]
+        ]
+        whole = f"Whole frame: {html.escape(r['label'])}, {r['confidence'] * 100:.1f}%"
+        if r["picked"] is None:
+            label, detail = "No item found", whole
+        else:
+            label = f"{html.escape(r['item_label'])} {r['item_confidence'] * 100:.1f}%"
+            boxes.append(
+                f'<div class="box picked" style="{_box_style(r["boxes"][r["picked"]])}">'
+                f'<span class="tag">{label}</span></div>'
+            )
+            count = len(r["boxes"])
+            found = "1 item found" if count == 1 else f"{count} items found, picked the largest"
+            detail = f"{found}. {whole}"
         cards.append(
             f"""<figure>
-  <img src="{name}" alt="Camera frame {i}">
+  <div class="frame"><img src="{name}" alt="Camera frame {i}">{''.join(boxes)}</div>
   <figcaption>
     <div class="n">Frame {i}, at {r['seconds']:.1f} s</div>
-    <div class="label">{html.escape(r['label'])}</div>
-    <div class="conf">{r['confidence'] * 100:.1f}% confidence</div>
+    <div class="label">{label}</div>
+    <div class="conf">{detail}</div>
   </figcaption>
 </figure>"""
         )
@@ -232,19 +280,30 @@ def write_page(results: list, url: str, out_dir: Path) -> Path:
 <style>
 body {{ font-family: Segoe UI, Arial, sans-serif; margin: 24px; background: #f4f4f5; color: #18181b; }}
 h1 {{ font-size: 22px; margin: 0 0 4px; }}
-p {{ margin: 4px 0 16px; color: #52525b; }}
+p {{ margin: 4px 0 16px; color: #52525b; max-width: 1100px; }}
 .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }}
 figure {{ margin: 0; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px #0002; }}
+.frame {{ position: relative; }}
 img {{ width: 100%; display: block; }}
+.box {{ position: absolute; box-sizing: border-box; }}
+.other {{ border: 2px solid {OTHER_COLOR}; }}
+.picked {{ border: 4px solid {PICKED_COLOR}; }}
+.tag {{ position: absolute; left: -4px; top: -4px; background: {PICKED_COLOR}; color: #fff;
+  font-weight: 600; font-size: 14px; padding: 1px 6px; white-space: nowrap; }}
+.key {{ display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 4px; }}
 figcaption {{ padding: 10px 14px 14px; }}
 .n {{ color: #71717a; font-size: 14px; }}
 .label {{ font-size: 28px; font-weight: 600; }}
-.conf {{ font-size: 18px; }}
+.conf {{ font-size: 15px; color: #3f3f46; }}
 </style></head><body>
-<h1>Five-class model, top guess per camera frame</h1>
-<p>Read from {html.escape(url)} ({html.escape(taken)}). The model always answers with one of
-its five classes (Cardboard, Glass, Metal, Paper, Plastic), even when the frame shows none of
-them.</p>
+<h1>Five-class model on each camera frame</h1>
+<p>Read from {html.escape(url)} ({html.escape(taken)}).
+<span class="key" style="background:{OTHER_COLOR}"></span>Boxes mark each item that stands out
+from the floor's color; the bottom middle, where the robot's scoop shows, is not searched.
+<span class="key" style="background:{PICKED_COLOR}"></span>The largest box is the picked item,
+labeled with the model's guess for a square cut around it alone. The model always answers with
+one of its five classes (Cardboard, Glass, Metal, Paper, Plastic), even when the picture shows
+none of them.</p>
 <div class="grid">
 {chr(10).join(cards)}
 </div>
@@ -313,9 +372,14 @@ def run(args, run_dir: Path, log: RunLog) -> int:
 
     results = classify(frames, classifier)
     log.say()
-    log.say("Top guess per frame:")
+    log.say("Picked item per frame (the largest of the items found):")
     for i, r in enumerate(results, start=1):
-        log.say(f"  Frame {i} at {r['seconds']:4.1f} s:  {r['label']:<9}  {r['confidence'] * 100:5.1f}%")
+        whole = f"whole frame {r['label']} {r['confidence'] * 100:.1f}%"
+        if r["picked"] is None:
+            item = "no item found"
+        else:
+            item = f"{r['item_label']:<9} {r['item_confidence'] * 100:5.1f}%  ({len(r['boxes'])} found)"
+        log.say(f"  Frame {i} at {r['seconds']:4.1f} s:  {item:<28}  {whole}")
 
     page = write_page(results, url, run_dir)
     log.say()

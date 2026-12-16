@@ -1,9 +1,11 @@
-"""Tests for tools/camera-guess/camera_guess.py's camera reading, against a stand-in stream.
+"""Tests for tools/camera-guess/camera_guess.py: camera reading against a stand-in stream, the
+address prompt, failures, and the page of item boxes.
 
 Run from the repository root: python -m unittest tests.tools.test_camera_guess
 """
 import importlib.util
 import io
+import re
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -20,6 +22,35 @@ _spec = importlib.util.spec_from_file_location(
 )
 camera_guess = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(camera_guess)
+
+# The item finder's boxes on a real robot camera frame from an earlier HarveyRobot test run:
+# two narrow upright shapes and a wide dark area on the left.
+ROBOT_FRAME_BOXES = [(0.83, 0.09, 0.93, 0.85), (0.6, 0.0, 0.72, 0.82), (0.0, 0.0, 0.4, 1.0)]
+
+
+class ItemBoxesTest(unittest.TestCase):
+    # Intent: the captain asked that the view find several items but select one, and draw the
+    # selected one's box in its own color.
+
+    def test_picks_the_largest_box(self):
+        # Areas by hand: 0.10 x 0.76 = 0.076, 0.12 x 0.82 = 0.098, 0.40 x 1.00 = 0.40.
+        self.assertEqual(camera_guess.pick_item(ROBOT_FRAME_BOXES), 2)
+        self.assertIsNone(camera_guess.pick_item([]))
+
+    def test_page_boxes_every_item_and_colors_the_picked_one_apart(self):
+        result = {
+            "seconds": 0.0, "jpeg": SAMPLES[0].read_bytes(), "label": "Cardboard", "confidence": 0.677,
+            "boxes": ROBOT_FRAME_BOXES, "picked": 2, "item_label": "Plastic", "item_confidence": 0.81,
+        }
+        with tempfile.TemporaryDirectory() as out:
+            page = camera_guess.write_page([result], "http://127.0.0.1:4747/video", Path(out)).read_text(encoding="utf-8")
+        others = re.findall(r'class="box other" style="([^"]*)"', page)
+        picked = re.findall(r'class="box picked" style="([^"]*)"><span class="tag">([^<]*)<', page)
+        self.assertEqual(len(others), 2)
+        self.assertEqual(picked, [("left:0.00%;top:0.00%;width:40.00%;height:100.00%", "Plastic 81.0%")])
+        other_border = re.search(r"\.other \{ border: (\S+) solid (\S+?);", page).groups()
+        picked_border = re.search(r"\.picked \{ border: (\S+) solid (\S+?);", page).groups()
+        self.assertNotEqual(other_border[1], picked_border[1])
 
 
 class GrabFramesTest(unittest.TestCase):

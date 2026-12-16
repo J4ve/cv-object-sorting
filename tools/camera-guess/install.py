@@ -1,9 +1,9 @@
 """Installs the camera guess tool into a folder of its own, ready to run with no Internet.
 
 Copies the tool, the classifier code and the trained model into `--dest` in the same layout as
-this repository, creates a Python environment there with TensorFlow and Pillow at the versions
-pinned in requirements.txt, and checks that the model loads. Run it while online, or pass
-`--find-links` with a folder of already downloaded wheels to install with no Internet.
+this repository, creates a Python environment there with TensorFlow, Pillow and OpenCV at the
+versions pinned in requirements.txt, and checks that the model loads. Run it while online, or
+pass `--find-links` with a folder of already downloaded wheels to install with no Internet.
 
 Run with Python 3.12: python tools/camera-guess/install.py --dest C:\\HarveyRobotCameraGuess
 """
@@ -22,6 +22,7 @@ FILES = [
     "models/class_names.json",
     "models/class_thresholds.json",
     "tools/camera-guess/camera_guess.py",
+    "tools/camera-guess/item_finder.py",
     "tools/camera-guess/HarveyRobotCameraGuess.cmd",
     "tools/camera-guess/README.md",
 ]
@@ -59,14 +60,15 @@ def main(argv=None) -> int:
     if not py.exists():
         print("Creating the Python environment")
         run([sys.executable, "-m", "venv", dest / ".venv"])
-    print("Installing TensorFlow and Pillow")
+    print("Installing TensorFlow, Pillow and OpenCV")
     pip = [py, "-m", "pip", "install", "--disable-pip-version-check", "-c", dest / "requirements.txt"]
     if args.find_links:
         pip += ["--no-index", "--find-links", args.find_links.resolve()]
-    run(pip + ["tensorflow", "pillow"])
+    run(pip + ["tensorflow", "pillow", "opencv-python-headless"])
 
     print("Checking that the model loads")
-    check = "from src.vision.classifier import WasteClassifier; print('Model loads:', WasteClassifier().class_names)"
+    check = ("import cv2; from src.vision.classifier import WasteClassifier; "
+             "print('Model loads:', WasteClassifier().class_names, 'OpenCV', cv2.__version__)")
     subprocess.run([str(py), "-c", check], cwd=dest, check=True,
                    env={**os.environ, "TF_CPP_MIN_LOG_LEVEL": "2"})
 
