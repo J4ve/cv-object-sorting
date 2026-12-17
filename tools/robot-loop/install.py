@@ -1,0 +1,103 @@
+"""Installs the robot loop (camera in, guarded drive out, go-to-item policy) into a folder of its own.
+
+Copies the loop's files from this repository into `--dest` in the same layout, creates a Python
+environment there at the versions pinned in requirements-detector.txt (CPU PyTorch and Ultralytics),
+downloads the YOLO26n weights, writes profile.json, and writes the two launchers into `--launchers`.
+Run it while online, from the repository root.
+
+Run with Python 3.12: python tools/robot-loop/install.py --dest C:\\Users\\<you>\\Desktop\\HarveyRobotLoop --launchers C:\\Users\\<you>\\Desktop
+"""
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+PINNED = "requirements-detector.txt"
+LOOP_FILES = ["src/robot/README.md", "src/robot/profile.example.json", "src/robot/goto_item.example.json",
+              "src/robot/figure8.example.json", "tools/robot-loop/README.md",
+              "tools/robot-loop/HarveyRobot-watch.cmd", "tools/robot-loop/HarveyRobot-live.cmd"]
+LAUNCHERS = ["HarveyRobot-watch.cmd", "HarveyRobot-live.cmd"]
+WEIGHTS_NAME = "yolo26n.pt"
+DEFAULT_CAMERA_URL = "http://10.131.59.191:4747/video"
+DEFAULT_ROBOT_ADDRESS = "10.131.59.242"
+DEFAULT_ROTATE = 90
+
+
+def run(cmd: list, cwd=None) -> None:
+    print("  >", " ".join(str(c) for c in cmd))
+    subprocess.run([str(c) for c in cmd], check=True, cwd=cwd)
+
+
+def copy_loop(dest: Path) -> None:
+    print(f"Copying the loop into {dest}")
+    for rel in [PINNED] + LOOP_FILES:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / rel, target)
+    for path in sorted((ROOT / "src" / "robot").glob("*.py")):
+        shutil.copy2(path, dest / "src" / "robot" / path.name)
+
+
+def write_profile(dest: Path, camera_url: str, robot_address: str, rotate: int, force: bool) -> None:
+    target = dest / "src" / "robot" / "profile.json"
+    if target.exists() and not force:
+        print(f"Keeping the existing {target} (pass --force-profile to rewrite it)")
+        return
+    profile = json.loads((ROOT / "src" / "robot" / "profile.example.json").read_text(encoding="utf-8"))
+    profile["camera_url"] = camera_url
+    profile["robot_address"] = robot_address
+    profile["rotate"] = rotate
+    target.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {target}")
+
+
+def write_launchers(dest: Path, folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in LAUNCHERS:
+        inner = dest / "tools" / "robot-loop" / name
+        (folder / name).write_text(f'@call "{inner}" %*\r\n', encoding="ascii")
+        print(f"Wrote the launcher {folder / name}")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--dest", type=Path, required=True, help="folder to install the loop into")
+    parser.add_argument("--launchers", type=Path, help="folder for the two one-line launchers, such as the Desktop")
+    parser.add_argument("--camera-url", default=DEFAULT_CAMERA_URL, help="the phone camera's MJPEG stream")
+    parser.add_argument("--robot-address", default=DEFAULT_ROBOT_ADDRESS, help="the robot's address")
+    parser.add_argument("--rotate", type=int, default=DEFAULT_ROTATE, choices=[0, 90, 180, 270])
+    parser.add_argument("--force-profile", action="store_true", help="rewrite profile.json if it exists")
+    parser.add_argument("--skip-weights", action="store_true", help="do not download YOLO26n now")
+    args = parser.parse_args(argv)
+
+    dest = args.dest.resolve()
+    copy_loop(dest)
+
+    py = dest / ".venv-detector" / "Scripts" / "python.exe"
+    if not py.exists():
+        print("Creating the Python environment")
+        run([sys.executable, "-m", "venv", dest / ".venv-detector"])
+    print("Installing the pinned CPU PyTorch and Ultralytics")
+    run([py, "-m", "pip", "install", "--disable-pip-version-check",
+         "--index-url", "https://download.pytorch.org/whl/cpu", "--extra-index-url", "https://pypi.org/simple",
+         "-r", dest / PINNED])
+
+    if not args.skip_weights:
+        print("Downloading YOLO26n (needs the Internet once)")
+        weights = dest / "src" / "robot" / WEIGHTS_NAME
+        check = ("import sys; from ultralytics import YOLO; "
+                 "YOLO(sys.argv[1]); print('YOLO26n loads from', sys.argv[1])")
+        run([py, "-c", check, weights], cwd=dest)
+
+    write_profile(dest, args.camera_url, args.robot_address, args.rotate, args.force_profile)
+    if args.launchers:
+        write_launchers(dest, args.launchers.resolve())
+    print("Done. Watch runs with no robot connection. Live can move the wheels.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
