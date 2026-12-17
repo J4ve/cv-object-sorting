@@ -24,17 +24,25 @@ FPS_WINDOW_S = 2.0
 LOCAL_NAMES = ("127.0.0.1", "localhost")
 
 
+def upright(jpeg, rotate):
+    """The picture as RGB, turned `rotate` degrees clockwise."""
+    from PIL import Image  # imported here: the shared loop itself needs only the standard library
+    with Image.open(io.BytesIO(jpeg)) as picture:
+        picture = picture.convert("RGB")
+    if rotate == 0:
+        return picture
+    # Pillow's ROTATE_90 is counterclockwise, so a clockwise quarter turn is ROTATE_270.
+    method = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+              270: Image.Transpose.ROTATE_90}[rotate]
+    return picture.transpose(method)
+
+
 def turn(jpeg, rotate):
     """The picture turned `rotate` degrees clockwise, as JPEG bytes."""
     if rotate == 0:
         return jpeg
-    from PIL import Image  # imported here: the shared loop itself needs only the standard library
-    # Pillow's ROTATE_90 is counterclockwise, so a clockwise quarter turn is ROTATE_270.
-    method = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
-              270: Image.Transpose.ROTATE_90}[rotate]
-    with Image.open(io.BytesIO(jpeg)) as picture:
-        out = io.BytesIO()
-        picture.convert("RGB").transpose(method).save(out, "JPEG", quality=80)
+    out = io.BytesIO()
+    upright(jpeg, rotate).save(out, "JPEG", quality=80)
     return out.getvalue()
 
 

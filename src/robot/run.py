@@ -4,7 +4,9 @@
     python src/robot/run.py live [--profile profile.json] [--policy module:function]
     python src/robot/run.py watch [--profile profile.json] [--policy module:function]
 
-live and watch serve a page on 127.0.0.1 (profile dashboard_port). watch sends nothing to the robot.
+live and watch serve a page on 127.0.0.1 (profile dashboard_port) and save about one picture a
+second of what was decided, and one on each change of move, in a folder beside the log. watch
+sends nothing to the robot.
 """
 import argparse
 import datetime
@@ -22,6 +24,7 @@ from src.robot.controller import CAMERA_LOST, FAULT, Controller, hold_still  # n
 from src.robot.dashboard import ROTATIONS, Dashboard  # noqa: E402
 from src.robot.drive import WATCHDOG_MS, DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
+from src.robot.pictures import PictureSaver  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # Provisional: the site logs set the real camera-age and stop-time budgets.
@@ -59,9 +62,9 @@ def load_policy(name):
     return getattr(importlib.import_module(module), function)
 
 
-def make_controller(camera, drive, policy, log, clock, profile):
+def make_controller(camera, drive, policy, log, clock, profile, on_command=None):
     return Controller(camera, drive, policy, log, clock, profile["speed"],
-                      profile["stale_ms"] / 1000, profile["freeze_ms"] / 1000)
+                      profile["stale_ms"] / 1000, profile["freeze_ms"] / 1000, on_command)
 
 
 def replay(recording, policy, stream, profile):
@@ -92,17 +95,18 @@ def replay(recording, policy, stream, profile):
     return controller, drive.sent
 
 
-def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout):
+def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None):
+    """`pictures` is the folder for the decided frames; None saves none."""
     drive = Esp32Drive(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000)
-    serve("live", profile, policy, stream, commands, out, drive)
+    serve("live", profile, policy, stream, commands, out, drive, pictures)
 
 
-def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout):
+def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None):
     """The live camera and policy with no robot: decisions are shown and logged, nothing is sent."""
-    serve("watch", profile, policy, stream, commands, out, NoMotionDrive())
+    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures)
 
 
-def serve(mode, profile, policy, stream, commands, out, drive):
+def serve(mode, profile, policy, stream, commands, out, drive, pictures=None):
     clock = time.monotonic
     hooks = []
 
@@ -115,7 +119,8 @@ def serve(mode, profile, policy, stream, commands, out, drive):
 
     log = EventLog(stream, clock, "laptop_monotonic", show)
     camera = LatestFrame()
-    controller = make_controller(camera, drive, policy, log, clock, profile)
+    saver = PictureSaver(pictures, profile["rotate"]) if pictures else None
+    controller = make_controller(camera, drive, policy, log, clock, profile, saver and saver.on_command)
     page = Dashboard(camera, controller, clock, profile["rotate"], profile["dashboard_port"], mode)
     hooks.append(page.on_event)
 
@@ -147,9 +152,13 @@ def serve(mode, profile, policy, stream, commands, out, drive):
             # between commands, or a healthy loop could outlast the firmware's watchdog.
             wait = max(0.0, tick - (clock() - began))
 
-    log.write("session", controller.state, mode=mode)
+    log.write("session", controller.state, mode=mode, pictures=str(pictures) if pictures else None)
     page.start()
     print("Page: http://127.0.0.1:%d/" % page.port, file=out, flush=True)
+    if saver:
+        saver.start()
+        print("Pictures: about one a second and one on each change of move (at most 5 a second) while armed,"
+              " at most %d, in %s" % (saver.summary()["limit"], pictures), file=out, flush=True)
     reader.start()
     worker = threading.Thread(target=loop, daemon=True)
     worker.start()
@@ -178,6 +187,14 @@ def serve(mode, profile, policy, stream, commands, out, drive):
         reader.stop()
         reader.join(5)
         page.stop()
+        if saver:
+            saver.stop()
+            summary = saver.summary()
+            said = "saved %d (%d on a change of move) in %s%s%s" % (
+                summary["saved"], summary["changes"], summary["folder"],
+                ", the cap was reached" if summary["full"] else "",
+                ", failed: %s" % summary["error"] if summary["error"] else "")
+            log.write("pictures", controller.state, reason=said, **summary)
 
 
 def main(argv=None):
@@ -203,7 +220,9 @@ def main(argv=None):
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "x", encoding="utf-8") as stream:
             if args.mode in ("live", "watch"):
-                (live if args.mode == "live" else watch)(profile, policy, stream)
+                # The pictures folder shares the log's name, so the two sort together.
+                (live if args.mode == "live" else watch)(profile, policy, stream, sys.stdin, sys.stdout,
+                                                         path.with_name(path.stem + "-pictures"))
                 return 0
             controller, sent = replay(recording, policy, stream, profile)
     except (OSError, ValueError, KeyError, ImportError, AttributeError, DriveError) as error:

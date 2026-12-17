@@ -17,10 +17,12 @@ stop.
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
+  <tr><td><code>pictures.py</code></td><td>Saves about one picture a second, and one on each change of move, of a <code>live</code> or <code>watch</code> run: the frame each move was decided from, with its boxes and move</td></tr>
 </table>
 
 It needs Python 3.12. The shared loop uses only the standard library. The Figure-8 policy and
-the overlays also need OpenCV and NumPy (`pip install -r requirements.txt`). The page needs Pillow unless `rotate` is 0.
+the overlays also need OpenCV and NumPy (`pip install -r requirements.txt`). `live` and `watch`
+also need Pillow, for the saved pictures and, unless `rotate` is 0, for the page.
 
 ## Replay recorded frames (no robot, no network)
 
@@ -78,6 +80,38 @@ right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the pict
 </table>
 
 The command log lines also carry `policy_ms`, the policy's time for that frame.
+
+## Saved pictures (live and watch)
+
+`live` and `watch` save about one picture a second of what the loop decided, and one each time the
+chosen move changes, in a folder named after the run's log: `logs/watch-20261217-150000-123456.jsonl` gets
+`logs/watch-20261217-150000-123456-pictures/`. The console prints the folder at the start. A
+picture is saved only for a command, so none is saved while disarmed. `replay` saves none.
+
+Each picture is the frame the command was decided from (not the newest frame at the time it was
+saved), turned by `rotate`. A change of move is pictured unless it comes within 0.2 seconds of the
+last picture, so there are at most 5 a second; a quick flip such as `L` to `R` and back can still
+fall between two pictures, but each of its moves has its own line in the log.
+
+<table>
+  <tr><th>Part</th><th>Shows</th></tr>
+  <tr><td>Strip above the picture</td><td>The command and its speed, "sent" or "would send", the reason, the target's label, confidence, offset from the middle and bottom edge (when there is a target), the log line number <code>n</code>, the frame number and its time, the frame's age at the decision, the policy time, and the time in UTC</td></tr>
+  <tr><td>Green boxes</td><td>Every box in the policy's <code>observed["boxes"]</code>, with its label and confidence</td></tr>
+  <tr><td>Yellow box</td><td>The policy's <code>observed["target"]</code>, when it names one</td></tr>
+</table>
+
+A file is named by its command's log line number and the command, such as `000123-F.jpg`, so line
+`n` 123 of the log holds everything the policy reported for it. Pictures are scaled so their longest
+side is 640 pixels and saved at JPEG quality 70. A run keeps at most 600 pictures (10 minutes at one a second, less when the move changes often); after
+that it saves no more. When the run ends, the log gets a `pictures` line with the folder, the number
+saved, how many of those were taken on a change of move, whether the cap was reached and the first
+error, if any.
+
+The control step only hands the frame and its log line to the saver. A thread of the saver's own
+draws and writes the picture, and a newer picture replaces one still waiting, so a slow disk never
+delays a command and nothing queues up. On an AMD Ryzen 7 5700G desktop (CPU only) that other work
+kept 85 to 100% busy, drawing and encoding one picture took a median of 20 to 38 ms, and pictures
+were 15 to 45 kB. The laptop's times have not been measured.
 
 ## Figure-8 line following
 
@@ -168,8 +202,11 @@ Copy `goto_item.example.json` to `goto_item.json` beside the profile (git ignore
 `classes` (default cup, bottle, sports ball) or `confidence` (default 0.5).
 
 Each command's `observed` carries every box above 0.25 with its label and confidence, the target
-(or `null`), whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms`
-(turning the frame, the detector and the rule). The budget is 300 ms a frame: the firmware's 600 ms
+(or `null`), the target's `offset` (its center's distance from the middle, as a fraction of the
+width, negative to the left) and `bottom` (its bottom edge, as a fraction of the height), the two
+numbers the rule compares with 0.08 and 0.05 and with 0.75 and 0.70 (both `null` with no target),
+whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms` (turning the
+frame, the detector and the rule). The budget is 300 ms a frame: the firmware's 600 ms
 watchdog minus the 300 ms command allowance. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
 over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),
 the detector alone a median of 37 ms and at slowest 67 ms. Not yet measured on the laptop that

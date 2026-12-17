@@ -33,7 +33,10 @@ def hold_still(frame):
 
 
 class Controller:
-    def __init__(self, camera, drive, policy, log, clock, speed, stale_s, freeze_s):
+    def __init__(self, camera, drive, policy, log, clock, speed, stale_s, freeze_s, on_command=None):
+        # on_command(frame, line) gets the frame behind each command and its log line. It runs inside
+        # the control step, holding the lock a stop waits on, so it may only hand the two over.
+        self._on_command = on_command
         self._camera = camera
         self._drive = drive
         self._policy = policy
@@ -142,11 +145,13 @@ class Controller:
                 self._drive.send(command, speed)
             except DriveError as error:
                 return self.fault(str(error))
-            self._log.write("command", self.state, command=command, speed=speed, reason=reason, observed=observed,
-                            frame_id=frame.seq, frame_t_s=round(frame.t, 4),
-                            frame_age_ms=round((began - frame.t) * 1000), policy_ms=policy_ms,
-                            result="sent" if self._drive.moves_robot else "not sent: no-motion replay",
-                            latency_ms=round((self._clock() - began) * 1000))
+            line = self._log.write("command", self.state, command=command, speed=speed, reason=reason,
+                                   observed=observed, frame_id=frame.seq, frame_t_s=round(frame.t, 4),
+                                   frame_age_ms=round((began - frame.t) * 1000), policy_ms=policy_ms,
+                                   result="sent" if self._drive.moves_robot else "not sent: no-motion replay",
+                                   latency_ms=round((self._clock() - began) * 1000))
+            if self._on_command:
+                self._on_command(frame, line)
 
     def _video_problem(self, frame):
         if frame is None:

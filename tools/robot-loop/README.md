@@ -15,10 +15,12 @@ python tools/robot-loop/install.py --dest C:\Users\<you>\Desktop\HarveyRobotLoop
 ```
 
 This copies the loop, creates `.venv-detector` in the folder, installs the pinned versions, downloads
-`yolo26n.pt` (about 5.5 MB) into `src/robot`, writes `src/robot/profile.json`, and writes two launchers
-to the Desktop. Pass `--camera-url`, `--robot-address` and `--rotate` to change the profile values
-(defaults: `http://10.131.59.191:4747/video`, `10.131.59.242`, 90). An existing profile is kept unless
-`--force-profile` is passed. `--skip-weights` leaves the weights for the first run.
+`yolo26n.pt` (about 5.5 MB) into `src/robot`, writes `src/robot/profile.json` and `src/robot/runs.json`,
+and writes two launchers to the Desktop. Pass `--camera-url`, `--robot-address` and `--rotate` to change
+the profile values (defaults: `http://10.131.59.191:4747/video`, `10.131.59.242`, 90), and `--runs-remote`
+and `--runs-branch` to change where runs are copied (defaults: the private repository
+`https://github.com/J4ve/harveyrobot-runs.git`, branch `main`). An existing profile or `runs.json` is
+kept unless `--force-profile` is passed. `--skip-weights` leaves the weights for the first run.
 
 ## Launchers
 
@@ -29,4 +31,24 @@ to the Desktop. Pass `--camera-url`, `--robot-address` and `--rotate` to change 
 </table>
 
 The page is at `http://127.0.0.1:8765/` while either runs. Type `stop`, or press Enter, in the console
-to stop.
+to stop. Either run saves about one picture a second of what it decided next to its log in
+`src/robot/logs` (see `src/robot/README.md`).
+
+## Copying runs off this computer
+
+When a run ends, either launcher runs `copy_runs.py`, which pushes every run's log (`.jsonl`) and its
+pictures (`.jpg`) to the git repository named in `src/robot/runs.json`, under `runs/`. Only those two
+kinds of file are copied, so nothing else in the folder (the profile, a firmware file, a password) can
+leave this computer. It keeps its clone in `runs-repo` in the loop's folder and deletes nothing from
+`src/robot/logs`.
+
+<table>
+  <tr><th>Situation</th><th>What happens</th></tr>
+  <tr><td>Online</td><td>The console ends with "Runs copied off" and the repository and branch.</td></tr>
+  <tr><td>No internet, or the push fails</td><td>The run is committed in <code>runs-repo</code> and the console says "not copied off yet". The next run's copy pushes it too.</td></tr>
+  <tr><td>First push on a computer</td><td>Git may open a GitHub sign-in window once. Sign in with an account that can push to the repository.</td></tr>
+  <tr><td>The window is closed during a run</td><td>That run is not copied then; the next run's copy includes it.</td></tr>
+</table>
+
+To copy by hand, run `.venv-detector\Scripts\python.exe tools\robot-loop\copy_runs.py` from the
+loop's folder.

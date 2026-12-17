@@ -23,6 +23,9 @@ if not exist "%ROOT%\src\robot\profile.json" (
 pause
 pushd "%ROOT%"
 "%PY%" src\robot\run.py live --policy src.robot.goto_item:policy
+echo.
+echo Copying the run's log and pictures off this computer...
+"%PY%" tools\robot-loop\copy_runs.py
 popd
 :end
 echo.

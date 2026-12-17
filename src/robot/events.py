@@ -21,6 +21,7 @@ class EventLog:
         self._count = 0
 
     def write(self, event, state, **fields):
+        """Writes one line and returns it as the dict that was written."""
         with self._lock:
             self._count += 1
             line = {"schema": SCHEMA_VERSION, "n": self._count, "event": event,
@@ -32,3 +33,4 @@ class EventLog:
             self._stream.flush()
         if self._on_event:
             self._on_event(line)
+        return line
