@@ -597,36 +597,102 @@ public class Preview {
 
 public class UsbLine { public double T; public string Text; }
 
+// Splits the robot's USB bytes into lines and drops data the USB serial driver repeats.
+// Seen with the robot's CP2102 bridge (Silicon Labs driver 11.6.0.420): on the first open after the
+// port sat unopened a long while (a 12 s close did not do it), the driver hands back the last USB
+// packet it got while the port was closed, over and over at USB speed, until the robot sends
+// something new (760,000 bytes in 1.7 s, where 115200 baud carries at most 11,520 a second).
+// No real output can outrun the baud rate, so a burst that does is a repeat: it is dropped, with
+// every line taken from it, until the port goes quiet.
+public class UsbLines {
+  // A line waits this long before it is shown, so a repeat found a moment later can still take it back.
+  public const double HoldSeconds = 0.5;
+  // A gap this long ends a repeat, and starts the next burst to measure.
+  public const double QuietSeconds = 0.1;
+  readonly double bytesPerSecond, allowance;
+  readonly List<UsbLine> held = new List<UsbLine>();
+  readonly List<UsbLine> shown = new List<UsbLine>();
+  readonly List<byte> line = new List<byte>();
+  double burstStart, lastByte = double.NegativeInfinity;
+  long burstBytes, dropped;
+  int repeats;
+  bool repeating;
+
+  public UsbLines(int baud) {
+    bytesPerSecond = baud / 10.0;  // 8N1: ten bits on the wire for each byte
+    // The first read of a burst can hold bytes that waited in the bridge and driver; 0.2 s of line time covers that.
+    allowance = bytesPerSecond * 0.2;
+  }
+
+  // t is when the read returned, in seconds.
+  public void Feed(byte[] b, int n, double t) {
+    if (t - lastByte >= QuietSeconds) {
+      if (repeating) { repeating = false; line.Clear(); }
+      burstStart = t; burstBytes = 0;
+    }
+    lastByte = t;
+    burstBytes += n;
+    if (!repeating && burstBytes > bytesPerSecond * (t - burstStart) + allowance) {
+      repeating = true;
+      held.RemoveAll(delegate(UsbLine l) { return l.T >= burstStart; });
+      line.Clear();
+      lock (shown) { repeats++; dropped += burstBytes - n; }
+    }
+    if (repeating) { lock (shown) dropped += n; return; }
+    for (int i = 0; i < n; i++) {
+      if (b[i] == (byte)'\n') {
+        string text = Encoding.UTF8.GetString(line.ToArray()).Trim();
+        line.Clear();
+        if (text.Length > 0) { UsbLine l = new UsbLine(); l.T = t; l.Text = text; held.Add(l); }
+      } else if (line.Count < 500) line.Add(b[i]);
+    }
+  }
+
+  // Called once every byte read up to t has been fed: shows the lines no repeat can take back any more.
+  public void Checked(double t) {
+    if (repeating && t - lastByte >= QuietSeconds) { repeating = false; line.Clear(); }
+    int k = 0;
+    while (k < held.Count && held[k].T + HoldSeconds <= t) k++;
+    if (k == 0) return;
+    lock (shown) shown.AddRange(held.GetRange(0, k));
+    held.RemoveRange(0, k);
+  }
+
+  public UsbLine[] Snapshot() { lock (shown) return shown.ToArray(); }
+  public int Repeats { get { lock (shown) return repeats; } }
+  public long DroppedBytes { get { lock (shown) return dropped; } }
+}
+
 public class UsbReader {
   SerialPort port; Thread th; volatile bool stop;
-  List<UsbLine> lines = new List<UsbLine>();
+  UsbLines lines;
   Stopwatch sw = Stopwatch.StartNew();
   public void Open(string name, int baud) {
+    lines = new UsbLines(baud);
     port = new SerialPort(name, baud);
     // DTR and RTS drive the ESP32 boards' reset circuit; both stay off so opening does not restart the robot.
     port.DtrEnable = false; port.RtsEnable = false;
-    port.NewLine = "\n"; port.ReadTimeout = 300; port.WriteTimeout = 2000; port.Encoding = Encoding.UTF8;
+    // A short read timeout keeps held lines moving while the robot is silent.
+    port.ReadTimeout = 50; port.WriteTimeout = 2000; port.Encoding = Encoding.UTF8;
     port.Open();
     th = new Thread(delegate() {
-      StringBuilder b = new StringBuilder();
+      byte[] buf = new byte[4096];
       while (!stop) {
-        try {
-          int c = port.ReadChar();
-          if (c == '\n') {
-            UsbLine l = new UsbLine(); l.T = sw.ElapsedMilliseconds / 1000.0; l.Text = b.ToString().Trim(); b.Length = 0;
-            if (l.Text.Length > 0) lock (lines) lines.Add(l);
-          } else if (b.Length < 500) b.Append((char)c);
-        }
+        try { int n = port.Read(buf, 0, buf.Length); lines.Feed(buf, n, Elapsed()); }
         catch (TimeoutException) { }
         catch { Thread.Sleep(300); }
+        lines.Checked(Elapsed());
       }
+      lines.Checked(double.PositiveInfinity);
     });
     th.IsBackground = true;
     th.Start();
   }
   public void Send(string line) { port.Write(line + "\n"); }
-  public UsbLine[] Snapshot() { lock (lines) return lines.ToArray(); }
-  public double Elapsed() { return sw.ElapsedMilliseconds / 1000.0; }
+  public UsbLine[] Snapshot() { return lines.Snapshot(); }
+  public int Repeats { get { return lines.Repeats; } }
+  public long DroppedBytes { get { return lines.DroppedBytes; } }
+  public double Elapsed() { return sw.Elapsed.TotalSeconds; }
   public void Close() { stop = true; if (th != null) th.Join(1000); try { port.Close(); } catch { } }
 }
 
