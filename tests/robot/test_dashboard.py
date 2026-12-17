@@ -267,7 +267,8 @@ class Loop(unittest.TestCase):
         self.start(run.live, robot_address="127.0.0.1", robot_port=self.robot.port)
         wait_for(lambda: self.state()["camera"])
         self.commands.put("arm")
-        wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+        # The page redraws up to 0.1 s after the robot's first move, so wait for it to show armed.
+        wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths() and self.state()["state"] == "armed")
         # A page elsewhere, or a name other than this computer's, must not stop or reach it.
         count = len(self.robot.requests)
         self.assertEqual(ask(self.port, "POST", "/stop", {"Origin": "http://evil.example"})[0], 403)
