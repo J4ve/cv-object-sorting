@@ -58,7 +58,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   .box { max-width: 420px; margin: auto; padding: 16px; background: #1e1e1e; border-radius: 12px; }
   .status { padding: 10px; border-radius: 8px; background: #2a2a2a; margin: 12px 0; font-size: 14px; }
   .grid { display: grid; grid-template-columns: repeat(3, 84px); gap: 10px; justify-content: center; margin: 16px 0; }
-  button { height: 64px; font-size: 18px; font-weight: bold; border: none; border-radius: 10px; background: #3a3a3a; color: #fff; cursor: pointer; touch-action: none; }
+  button { height: 64px; font-size: 18px; font-weight: bold; border: none; border-radius: 10px; background: #3a3a3a; color: #fff; cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   button:active { background: #1e88e5; }
   .stop { background: #c62828; }
   .blue-btn { width: 80%; height: 46px; font-size: 15px; margin-top: 6px; background: #263238; border: 2px solid #1e88e5; }
