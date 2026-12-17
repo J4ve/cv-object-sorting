@@ -1,7 +1,9 @@
 """Intent (the task's goal): a policy that turns toward the largest cup, bottle or sports ball
 (0.5 confidence or more) and drives up to it. A move needs 3 agreeing frames, a jump of over
 0.25 or a tie stops, a bottom edge at 0.75 holds until the next arm, and observed carries every
-box. Detector plus decision stay under 300 ms a frame. The rule runs on typed boxes; the
+box. The cup-check tuning (CVOS-108, arrival hold answered A): the hold ends once the cup has
+been clearly away for 1 s, a move survives up to 2 frames with no target, and a turn starts past
+0.08 off center but stops only inside 0.05. Detector plus decision stay under 300 ms a frame. The rule runs on typed boxes; the
 YOLO26n tests replay real camera frames (tests/robot/frames/README.md) through run.py."""
 import contextlib
 import io
@@ -47,12 +49,41 @@ class Rig:
 
 
 class Rule(unittest.TestCase):
-    def test_a_target_that_vanishes_mid_move_stops_at_once(self):
+    def test_a_move_in_progress_survives_two_missed_frames_and_stops_on_the_third(self):
         for gone in ((), (box("laptop"),), (box("cup", 0.49),)):
             rig = Rig()
             self.assertEqual(rig.commands(*[(box(center_x=0.2),)] * 3)[-1], "L")
+            self.assertEqual([rig.see(*gone).command, rig.see(*gone).command], ["L", "L"], gone)
             stopped = rig.see(*gone)
             self.assertEqual((stopped.command, stopped.reason), ("S", "no target"), gone)
+
+    def test_the_move_goes_on_at_once_when_the_target_comes_back_after_a_miss(self):
+        rig = Rig()
+        left = (box(center_x=0.2),)
+        self.assertEqual(rig.commands(*[left] * 3, (), left), ["S", "S", "L", "L", "L"])
+
+    def test_a_missed_frame_before_the_move_is_sent_restarts_the_count(self):
+        rig = Rig()
+        left = (box(center_x=0.2),)
+        self.assertEqual(rig.commands(left, left, (), left, left, left), ["S", "S", "S", "S", "S", "L"])
+
+    def test_every_sighting_renews_the_miss_allowance(self):
+        rig = Rig()
+        left = (box(center_x=0.2),)
+        frames = [left] * 3 + [(), ()] + [left] + [(), ()]
+        self.assertEqual(rig.commands(*frames), ["S", "S", "L", "L", "L", "L", "L", "L"])
+
+    def test_a_tie_is_not_a_missed_frame_and_stops_a_move_in_progress(self):
+        rig = Rig()
+        self.assertEqual(rig.commands(*[(box(center_x=0.2),)] * 3)[-1], "L")
+        pair = (box("cup", center_x=0.3), box("bottle", center_x=0.7))
+        self.assertEqual(rig.see(*pair).command, "S")
+
+    def test_the_jump_guard_still_applies_across_a_missed_frame(self):
+        rig = Rig()
+        self.assertEqual(rig.commands(*[(box(center_x=0.2),)] * 3)[-1], "L")
+        rig.see()
+        self.assertEqual(rig.see(box(center_x=0.8)).reason, "target jumped between frames")
 
     def test_a_move_is_sent_only_on_the_third_agreeing_frame(self):
         rig = Rig()
@@ -63,6 +94,32 @@ class Rule(unittest.TestCase):
             rig = Rig()
             self.assertEqual(rig.commands(*[(box(center_x=center),)] * 3)[-1], expected, center)
 
+    def test_a_turn_in_progress_goes_on_until_the_target_is_within_0_05_of_the_middle(self):
+        rig = Rig()
+        frames = [(box(center_x=0.3),)] * 3 + [(box(center_x=0.44),), (box(center_x=0.449),)]
+        self.assertEqual(rig.commands(*frames), ["S", "S", "L", "L", "L"])
+        self.assertEqual(rig.commands(*[(box(center_x=0.46),)] * 3), ["S", "S", "F"])
+
+    def test_a_target_between_0_05_and_0_08_off_center_does_not_start_a_turn(self):
+        for center in (0.44, 0.56, 0.421, 0.579):
+            rig = Rig()
+            self.assertEqual(rig.commands(*[(box(center_x=center),)] * 3)[-1], "F", center)
+
+    def test_the_turn_limits_are_exactly_0_08_to_start_and_0_05_to_stop(self):
+        starts = Rig()
+        self.assertEqual(starts.commands(*[(box(center_x=0.42),)] * 3)[-1], "F")
+        self.assertEqual(starts.commands(*[(box(center_x=0.419),)] * 3)[-1], "L")
+        stops = Rig()
+        stops.commands(*[(box(center_x=0.3),)] * 3)
+        self.assertEqual(stops.commands(*[(box(center_x=0.449),)] * 3), ["L", "L", "L"])
+        self.assertEqual(stops.commands(*[(box(center_x=0.45),)] * 3), ["S", "S", "F"])
+
+    def test_center_noise_around_the_old_0_08_line_does_not_flip_the_move(self):
+        # Steps of 0.01 to 0.025 (the cup check's frame-to-frame noise had a p90 of 0.026) around 0.42.
+        centers = [0.40, 0.425, 0.405, 0.43, 0.41, 0.435, 0.40, 0.42]
+        commands = Rig().commands(*[(box(center_x=c),) for c in centers])
+        self.assertEqual(commands, ["S", "S", "L", "L", "L", "L", "L", "L"])
+
     def test_a_centered_target_above_0_75_drives_and_at_0_75_holds_until_the_next_arm(self):
         rig = Rig()
         self.assertEqual(rig.commands(*[(box(bottom=0.7),)] * 3)[-1], "F")
@@ -71,6 +128,37 @@ class Rule(unittest.TestCase):
         self.assertEqual(rig.commands(*[(box(center_x=0.1, bottom=0.3),)] * 5), ["S"] * 5)
         rig.policy.reset()
         self.assertEqual(rig.commands(*[(box(center_x=0.1, bottom=0.3),)] * 3)[-1], "L")
+
+    def arrived(self):
+        rig = Rig()
+        self.assertEqual(rig.commands(*[(box(bottom=0.8),)] * 3), ["S", "S", "S"])
+        return rig
+
+    def test_the_arrival_hold_ends_once_the_cup_is_clearly_away_for_1_s(self):
+        # Frames are 0.1 s apart: the 11th away frame is the first one a full second after the first.
+        rig = self.arrived()
+        far = (box(bottom=0.5),)
+        self.assertEqual(rig.commands(*[far] * 10), ["S"] * 10)
+        self.assertEqual(rig.commands(*[far] * 3), ["S", "S", "F"])
+
+    def test_a_cup_missing_for_1_s_releases_the_hold_and_it_drives_when_the_cup_returns(self):
+        rig = self.arrived()
+        self.assertEqual(rig.commands(*[()] * 11), ["S"] * 11)
+        self.assertEqual(rig.commands(*[(box(bottom=0.5),)] * 3), ["S", "S", "F"])
+
+    def test_the_hold_stays_while_the_cup_is_near_or_away_for_under_1_s(self):
+        rig = self.arrived()
+        near, far = (box(bottom=0.7),), (box(bottom=0.5),)
+        self.assertEqual(rig.commands(*[near] * 30), ["S"] * 30)
+        # Away for 0.9 s, then back near: the clock starts over, so a second 0.9 s does not release it.
+        self.assertEqual(rig.commands(*[far] * 10, near, *[far] * 10), ["S"] * 21)
+
+    def test_a_second_arrival_holds_again_and_is_released_by_its_own_1_s(self):
+        rig = self.arrived()
+        rig.commands(*[()] * 11)
+        self.assertEqual(rig.commands(*[(box(bottom=0.8),)] * 3), ["S", "S", "S"])
+        self.assertEqual(rig.commands(*[(box(bottom=0.8),)] * 5), ["S"] * 5)
+        self.assertEqual(rig.commands(*[()] * 10), ["S"] * 10)
 
     def test_one_frame_at_the_stop_line_stops_but_does_not_hold_the_run(self):
         rig = Rig()
