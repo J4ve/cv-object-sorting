@@ -1,0 +1,5 @@
+{
+  "classes": ["cup", "bottle", "sports ball"],
+  "confidence": 0.5,
+  "weights": "yolo26n.pt"
+}

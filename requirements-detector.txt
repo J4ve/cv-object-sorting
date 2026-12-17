@@ -1,0 +1,8 @@
+# Pinned dependencies for the robot's go-to-item policy (src/robot/goto_item.py), kept apart from
+# the TensorFlow pins in requirements.txt so the two never share a resolver run.
+# Install in its own virtual environment:
+#   pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r requirements-detector.txt
+# The CPU PyTorch index keeps out the multi-gigabyte CUDA wheels. Ultralytics is AGPL-3.0.
+
+torch==2.16.0
+ultralytics==8.4.244
