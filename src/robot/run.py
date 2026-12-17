@@ -5,7 +5,8 @@
     python src/robot/run.py watch [--profile profile.json] [--policy module:function]
 
 live and watch serve a page on 127.0.0.1 (profile dashboard_port) and save about one picture a
-second of what was decided, in a folder beside the log. watch sends nothing to the robot.
+second of what was decided, and one on each change of move, in a folder beside the log. watch
+sends nothing to the robot.
 """
 import argparse
 import datetime
