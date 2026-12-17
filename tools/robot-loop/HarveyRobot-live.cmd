@@ -1,0 +1,30 @@
+@echo off
+title HarveyRobot live (CAN MOVE THE WHEELS)
+rem Runs the go-to-item policy and can drive the robot's wheels. Read the warning first.
+set "ROOT=%~dp0..\.."
+set "PY=%ROOT%\.venv-detector\Scripts\python.exe"
+echo ==========================================================================
+echo  WARNING: THE LIVE LOOP CAN MOVE HARVEYROBOT'S MOTORS.
+echo  The robot may be on the ground and connected to this laptop by cable.
+echo  Keep a hand on the motor battery switch. Close the robot's own control
+echo  page on every device before you type arm. Nothing moves until you type
+echo  arm. Type stop, or press Enter, to stop.
+echo ==========================================================================
+echo.
+if not exist "%PY%" (
+  echo PROBLEM: The Python environment is missing: %PY%
+  echo Set it up first with install.py, see README.md next to this file.
+  goto end
+)
+if not exist "%ROOT%\src\robot\profile.json" (
+  echo PROBLEM: The profile is missing: %ROOT%\src\robot\profile.json
+  goto end
+)
+pause
+pushd "%ROOT%"
+"%PY%" src\robot\run.py live --policy src.robot.goto_item:policy
+popd
+:end
+echo.
+echo Press any key to close this window.
+pause >nul
