@@ -15,12 +15,9 @@ Both files stay under CC BY-SA 4.0.
 
 <table>
   <tr><th>File</th><th>Shows</th><th>Source</th></tr>
-  <tr><td><code>cup-centered.jpg</code></td><td>A glass mug on a green cutting mat, upright</td><td>The project's own robot camera, as boxed by an earlier detector comparison</td></tr>
-  <tr><td><code>mug-and-spray-can.jpg</code></td><td>A glass mug and a spray can, in the camera's own landscape orientation</td><td>The project's own robot camera, as boxed by the comparison</td></tr>
-  <tr><td><code>laptop-only.jpg</code></td><td>A laptop on a desk, upright</td><td>The project's own robot camera, as boxed by the comparison</td></tr>
-  <tr><td><code>dark-spray-can.jpg</code></td><td>A hand holding a spray can in a dark room, upright. YOLO26n misses the can.</td><td>The project's own robot camera, as boxed by the comparison</td></tr>
+  <tr><td><code>frame-1.jpg</code> to <code>frame-5.jpg</code></td><td>Five frames, one per second, of paper and cardboard on a floor. Frame 1 holds no item.</td><td>Raw frames from a phone camera (DroidCam), saved by the camera-guess tool, run 20261217-203752. No boxes are drawn on them.</td></tr>
 </table>
 
-These are the comparison's annotated copies: its own boxes and labels are drawn on them, because the
-raw frames stayed on another computer. A detector reading them can differ from one reading the raw
-frame (the mug's cup scores 0.84 here against 0.77 on the raw frame).
+The frames hold no cup, bottle or sports ball, so the replay tests check timing and the detector's
+output shape here, not a cup's position. The earlier annotated copies of a mug, a spray can and a
+laptop were replaced by these frames.
