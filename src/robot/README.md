@@ -168,8 +168,9 @@ over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (t
 the detector alone a median of 37 ms and at slowest 67 ms. Not yet measured on the laptop that
 will drive.
 
-What it has and has not seen: tests replay four real camera frames of a mug, a spray can and a
-laptop (`tests/robot/frames/items/`) with no robot. It has not driven the robot. In an earlier
+What it has and has not seen: tests replay three real camera frames of a mug, a spray can and a
+laptop (`tests/robot/frames/items/`) with no robot. A fourth frame, `dark-spray-can.jpg`, is kept only
+to show the detector's miss. It has not driven the robot. In an earlier
 detector comparison YOLO26n found no box in a motion-blurred frame and gave two wrong names
 (suitcase, sink). It also misses the spray can in a dark frame where a hand holds it
 (`dark-spray-can.jpg`). A drink can is untested.
