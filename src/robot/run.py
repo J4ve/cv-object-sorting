@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.robot.camera import LatestFrame, MjpegReader, load_recording  # noqa: E402
-from src.robot.controller import FAULT, Controller, hold_still  # noqa: E402
+from src.robot.controller import CAMERA_LOST, FAULT, Controller, hold_still  # noqa: E402
 from src.robot.dashboard import ROTATIONS, Dashboard  # noqa: E402
 from src.robot.drive import WATCHDOG_MS, DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
@@ -122,7 +122,7 @@ def serve(mode, profile, policy, stream, commands, out, drive):
     def on_link(up, why):
         log.write("camera_up" if up else "camera_lost", controller.state, reason=why)
         if not up:
-            controller.fault("camera lost")
+            controller.fault(CAMERA_LOST)
 
     reader = MjpegReader(profile["camera_url"], camera, clock, on_link)
     quitting = threading.Event()
@@ -130,11 +130,14 @@ def serve(mode, profile, policy, stream, commands, out, drive):
     def loop():
         tick = profile["tick_ms"] / 1000
         wait = tick
-        # Watch arms itself once, on the first picture: with no motors there is nothing to guard.
+        # Watch arms itself on the first picture, and again when a camera drop's fault clears:
+        # with no motors there is nothing to guard. Live stays disarmed until arm is typed.
         pending_arm = mode == "watch"
         while not quitting.wait(wait):
             began = clock()
             try:
+                if controller.recover() and mode == "watch":
+                    pending_arm = True
                 if pending_arm and camera.latest() is not None:
                     pending_arm = not controller.arm()[0]
                 controller.step()

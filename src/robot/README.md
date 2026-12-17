@@ -42,6 +42,9 @@ the robot's own control page on every device before arming.
    address.
 3. Run `python src/robot/run.py live`, then type `arm`. Type `stop`, or just press Enter, to stop.
 
+If the camera stream drops, the loop stops the robot and reconnects by itself. Once a fresh picture
+is back, the fault clears to disarmed and the console prints `fault_cleared`; type `arm` to drive again.
+
 ## Dashboard and watch
 
 `live` and `watch` print `Page: http://127.0.0.1:8765/` and serve it on this computer only. The
@@ -54,7 +57,8 @@ python src/robot/run.py watch --policy module:function
 
 `watch` runs the live camera and the policy with no robot: it needs only `camera_url`, opens no
 connection to the robot, arms itself on the first picture, and shows each move as "would send".
-Type `stop` to disarm and `arm` to start again.
+Type `stop` to disarm and `arm` to start again. After a camera drop it reconnects by itself and,
+once a fresh picture is back, arms itself again, unless `stop` was typed.
 
 The page shows the newest frame turned by `rotate` (degrees clockwise, 0, 90, 180 or 270;
 default 90), the policy's boxes with label and confidence, the move with its reason and speed, the
@@ -178,11 +182,11 @@ can in a dark frame where a hand held it. A drink can is untested.
 
 <table>
   <tr><th>Rule</th><th>What happens</th></tr>
-  <tr><td>Start</td><td>Disarmed. Nothing is sent until <code>arm</code>, <code>stop</code> or <code>quit</code>. (<code>watch</code> arms itself on the first picture but sends nothing to the robot.)</td></tr>
+  <tr><td>Start</td><td>Disarmed. Nothing is sent until <code>arm</code>, <code>stop</code> or <code>quit</code>. (<code>watch</code> arms itself on the first picture, and again when a camera drop's fault clears, but sends nothing to the robot.)</td></tr>
   <tr><td>Arm</td><td>Needs a fresh picture and a stop command the robot answers. A policy with a <code>reset()</code> method is reset.</td></tr>
   <tr><td>Lost, stale or frozen video</td><td>A dropped stream, no frame for <code>stale_ms</code>, or the same picture for <code>freeze_ms</code>, is a fault.</td></tr>
   <tr><td>Robot link</td><td>One request at a time. A late, wrong or missing reply is a fault. Nothing is retried or queued.</td></tr>
-  <tr><td>Fault</td><td>One stop is sent and the state latches. Recovery is <code>stop</code>, then <code>arm</code>.</td></tr>
+  <tr><td>Fault</td><td>One stop is sent and the state latches. A fault from lost or stale video clears to disarmed once a fresh picture is back. Any other fault, a frozen picture included, needs <code>stop</code>. Either way no move is sent until the next <code>arm</code>.</td></tr>
   <tr><td>Firmware watchdog</td><td>The ESP32 stops the motors after 600 ms without a command, whatever this computer does.</td></tr>
   <tr><td>Manual recovery</td><td>While disarmed or faulted, the robot's own control page drives it as before.</td></tr>
 </table>

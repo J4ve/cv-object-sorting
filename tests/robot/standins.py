@@ -1,8 +1,12 @@
 """Local stand-ins for the phone camera and the ESP32, on loopback sockets.
 
 The robot's replies follow firmware/HarveyRobot (200 "OK" on /cmd). The camera sends
-the repository's real sample photos as multipart MJPEG, the form phone camera apps use.
+the repository's real sample photos as multipart MJPEG, the form phone camera apps use,
+to one viewer at a time: like the DroidCam phone app, it answers any other request with
+a 200 text/html "DroidCam is Busy" page and closes it.
 """
+import select
+import socket
 import sys
 import threading
 import time
@@ -95,12 +99,42 @@ class _CameraHandler(BaseHTTPRequestHandler):
         if camera.mode == "down":
             self.send_error(503)
             return
+        with camera.lock:
+            busy = camera.viewers > 0
+            if busy:
+                camera.busy_answers += 1
+            else:
+                camera.viewers += 1
+        if busy:
+            page = b"<html><head><title>DroidCam is Busy</title></head></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
+        try:
+            self._stream(camera)
+        finally:
+            with camera.lock:
+                camera.viewers -= 1
+
+    def _viewer_left(self):
+        readable, _, _ = select.select([self.connection], [], [], 0)
+        if not readable:
+            return False
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def _stream(self, camera):
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
         self.end_headers()
         sent = 0
         try:
-            while camera.mode != "down" and not camera.closed:
+            while camera.mode != "down" and not camera.closed and not self._viewer_left():
                 if camera.mode != "pause":
                     photos = camera.photos
                     jpeg = photos[0] if camera.mode == "frozen" else photos[sent % len(photos)]
@@ -122,6 +156,9 @@ class CameraStandIn(_Server):
         self.photos = photos    # may be replaced while playing: the robot's view changes
         self.mode = "play"
         self.closed = False
+        self.lock = threading.Lock()
+        self.viewers = 0
+        self.busy_answers = 0
         super().__init__(_CameraHandler)
         self.url = "http://127.0.0.1:%d/video" % self.port
 

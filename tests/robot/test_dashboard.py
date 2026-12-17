@@ -1,6 +1,7 @@
 """Intent (the task's goal): the live and watch page shows what the loop sees and decides,
 watch moves nothing, the page's Stop reaches the robot, the shown frame is turned
-clockwise, and drawing never delays a control step."""
+clockwise, and drawing never delays a control step. Later ask: after a camera drop the
+watch page shows live video and decisions again, with no fault left behind."""
 import http.client
 import io
 import json
@@ -201,6 +202,29 @@ class Loop(unittest.TestCase):
         wait_for(lambda: self.state()["move"] is not None)
         self.assertEqual(self.state()["state"], "armed")
 
+    def test_after_a_silent_camera_drop_the_watch_page_decides_again(self):
+        # The measured drops (the phone's Wi-Fi silent for 2 s or more) left this page on
+        # "Fault: video stale" with no new move for the rest of the session.
+        self.start(run.watch)
+        wait_for(lambda: self.state()["move"] is not None)
+        self.camera.mode = "pause"
+        wait_for(lambda: self.state()["fault_reason"] == "video stale")
+        wait_for(lambda: not self.state()["camera"])
+        before = self.state()["move"]["frame_id"]
+        self.camera.mode = "play"
+        wait_for(lambda: self.state()["state"] == "armed" and self.state()["move"]["frame_id"] > before)
+        state = self.state()
+        self.assertEqual((state["fault_reason"], state["camera"]), (None, True))
+        # A typed stop is the operator's: a drop and return afterwards must not undo it.
+        self.commands.put("stop")
+        wait_for(lambda: self.state()["state"] == "disarmed")
+        self.camera.mode = "pause"
+        wait_for(lambda: not self.state()["camera"])
+        self.camera.mode = "play"
+        wait_for(lambda: self.state()["camera"])
+        time.sleep(0.5)
+        self.assertEqual(self.state()["state"], "disarmed")
+
     def test_a_second_page_on_a_port_in_use_is_refused(self):
         rig = Rig()
         self.addCleanup(rig.close)
@@ -243,7 +267,8 @@ class Loop(unittest.TestCase):
         self.start(run.live, robot_address="127.0.0.1", robot_port=self.robot.port)
         wait_for(lambda: self.state()["camera"])
         self.commands.put("arm")
-        wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+        # The page redraws up to 0.1 s after the robot's first move, so wait for it to show armed.
+        wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths() and self.state()["state"] == "armed")
         # A page elsewhere, or a name other than this computer's, must not stop or reach it.
         count = len(self.robot.requests)
         self.assertEqual(ask(self.port, "POST", "/stop", {"Origin": "http://evil.example"})[0], 403)

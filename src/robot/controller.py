@@ -1,9 +1,10 @@
 """The one authority over the drive output.
 
 States: disarmed (the start, sends nothing), armed (the policy's decisions drive), fault
-(latched: one stop, then nothing). Leaving fault takes stop() and then arm(), both by
-the operator. Nothing re-arms by itself, so a returning camera or network never moves
-the robot.
+(latched: one stop, then nothing). A fault a camera drop caused ends in disarmed through
+recover() once a fresh picture is back; any other fault takes stop(). Either way only arm()
+drives again, and the controller never calls it, so a returning camera or network never
+moves the robot.
 """
 import json
 import threading
@@ -12,6 +13,10 @@ from dataclasses import dataclass
 from src.robot.drive import COMMANDS, DriveError
 
 DISARMED, ARMED, FAULT = "disarmed", "armed", "fault"
+CAMERA_LOST = "camera lost"
+# The faults a camera drop raises: the stream ends, or no new picture comes for stale_s.
+# "video frozen" is left out: identical pictures keep arriving on a working stream.
+DROP_FAULTS = ("no video yet", "video stale", CAMERA_LOST)
 
 
 @dataclass(frozen=True)
@@ -81,6 +86,20 @@ class Controller:
             self.state = FAULT
             self.fault_reason = reason
             self._log.write("fault", self.state, reason=reason, result=self._send_stop())
+
+    def recover(self):
+        """Ends a fault a camera drop caused once the newest picture is fresh. True if it did.
+
+        It sends nothing and leaves the controller disarmed.
+        """
+        with self._lock:
+            if self.state != FAULT or self.fault_reason not in DROP_FAULTS:
+                return False
+            if self._video_problem(self._camera.latest()):
+                return False
+            cause, self.state, self.fault_reason = self.fault_reason, DISARMED, None
+            self._log.write("fault_cleared", self.state, reason="video back after %s" % cause)
+            return True
 
     def step(self):
         """One control tick: newest frame, one decision, at most one command."""
