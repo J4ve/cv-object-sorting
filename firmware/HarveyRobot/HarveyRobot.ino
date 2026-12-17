@@ -71,6 +71,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <div class="box">
   <h2>Harvey Robot Wi-Fi Control</h2>
   <div id="gpStatus" class="status">Plug in USB gamepad &amp; press any button to wake it.</div>
+  <div>Robot: <b id="ready">waiting...</b></div>
   <div>Command: <b id="cmdOut">STOP</b> | Speed: <b id="spdOut">220</b></div>
   <input id="spd" type="range" min="150" max="255" value="220" oninput="spdOut.textContent=this.value">
   <div class="grid">
@@ -117,10 +118,17 @@ function sendCmd(dir, force) {
   if (!force && dir === lastDir && (dir === 'S' || now - lastSent < 180)) return;
   lastDir = dir; lastSent = now; busy = true;
   document.getElementById('cmdOut').textContent = ({F:'FORWARD',B:'BACKWARD',L:'LEFT',R:'RIGHT',S:'STOP'})[dir];
-  fetch('/cmd?d=' + dir + '&s=' + document.getElementById('spd').value)
+  fetch('/cmd?d=' + dir + '&s=' + document.getElementById('spd').value, { signal: AbortSignal.timeout(400) })
     .catch(() => {})
     .finally(() => { busy = false; });
 }
+
+function checkReady() {
+  fetch('/health', { signal: AbortSignal.timeout(1500) })
+    .then(r => { ready.textContent = r.ok ? 'Robot ready' : 'waiting...'; })
+    .catch(() => { ready.textContent = 'waiting...'; });
+}
+checkReady(); setInterval(checkReady, 1000);
 
 function readGamepad() {
   const statusEl = document.getElementById('gpStatus');
