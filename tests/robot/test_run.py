@@ -86,7 +86,8 @@ class Live(unittest.TestCase):
 
     def run_live(self, policy, commands, **settings):
         profile = dict(run.load_profile(None, False), camera_url=self.camera.url,
-                       robot_address="127.0.0.1", robot_port=self.robot.port, **settings)
+                       robot_address="127.0.0.1", robot_port=self.robot.port,
+                       **dict(dashboard_port=0, **settings))
         run.live(profile, policy, self.stream, commands, io.StringIO())
         return [json.loads(line) for line in self.stream.getvalue().splitlines()]
 

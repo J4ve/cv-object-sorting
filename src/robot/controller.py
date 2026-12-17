@@ -94,7 +94,9 @@ class Controller:
             return self.fault(problem)
         try:
             # Outside the lock: a slow policy must not delay a stop.
+            asked = self._clock()
             decision = self._policy(frame)
+            policy_ms = round((self._clock() - asked) * 1000)
             speed = self._speed if decision.speed is None else decision.speed
             command, reason = decision.command, str(decision.reason)
             if command not in COMMANDS or type(speed) is not int or not 0 <= speed <= self._speed:
@@ -123,7 +125,7 @@ class Controller:
                 return self.fault(str(error))
             self._log.write("command", self.state, command=command, speed=speed, reason=reason, observed=observed,
                             frame_id=frame.seq, frame_t_s=round(frame.t, 4),
-                            frame_age_ms=round((began - frame.t) * 1000),
+                            frame_age_ms=round((began - frame.t) * 1000), policy_ms=policy_ms,
                             result="sent" if self._drive.moves_robot else "not sent: no-motion replay",
                             latency_ms=round((self._clock() - began) * 1000))
 
