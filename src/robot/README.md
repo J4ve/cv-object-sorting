@@ -204,8 +204,9 @@ Copy `goto_item.example.json` to `goto_item.json` beside the profile (git ignore
 Each command's `observed` carries every box above 0.25 with its label and confidence, the target
 (or `null`), the target's `offset` (its center's distance from the middle, as a fraction of the
 width, negative to the left) and `bottom` (its bottom edge, as a fraction of the height), the two
-numbers compared with 0.08 and 0.75 (both `null` with no target), whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms`
-(turning the frame, the detector and the rule). The budget is 300 ms a frame: the firmware's 600 ms
+numbers the rule compares with 0.08 and 0.05 and with 0.75 and 0.70 (both `null` with no target),
+whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms` (turning the
+frame, the detector and the rule). The budget is 300 ms a frame: the firmware's 600 ms
 watchdog minus the 300 ms command allowance. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
 over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),
 the detector alone a median of 37 ms and at slowest 67 ms. Not yet measured on the laptop that
