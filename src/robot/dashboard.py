@@ -204,7 +204,7 @@ PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>HarveyRobot loop</title>
 <style>
 body{margin:0;font:14px system-ui,sans-serif;background:#14161a;color:#e8e8e8;display:flex;gap:16px;padding:16px}
-#view{position:relative;line-height:0;background:#000;min-width:240px;min-height:240px}
+#view{position:relative;line-height:0;background:#000;width:fit-content;height:fit-content;min-height:120px}
 #view img{max-height:86vh;max-width:60vw}
 .box{position:absolute;border:2px solid #4ade80;box-sizing:border-box}
 .box.old{border-style:dashed;opacity:.6}
