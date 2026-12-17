@@ -14,7 +14,7 @@ data/
 !results/**/*.png
 !results/**/*.jpg
 !src/vision/samples/**
-!tests/robot/frames/*.jpg
+!tests/robot/frames/**/*.jpg
 
 # Model weights (keep under ~50MB if committed; otherwise link externally in models/README.md)
 *.h5
@@ -50,6 +50,8 @@ tools/harveyrobot-test/results/
 # Local robot connection profile and run logs (see src/robot/README.md)
 src/robot/profile.json
 src/robot/figure8.json
+src/robot/goto_item.json
+.venv-detector/
 src/robot/logs/
 
 # Local run results of the camera guess tool

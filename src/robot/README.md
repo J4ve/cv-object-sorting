@@ -2,7 +2,7 @@
 
 This is shared software for the robot work planned for the Final project. It is not part of
 the Midterm deliverable. It has been run on folders of still photos and against local stand-ins
-only, never with HarveyRobot driving. It holds a Figure-8 line-following policy that has not
+only, never with HarveyRobot driving. It holds a go-to-item policy and a Figure-8 line-following policy that has not
 seen the course track, and no sorting behavior yet. Without `--policy` it only ever commands
 stop.
 
@@ -15,6 +15,7 @@ stop.
   <tr><td><code>run.py</code></td><td>The <code>replay</code>, <code>live</code> and <code>watch</code> commands</td></tr>
   <tr><td><code>dashboard.py</code></td><td>The page on this computer that shows the loop's camera, boxes, move and state, with a Stop button</td></tr>
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
+  <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
 </table>
 
@@ -126,6 +127,54 @@ not a claim that the robot can complete the course. Known limits:
 - Something of the line's shade touching a faint line can pull the path onto it.
 - A corner sharper than 75 degrees is not followed.
 
+## Go to an item (YOLO26n)
+
+```bash
+python -m venv .venv-detector
+.venv-detector/Scripts/pip install --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -r requirements-detector.txt
+.venv-detector/Scripts/python src/robot/run.py replay path/to/frames --policy src.robot.goto_item:policy
+.venv-detector/Scripts/python src/robot/run.py watch --policy src.robot.goto_item:policy
+```
+
+`requirements-detector.txt` holds the Ultralytics and CPU PyTorch pins; keep them out of the
+environment that holds TensorFlow. The first run downloads `yolo26n.pt` (5.5 MB, ignored by git)
+next to `goto_item.py`, so that computer needs internet once. Credit: YOLO26 is by Ultralytics
+(AGPL-3.0) and is pretrained on COCO. It has names for objects, not materials.
+
+Each frame is turned by the profile's `rotate`, then YOLO26n runs on the processor at 640 pixels.
+The target is the largest box of a wanted class at the settings' confidence or more. The model loads
+before the loop starts, so loading never makes the first frame stale.
+
+<table>
+  <tr><th>What it sees</th><th>Command</th></tr>
+  <tr><td>No target, or two targets within 10% of each other in area</td><td>Stop</td></tr>
+  <tr><td>Target's center more than 0.08 of the width from the middle</td><td>Pivot <code>L</code> if it is left of the middle, else <code>R</code></td></tr>
+  <tr><td>Centered, bottom edge above 0.75 of the height</td><td>Forward</td></tr>
+  <tr><td>Centered, bottom edge at or past 0.75</td><td>Stop and hold until the next <code>arm</code></td></tr>
+</table>
+
+A move (and the hold) is sent only after 3 frames in a row agree. A target whose center moves more
+than 0.25 of the picture between frames stops the robot and restarts the count. Frames that wait for
+agreement send stop. These numbers come from the plan, and none has been tuned by a drive.
+
+Copy `goto_item.example.json` to `goto_item.json` beside the profile (git ignores it) to change
+`classes` (default cup, bottle, sports ball) or `confidence` (default 0.5).
+
+Each command's `observed` carries every box above 0.25 with its label and confidence, the target
+(or `null`), whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms`
+(turning the frame, the detector and the rule). The budget is 300 ms a frame: the firmware's 600 ms
+watchdog minus the 300 ms command allowance. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
+over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),
+the detector alone a median of 37 ms and at slowest 67 ms. Not yet measured on the laptop that
+will drive.
+
+What it has and has not seen: tests replay three real camera frames of a mug, a spray can and a
+laptop (`tests/robot/frames/items/`) with no robot. A fourth frame, `dark-spray-can.jpg`, is kept only
+to show the detector's miss. It has not driven the robot. In an earlier
+detector comparison YOLO26n found no box in a motion-blurred frame and gave two wrong names
+(suitcase, sink). It also misses the spray can in a dark frame where a hand holds it
+(`dark-spray-can.jpg`). A drink can is untested.
+
 ## Safety rules
 
 <table>
@@ -148,7 +197,10 @@ Two limits this software cannot remove:
 
 ## Writing a mission policy
 
-A policy is a function that takes a `Frame` (`seq`, arrival time `t`, `jpeg` bytes) and returns
+A policy may also have a `prepare(profile, folder)` method. `main()` calls it once before a
+`replay`, `live` or `watch` loop starts, with the loaded profile and the profile's folder, so a policy can
+load settings or a model before any frame waits on it. Code that calls `replay()` or `serve()` directly
+does not get that call. A policy is a function that takes a `Frame` (`seq`, arrival time `t`, `jpeg` bytes) and returns
 a `Decision(command, reason, speed=None, observed=None)`. `command` is `F`, `B`, `L`, `R` or `S`,
 and `speed` may not exceed the profile's. `observed` is an optional dict of JSON values (such as a
 line offset or a found object's box) written to the command's log line. Import from the repository

@@ -191,6 +191,9 @@ def main(argv=None):
     try:
         profile = load_profile(args.profile, {"live": True, "watch": ("camera_url",)}.get(args.mode, False))
         policy = load_policy(args.policy)
+        # A policy that loads a model does it here, before any frame is waiting on it.
+        if hasattr(policy, "prepare"):
+            policy.prepare(profile, Path(args.profile).resolve().parent if args.profile else HERE)
         recording = load_recording(args.frames, args.fps) if args.mode == "replay" else None
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = Path(args.log) if args.log else HERE / "logs" / ("%s-%s.jsonl" % (args.mode, stamp))
