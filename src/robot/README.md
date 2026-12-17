@@ -152,14 +152,17 @@ before the loop starts, so loading never makes the first frame stale.
 <table>
   <tr><th>What it sees</th><th>Command</th></tr>
   <tr><td>No target, or two targets within 10% of each other in area</td><td>Stop</td></tr>
-  <tr><td>Target's center more than 0.08 of the width from the middle</td><td>Pivot <code>L</code> if it is left of the middle, else <code>R</code></td></tr>
+  <tr><td>Target's center more than 0.08 of the width from the middle (once turning, more than 0.05)</td><td>Pivot <code>L</code> if it is left of the middle, else <code>R</code></td></tr>
   <tr><td>Centered, bottom edge above 0.75 of the height</td><td>Forward</td></tr>
-  <tr><td>Centered, bottom edge at or past 0.75</td><td>Stop and hold until the next <code>arm</code></td></tr>
+  <tr><td>Centered, bottom edge at or past 0.75</td><td>Stop and hold until the next <code>arm</code>, or until the target has been missing, tied or above 0.70 of the height for 1 s</td></tr>
 </table>
 
 A move (and the hold) is sent only after 3 frames in a row agree. A target whose center moves more
 than 0.25 of the picture between frames stops the robot and restarts the count. Frames that wait for
-agreement send stop. These numbers come from the plan, and none has been tuned by a drive.
+agreement send stop. A move already being sent is kept through up to 2 frames with no target; the
+third stops. A turn starts past 0.08 off center and ends inside 0.05, so noise around one line
+does not flip the move. The 0.05, 2 frames and 1 s come from one watch log
+(replayed, nothing sent); the other numbers come from the plan, and none has been tuned by a drive.
 
 Copy `goto_item.example.json` to `goto_item.json` beside the profile (git ignores it) to change
 `classes` (default cup, bottle, sports ball) or `confidence` (default 0.5).

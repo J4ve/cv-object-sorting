@@ -20,9 +20,13 @@ DEFAULT_SETTINGS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0
 WEIGHTS = Path(__file__).resolve().parent / "yolo26n.pt"
 
 # The rule's numbers come from the plan, not from the robot: none is tuned on a drive yet.
-CENTER_TOLERANCE = 0.08   # target center this far from the middle (of the width) is turned toward
+CENTER_START = 0.08       # target center farther than this from the middle (of the width) starts a turn
+CENTER_STOP = 0.05        # a turn in progress goes on until the center is this close or closer
 STOP_BOTTOM = 0.75        # target bottom edge at or below this fraction of the height: arrived
 AGREE_FRAMES = 3          # frames in a row that must give the same move before it is sent
+MISSED_FRAMES = 2         # frames with no target through which a move in progress is kept
+AWAY_S = 1.0              # seconds the target must be clearly away before an arrival hold is released
+AWAY_BOTTOM = 0.70        # a target whose bottom edge is above this fraction of the height is clearly away
 MAX_JUMP = 0.25           # a target center that moves more than this between frames is not trusted
 TIE_RATIO = 0.9           # the second-largest target this close in area to the largest is a tie
 DETECTOR_FLOOR = 0.25     # the detector reports boxes from here up so the page can show near misses
@@ -129,6 +133,8 @@ class GoToItem:
         self._last_raw = None
         self._last_center = None
         self._arrived = False
+        self._missed = 0
+        self._away_since = None
         self._seen_seq = None
         self._seen = None
 
@@ -152,8 +158,11 @@ class GoToItem:
         tie = len(wanted) > 1 and round(wanted[1].area, 6) >= round(TIE_RATIO * wanted[0].area, 6)
         target = wanted[0] if wanted else None
 
+        if self._arrived and self._cup_away(target, tie, frame.t):
+            self._arrived, self._away_since = False, None
+            self._streak, self._last_raw, self._last_center, self._missed = 0, None, None, 0
         if self._arrived:
-            command, why = "S", "arrived: holding until the next arm"
+            command, why = "S", "arrived: holding until the cup is away for %.0f s or the next arm" % AWAY_S
         else:
             raw, why = self._raw_move(target, tie)
             command, why = self._agree(raw, why, target, tie)
@@ -163,21 +172,40 @@ class GoToItem:
                     "total_ms": round((self._clock() - began) * 1000)}
         return Decision(command, why, observed=observed)
 
-    @staticmethod
-    def _raw_move(target, tie):
+    def _cup_away(self, target, tie, t):
+        """True once the target has been missing, tied or clearly short of the stop line for AWAY_S."""
+        away = target is None or tie or round(target.bottom, 6) < AWAY_BOTTOM
+        if not away:
+            self._away_since = None
+            return False
+        if self._away_since is None:
+            self._away_since = t
+        return round(t - self._away_since, 6) >= AWAY_S
+
+    def _raw_move(self, target, tie):
         if target is None:
             return None, "no target"
         if tie:
             return None, "two targets tie"
         center_x, _ = target.center
-        # Rounded: a center that is exactly 0.08 away must not tip over on binary floating point.
-        if round(abs(center_x - 0.5), 6) > CENTER_TOLERANCE:
+        # A turn in progress needs only CENTER_STOP, so noise around one line cannot flip L/F/R.
+        # Rounded: a center that is exactly on a line must not tip over on binary floating point.
+        turning = self._last_raw in ("L", "R")
+        if round(abs(center_x - 0.5), 6) > (CENTER_STOP if turning else CENTER_START):
             return ("L", "target left of the middle") if center_x < 0.5 else ("R", "target right of the middle")
         if round(target.bottom, 6) >= STOP_BOTTOM:
             return "ARRIVED", "target's bottom edge at %.2f" % target.bottom
         return "F", "target centered, bottom edge at %.2f" % target.bottom
 
     def _agree(self, raw, why, target, tie):
+        if target is None and self._streak >= AGREE_FRAMES and self._last_raw in ("L", "R", "F") \
+                and self._missed < MISSED_FRAMES:
+            # A moving robot rides through a frame or two the detector missed; the count and the
+            # last center stay, so the same target coming back goes on at once.
+            self._missed += 1
+            return self._last_raw, "no target: keeping %s (missed %d of %d frames)" % (
+                self._last_raw, self._missed, MISSED_FRAMES)
+        self._missed = 0
         center = target.center if target and not tie else None
         jumped = (center is not None and self._last_center is not None
                   and round(max(abs(center[0] - self._last_center[0]), abs(center[1] - self._last_center[1])), 6) > MAX_JUMP)
