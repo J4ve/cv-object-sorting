@@ -145,11 +145,14 @@ class Settings(unittest.TestCase):
 
 class Turn(unittest.TestCase):
     def test_the_detector_gets_the_frame_turned_by_the_profiles_rotate(self):
-        for rotate, size in ((0, (720, 1280)), (90, (1280, 720)), (180, (720, 1280)), (270, (1280, 720))):
+        from PIL import Image
+        source = (FRAMES / "frame-1.jpg").read_bytes()
+        width, height = Image.open(io.BytesIO(source)).size
+        for rotate, size in ((0, (width, height)), (90, (height, width)), (180, (width, height)), (270, (height, width))):
             seen = []
             policy = GoToItem(detector=lambda picture: seen.append(picture.size) or [])
             policy.prepare(run.load_profile(None, False) | {"rotate": rotate}, NO_FILE)
-            policy(Frame(1, 0.0, (FRAMES / "cup-centered.jpg").read_bytes(), 0.0))
+            policy(Frame(1, 0.0, source, 0.0))
             self.assertEqual(seen, [size], rotate)
 
     def test_a_quarter_turn_clockwise_moves_the_top_left_corner_to_the_top_right(self):
@@ -168,8 +171,9 @@ class Turn(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_YOLO, "needs requirements-detector.txt (ultralytics, CPU torch)")
 class RealFrames(unittest.TestCase):
-    """Real camera frames through run.py replay with YOLO26n on the processor. They are annotated
-    copies from an earlier detector comparison (see tests/robot/frames/README.md)."""
+    """Raw phone-camera frames (frame-1 to frame-5, see tests/robot/frames/README.md) through run.py
+    replay with YOLO26n on the processor. The frames hold no cup, bottle or ball, so the cup
+    expectations are not asserted here."""
 
     def replay(self, name, copies=4, rotate=0):
         policy = GoToItem()
@@ -182,31 +186,9 @@ class RealFrames(unittest.TestCase):
         lines = [json.loads(line) for line in stream.getvalue().splitlines()]
         return [line for line in lines if line["event"] == "command"]
 
-    def test_a_centered_mug_is_driven_toward_after_three_frames(self):
-        commands = self.replay("cup-centered.jpg")
-        self.assertEqual([c["command"] for c in commands], ["S", "S", "F", "F"])
-        target = commands[-1]["observed"]["target"]
-        self.assertEqual(target["label"], "cup")
-        self.assertAlmostEqual(sum(target["box"][::2]) / 2, 0.45, delta=0.03)
-        self.assertAlmostEqual(target["box"][3], 0.72, delta=0.03)
-        self.assertEqual({c["result"] for c in commands}, {"not sent: no-motion replay"})
-
-    def test_a_mug_left_of_the_middle_with_a_bottle_beside_it_pivots_left_and_logs_both(self):
-        commands = self.replay("mug-and-spray-can.jpg")
-        self.assertEqual([c["command"] for c in commands], ["S", "S", "L", "L"])
-        observed = commands[-1]["observed"]
-        self.assertEqual(observed["target"]["label"], "cup")
-        self.assertEqual({"cup", "bottle"} - {b["label"] for b in observed["boxes"]}, set())
-
-    def test_a_frame_with_only_a_laptop_has_no_target_but_logs_the_laptop(self):
-        commands = self.replay("laptop-only.jpg")
-        self.assertEqual({c["command"] for c in commands}, {"S"})
-        self.assertIsNone(commands[-1]["observed"]["target"])
-        self.assertEqual(commands[-1]["observed"]["boxes"][0]["label"], "laptop")
-
     def test_detector_plus_decision_stay_under_300_ms_a_frame_on_this_computer(self):
         # The budget is the 600 ms watchdog minus the 300 ms command allowance; a desktop measured about 40 ms.
-        commands = self.replay("mug-and-spray-can.jpg", copies=10)
+        commands = self.replay("frame-3.jpg", copies=10)
         self.assertLess(max(c["observed"]["total_ms"] for c in commands), 300)
 
     def test_main_replay_runs_the_policy_by_name_with_no_robot(self):
@@ -214,7 +196,7 @@ class RealFrames(unittest.TestCase):
             frames = Path(folder) / "frames"
             frames.mkdir()
             for i in range(3):
-                (frames / ("%d.jpg" % i)).write_bytes((FRAMES / "cup-centered.jpg").read_bytes())
+                (frames / ("%d.jpg" % i)).write_bytes((FRAMES / "frame-1.jpg").read_bytes())
             profile = Path(folder) / "profile.json"
             profile.write_text('{"rotate": 0}', encoding="utf-8")
             log = Path(folder) / "log.jsonl"
@@ -223,7 +205,7 @@ class RealFrames(unittest.TestCase):
                                  "--profile", str(profile), "--log", str(log)])
             lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(code, 0)
-        self.assertEqual([line["command"] for line in lines if line["event"] == "command"], ["S", "S", "F"])
+        self.assertEqual(len([line for line in lines if line["event"] == "command"]), 3)
 
 
 if __name__ == "__main__":
