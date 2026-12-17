@@ -1,7 +1,8 @@
 """Intent (the task's goal): watch and live save a camera picture with its YOLO box and chosen move
 about every second during a run, next to the run log, so each move can be judged afterwards.
 Saving must not slow the decision loop, the files stay small and capped per run, and watch
-still sends the robot nothing."""
+still sends the robot nothing. A later ask: each picture matches its log line exactly, so the
+go-to-item thresholds can be tuned from the pictures."""
 import contextlib
 import io
 import json
@@ -17,11 +18,12 @@ from unittest import mock
 from PIL import Image, ImageChops, ImageStat
 from standins import REPO, CameraStandIn, RobotStandIn
 
-from src.robot import run
+from src.robot import goto_item, run
 from src.robot.camera import LatestFrame
 from src.robot.controller import Controller, Decision
 from src.robot.drive import NoMotionDrive
 from src.robot.events import EventLog
+from src.robot.goto_item import Box, GoToItem
 from src.robot.pictures import PictureSaver
 
 FRAMES = REPO / "tests" / "robot" / "frames" / "items"
@@ -133,10 +135,29 @@ class Pictures(unittest.TestCase):
         self.assertEqual(len(chosen), 4)
         self.assertEqual(sorted(p.name for p in self.folder.iterdir()), ["%06d-F.jpg" % line["n"] for line in chosen])
 
+    def test_a_change_of_move_is_pictured_too_at_most_5_a_second(self):
+        # Later ask: also save a picture each time the chosen move changes, at most 5 a second, inside
+        # the same cap, so a quick L to R flip between two once-a-second pictures is not missed.
+        # One move a tick, 0.1 s apart: R at 0.4 s is 0.2 s after the last picture, L at 0.5 s only 0.1 s.
+        moves = iter("SSLLRL" + "L" * 9 + "RLRLRL")
+        rig = Rig(self.folder, policy=lambda frame: Decision(next(moves), "scripted", observed={}))
+        for tick in range(21):
+            rig.now = tick / 10
+            rig.step()
+        rig.saver.stop()
+        pictured = [(line["t_s"], line["command"]) for line in rig.commands()
+                    if (self.folder / ("%06d-%s.jpg" % (line["n"], line["command"]))).exists()]
+        self.assertEqual(pictured, [(0.0, "S"), (0.2, "L"), (0.4, "R"), (1.4, "L"), (1.6, "L"), (1.8, "L"), (2.0, "L")])
+        self.assertEqual(len(list(self.folder.iterdir())), 7)
+        # 1.4 s is the once-a-second picture; 0.0 s is the first.
+        self.assertEqual((rig.saver.summary()["saved"], rig.saver.summary()["changes"]), (7, 5))
+
     def test_a_run_keeps_at_most_its_cap_and_says_so(self):
-        rig = Rig(self.folder, limit=3)
-        for tick in range(6):
-            rig.now = tick * 1.0
+        # Six once-a-second pictures, then six changes of move half a second apart: one cap holds both kinds.
+        moves = iter("FFFFFF" + "LR" * 3)
+        rig = Rig(self.folder, policy=lambda frame: Decision(next(moves), "scripted", observed={}), limit=3)
+        for t in (0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0):
+            rig.now = t
             rig.step()
         rig.saver.stop()
         self.assertEqual(len(list(self.folder.iterdir())), 3)
@@ -222,6 +243,34 @@ class Runs(unittest.TestCase):
         self.assertEqual([(line["saved"], line["folder"]) for line in summary], [(len(names), str(pictures))])
         self.assertIn("Pictures: ", out.getvalue())
         self.assertEqual((self.robot.requests, self.robot.lines), ([], []))
+
+    def test_each_go_to_item_picture_matches_a_log_line_holding_the_numbers_to_tune_on(self):
+        # Later ask: every saved picture can be matched to its exact log line (frame time, box,
+        # confidence, offset from center, bottom edge, chosen move), so the thresholds can be tuned from them.
+        pictures = self.folder / "watch-run-pictures"
+        stream = io.StringIO()
+        profile = dict(run.load_profile(None, False), camera_url=self.camera.url, dashboard_port=0)
+        cup = Box("cup", 0.77, 0.28, 0.32, 0.48, 0.62)  # its center 0.38 across, its bottom edge 0.62 down
+        policy = GoToItem(detector=lambda picture: [cup], settings=goto_item.load_settings(self.folder),
+                          rotate=profile["rotate"])
+
+        def typed():
+            wait_for(lambda: pictures.exists() and len(list(pictures.iterdir())) >= 2)
+            yield "quit"
+
+        run.watch(profile, policy, stream, typed(), io.StringIO(), pictures)
+        lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+        commands = {line["n"]: line for line in lines if line["event"] == "command"}
+        names = sorted(p.name for p in pictures.iterdir())
+        self.assertGreaterEqual(len(names), 2)
+        for name in names:
+            n, move = re.fullmatch(r"(\d{6})-([FBLRS])\.jpg", name).groups()
+            line = commands[int(n)]
+            seen = line["observed"]
+            self.assertEqual(line["command"], move, name)
+            self.assertIsInstance(line["frame_t_s"], float)
+            self.assertEqual(seen["boxes"], [{"label": "cup", "confidence": 0.77, "box": [0.28, 0.32, 0.48, 0.62]}])
+            self.assertEqual((seen["offset"], seen["bottom"]), (-0.12, 0.62))
 
     def test_live_saves_pictures_only_once_armed(self):
         pictures = self.folder / "live-run-pictures"

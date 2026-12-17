@@ -156,8 +156,8 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None):
     print("Page: http://127.0.0.1:%d/" % page.port, file=out, flush=True)
     if saver:
         saver.start()
-        print("Pictures: about one a second while armed, at most %d, in %s" % (saver.summary()["limit"], pictures),
-              file=out, flush=True)
+        print("Pictures: about one a second and one on each change of move (at most 5 a second) while armed,"
+              " at most %d, in %s" % (saver.summary()["limit"], pictures), file=out, flush=True)
     reader.start()
     worker = threading.Thread(target=loop, daemon=True)
     worker.start()
@@ -189,9 +189,10 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None):
         if saver:
             saver.stop()
             summary = saver.summary()
-            said = "saved %d in %s%s%s" % (summary["saved"], summary["folder"],
-                                           ", the cap was reached" if summary["full"] else "",
-                                           ", failed: %s" % summary["error"] if summary["error"] else "")
+            said = "saved %d (%d on a change of move) in %s%s%s" % (
+                summary["saved"], summary["changes"], summary["folder"],
+                ", the cap was reached" if summary["full"] else "",
+                ", failed: %s" % summary["error"] if summary["error"] else "")
             log.write("pictures", controller.state, reason=said, **summary)
 
 

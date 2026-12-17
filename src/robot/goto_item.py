@@ -166,8 +166,11 @@ class GoToItem:
         else:
             raw, why = self._raw_move(target, tie)
             command, why = self._agree(raw, why, target, tie)
+        # offset and bottom are the two numbers the rule compares with CENTER_TOLERANCE and STOP_BOTTOM.
         observed = {"boxes": [b.as_json() for b in boxes],
                     "target": target.as_json() if target else None,
+                    "offset": round(target.center[0] - 0.5, 4) if target else None,
+                    "bottom": round(target.bottom, 4) if target else None,
                     "tie": tie, "agree": self._streak, "detector_ms": detector_ms,
                     "total_ms": round((self._clock() - began) * 1000)}
         return Decision(command, why, observed=observed)

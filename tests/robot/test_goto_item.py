@@ -212,6 +212,14 @@ class Rule(unittest.TestCase):
         json.dumps(observed, allow_nan=False)
         self.assertIn("detector_ms", observed)
 
+    def test_observed_carries_the_targets_offset_from_center_and_bottom_edge(self):
+        # Later ask (saved pictures): each move's log line holds the numbers its thresholds are tuned on.
+        rig = Rig()
+        observed = rig.see(box("cup", 0.8, center_x=0.38, bottom=0.62)).observed
+        self.assertEqual((observed["offset"], observed["bottom"]), (-0.12, 0.62))
+        observed = rig.see(box("laptop", 0.9)).observed
+        self.assertEqual((observed["target"], observed["offset"], observed["bottom"]), (None, None, None))
+
 
 class Settings(unittest.TestCase):
     def test_defaults_name_the_three_classes_and_0_5(self):
