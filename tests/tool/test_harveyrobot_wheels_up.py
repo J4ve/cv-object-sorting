@@ -28,6 +28,14 @@ k.CreateFileW.restype = w.HANDLE
 k.FreeConsole()
 assert k.AttachConsole(int(sys.argv[1]))
 events = json.loads(sys.argv[2])
+if events == "close":
+    user32 = ctypes.windll.user32
+    k.GetConsoleWindow.restype = w.HWND
+    window = k.GetConsoleWindow()
+    assert window
+    assert user32.PostMessageW(window, 0x10, 0, 0)  # WM_CLOSE, as the window's close button sends
+    time.sleep(0.5)
+    sys.exit()
 if events == "break":
     keep = ctypes.WINFUNCTYPE(w.BOOL, w.DWORD)(lambda kind: True)
     k.SetConsoleCtrlHandler(keep, True)
@@ -56,7 +64,7 @@ QUESTIONS = ("four wheels raised", "hand on the motor battery switch",
 class Console:
     """The tool in a real console with no window, its output copied to a file."""
 
-    def __init__(self, case, setup, before=""):
+    def __init__(self, case, setup, before="", window=False):
         quoted = " ".join(a if a.startswith("-") else "'%s'" % a for a in case.arguments(setup))
         # One log each: a killed console can hold its file a moment longer.
         case.consoles += 1
@@ -66,7 +74,12 @@ class Console:
                           encoding="utf-8-sig")
         command = 'cmd /d /s /c ""%s" -NoProfile -ExecutionPolicy Bypass -File "%s" > "%s" 2>&1"' % (
             POWERSHELL, script, self.log)
-        self.process = subprocess.Popen(command, creationflags=subprocess.CREATE_NO_WINDOW)
+        if window:
+            # A real console window, hidden, so that there is a window to close.
+            hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
+            self.process = subprocess.Popen(command, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden)
+        else:
+            self.process = subprocess.Popen(command, creationflags=subprocess.CREATE_NO_WINDOW)
         case.addCleanup(self.close)
 
     def close(self):
@@ -89,7 +102,7 @@ class Console:
         done = subprocess.run([sys.executable, "-c", KEYBOARD, str(self.process.pid), json.dumps(events)],
                               capture_output=True, text=True, timeout=30)
         # Ctrl+Break reaches the helper too, so only typing has a meaningful exit code.
-        if events != "break":
+        if events not in ("break", "close"):
             assert done.returncode == 0, done.stderr
 
     def answer(self, prompt, text):
@@ -102,11 +115,11 @@ class Console:
 class WheelsUp(ToolCase):
     consoles = 0
 
-    def start(self, address=None, before="", answers="YYYY", phrase="WHEELS UP", **setup):
+    def start(self, address=None, before="", answers="YYYY", phrase="WHEELS UP", window=False, **setup):
         self.robot = RobotStandIn()
         self.addCleanup(self.robot.close)
         path = self.setup_file("http://127.0.0.1:1/video", address or "127.0.0.1:%d" % self.robot.port, **setup)
-        console = Console(self, path, before)
+        console = Console(self, path, before, window)
         console.answer("Press a key shown in brackets", "\r")
         console.answer("Choose", "W")
         for question, answer in zip(QUESTIONS, answers):
@@ -154,8 +167,12 @@ class WheelsUp(ToolCase):
         self.assertAlmostEqual(statistics.median(b - a for a, b in zip(times[1:stop - 1], times[2:stop])),
                                0.1, delta=0.02)
         self.assertEqual([row["request"] for row in commands], [line.split()[1] for line in self.robot.lines])
-        for row in commands:
-            self.assertGreaterEqual(float(row["reply_s"]), float(row["sent_s"]), row)
+        # Send times are on the tool's own clock, in seconds, from its first request: the gaps
+        # between them must be the gaps at which the robot received the requests.
+        sent = [float(row["sent_s"]) for row in commands]
+        for row, arrived in zip(commands, times):
+            self.assertAlmostEqual(float(row["sent_s"]) - sent[0], arrived - times[0], delta=0.15, msg=row)
+            self.assertTrue(0 <= float(row["reply_s"]) - float(row["sent_s"]) < 0.5, row)
         self.assertIn("HarveyRobot wheels-up test: both tests sent", summary)
         self.assertIn("Stopped at once after the stop: Y", summary)
         self.assertIn("red LED blinking fast: N", summary)
@@ -228,6 +245,29 @@ class WheelsUp(ToolCase):
         first, last = [t for t, p in self.robot.requests if t > pressed - 0.3 and "d=S" in p][-2:]
         self.assertLess(first - pressed, 0.3)
         self.assertGreater(last - first, 0.5)
+
+    def test_the_stop_test_stops_again_after_a_forward_that_was_still_on_its_way(self):
+        console = self.start(phrase=None)
+        self.robot.stall_request = 11  # the last forward of the stop test: the ready stop is request 1
+        console.answer("Keep this window in front", "WHEELS UP\r")
+        summary, commands = self.finish(console, ("did the wheels stop at once", "Y"),
+                                        ("stop by themselves", "Y"), ("switched OFF now", "Y"))
+        steps = [row["step"] for row in commands]
+        again = steps.index("stop test, after the last forward")
+        slow = max(i for i, step in enumerate(steps) if step == "stop test" and commands[i]["request"] != "/cmd?d=S&s=0")
+        self.assertEqual(steps[again - 1:again + 1], ["stop test", "stop test, after the last forward"], steps)
+        # The stalled forward is given up on after 1.5 s; the stop follows it, before the watchdog test.
+        self.assertGreaterEqual(float(commands[again]["sent_s"]) - float(commands[slow]["sent_s"]), 1.4)
+        self.assertEqual(steps[again + 1], "watchdog test")
+        self.assertIn("both tests sent", summary)
+
+    def test_closing_the_window_sends_a_stop_first(self):
+        console = self.start(window=True)
+        self.wait_for_forwards(3)
+        console.keys("close")
+        pressed = time.monotonic()
+        self.assert_stopped_after(pressed)
+        self.assertLess(self.forwards(), 10)
 
     def test_an_error_during_the_test_sends_a_stop(self):
         # The script's wait loop is what fails; the fifteenth wait falls inside the first forward.

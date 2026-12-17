@@ -363,6 +363,20 @@ public class WheelsUp {
     return WaitUntil(start + ForwardMs);
   }
 
+  // A forward still on its way could reach the robot after this stop and restart the wheels until
+  // the watchdog, so one more stop follows once it has finished. False when a key ended the wait.
+  bool StopAfterForward(string step) {
+    bool outstanding = forwards.Exists(delegate(Thread t) { return t.IsAlive; });
+    SendStop(step);
+    if (!outstanding) return true;
+    while (forwards.Exists(delegate(Thread t) { return t.IsAlive; })) {
+      if (Aborted()) return false;
+      Thread.Sleep(1);
+    }
+    SendStop(step + ", after the last forward");
+    return true;
+  }
+
   void Run() {
     Phase = "Checking that the robot answers a stop";
     SendStop("ready");
@@ -371,8 +385,9 @@ public class WheelsUp {
 
     Phase = "Stop test: forward for 1 s, then stop. Watch the wheels.";
     if (!Forward("stop test")) return;
-    SendStop("stop test");
-    if (!WaitUntil(sw.Elapsed.TotalMilliseconds + StopWaitMs)) return;
+    double stopped = sw.Elapsed.TotalMilliseconds;
+    if (!StopAfterForward("stop test")) return;
+    if (!WaitUntil(stopped + StopWaitMs)) return;
     StopTestDone = true;
 
     Phase = "Watchdog test: forward for 1 s, then nothing is sent. The wheels must stop by themselves; watch the red LED.";
@@ -1111,7 +1126,7 @@ function Invoke-TestRun($s) {
     Test-CameraUrl $s['camera_url'] $robotHost
     $what = Check-Words $check
     $motorOff = Ask-YesNo 'Is the robot motor battery switched OFF?'
-    if ($motorOff -eq 'N') { Say '  Warning: switch the motor battery OFF before testing. This tool sends only stop and read requests.' }
+    if ($motorOff -eq 'N') { Say '  Warning: switch the motor battery OFF before testing. A test run sends only stop and read requests.' }
     $dataOff = Ask-YesNo 'Is mobile data off on every phone in use?'
     while ($true) {
       $first = [Checker]::Once($url)

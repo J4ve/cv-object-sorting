@@ -166,6 +166,7 @@ Each test run, wheels-up test or check writes a folder under `results/`, which g
 <tr><td><code>summary.txt</code></td><td>Verdict, reasons and counts, with part labels and no network names</td></tr>
 <tr><td><code>run.json</code></td><td>Part labels, laptop model, Wi-Fi adapter, driver and power-saving values, JPEG quality, your yes or no answers, and the measured numbers</td></tr>
 <tr><td><code>video-frames.csv</code></td><td>Each frame's arrival time, the wait before it, its size, which socket read completed it and its mean brightness</td></tr>
+<tr><td><code>commands.csv</code></td><td>Wheels-up test: every request with its send and reply time</td></tr>
 <tr><td><code>flashes.csv</code></td><td>Each flash's start on the same clock, and its frame age when seen</td></tr>
 <tr><td><code>robot-replies.csv</code></td><td>Each request to the robot</td></tr>
 <tr><td><code>sample-frames</code></td><td>Pictures from the stream. They show whatever the camera saw.</td></tr>
