@@ -1,4 +1,6 @@
-"""Intent (the task's goal): an offline camera input that hands over only the newest frame."""
+"""Intent (the task's goal): an offline camera input that hands over only the newest frame.
+Later ask: reconnect by itself after a drop, including the measured kind where the phone's
+Wi-Fi goes silent and no byte arrives."""
 import time
 import unittest
 
@@ -67,6 +69,28 @@ class Newest(unittest.TestCase):
             camera.mode = "play"
             wait_for(lambda: box.latest() and box.latest().seq > seen)
             wait_for(lambda: links == [True, False, True])
+        finally:
+            reader.stop()
+            camera.close()
+            reader.join(5)
+
+    def test_reader_reconnects_after_the_stream_goes_silent(self):
+        camera, box, links = CameraStandIn(), LatestFrame(), []
+        reader = MjpegReader(camera.url, box, time.monotonic, lambda up, why: links.append((up, why)))
+        try:
+            reader.start()
+            wait_for(lambda: box.latest())
+            seen = box.latest().seq
+            camera.mode = "pause"
+            wait_for(lambda: len(links) == 2)
+            self.assertEqual(links, [(True, "first frame"), (False, "TimeoutError")])
+            self.assertIsNone(box.latest())
+            camera.mode = "play"
+            wait_for(lambda: box.latest() and box.latest().seq > seen)
+            wait_for(lambda: len(links) == 3)
+            self.assertEqual(links[2], (True, "first frame"))
+            # The silent stream was closed before the reconnect, so the one-viewer camera let it in.
+            self.assertEqual(camera.busy_answers, 0)
         finally:
             reader.stop()
             camera.close()

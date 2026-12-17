@@ -129,6 +129,7 @@ class MjpegReader(threading.Thread):
         connected = None
         while not self._halt.is_set():
             conn = http.client.HTTPConnection(self._host, self._port, timeout=SOCKET_TIMEOUT_S)
+            response = None
             why = "stream closed"
             try:
                 conn.request("GET", self._path)
@@ -148,6 +149,11 @@ class MjpegReader(threading.Thread):
             except (OSError, http.client.HTTPException) as error:
                 why = type(error).__name__
             finally:
+                # A response that ends with its connection takes over the socket, so conn.close()
+                # alone leaves it open. The phone serves one viewer and would answer the
+                # reconnect "busy" until that socket closes.
+                if response is not None:
+                    response.close()
                 conn.close()
             if connected is not False and not self._halt.is_set():
                 connected = False
