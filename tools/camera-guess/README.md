@@ -10,6 +10,10 @@ connection, as the DroidCam phone app serves it). It never contacts the ESP32 ro
 refuses the board's hotspot address `192.168.4.1` and any `/cmd` motor route. It needs no
 Internet once installed.
 
+DroidCam sends a landscape picture. The tool turns each frame a quarter turn clockwise to
+portrait before it looks for items and asks the model, and saves the frame that way. It always
+turns, so a phone set to send portrait pictures would come out landscape.
+
 ## Install (while online)
 
 Run with Python 3.12 from the repository root:
@@ -72,7 +76,7 @@ item.
 Each run writes a folder named by its date and time under `results/`, which git ignores. It
 always holds `run-log.txt`, the run's screen text plus the details of any failure; a run that
 got pictures adds `frame-1.jpg` to `frame-5.jpg` and `guesses.html`. The frames show whatever the
-camera saw. The launcher sends TensorFlow's start-up notices to `results/last-run-messages.txt`
+camera saw, turned to portrait. The launcher sends TensorFlow's start-up notices to `results/last-run-messages.txt`
 instead of the window, and every failure prints a line starting with `PROBLEM:`.
 
 ## Test
@@ -83,8 +87,10 @@ python -m unittest tests.tools.test_camera_guess
 
 Serves real sample pictures as a stand-in camera stream on this computer and checks that each
 frame arrives whole, that a typed camera address becomes its stream address with or without its
-port, that any failure prints a PROBLEM line, that the robot board's motor route is refused, and
-that the page labels every box and colors the picked one apart. It needs no TensorFlow.
+port, that any failure prints a PROBLEM line, that the robot board's motor route is refused, that
+each frame is turned clockwise to portrait before items are found and guessed, and that the page
+labels every box and colors the picked one apart. It needs OpenCV from `requirements.txt` but no
+TensorFlow.
 `python -m unittest tests.tools.test_item_finder` checks the item finder on a sample photo and
 needs OpenCV from `requirements.txt`.
 For a run by hand without the phone, start the stand-in with

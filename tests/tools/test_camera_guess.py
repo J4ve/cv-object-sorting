@@ -1,5 +1,5 @@
 """Tests for tools/camera-guess/camera_guess.py: camera reading against a stand-in stream, the
-address prompt, failures, and the page of item boxes.
+address prompt, failures, the portrait turn, and the page of item boxes.
 
 Run from the repository root: python -m unittest tests.tools.test_camera_guess
 """
@@ -57,6 +57,44 @@ class ItemBoxesTest(unittest.TestCase):
         other_border = re.search(r"\.other \{ border: (\S+) solid (\S+?);", page).groups()
         picked_border = re.search(r"\.picked \{ border: (\S+) solid (\S+?);", page).groups()
         self.assertNotEqual(other_border[1], picked_border[1])
+
+
+class PortraitTest(unittest.TestCase):
+    # Intent: the captain asked for DroidCam's landscape picture to be turned 90 degrees to
+    # portrait, clockwise, before the item finder and the model see it. Needs OpenCV and NumPy.
+
+    def test_turns_each_frame_clockwise_to_portrait_before_finding_and_guessing(self):
+        import cv2
+        import numpy as np
+
+        # A 16:9 landscape cut of a real sample photo: its top 288 rows, which cut the bottle
+        # off at the bottom edge. A clockwise turn moves that bottom edge to the left.
+        photo = (ROOT / "src" / "vision" / "samples" / "plastic_sample.jpg").read_bytes()
+        sample = cv2.imdecode(np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
+        landscape = sample[:288]
+        jpeg = cv2.imencode(".jpg", landscape, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+
+        class RecordingModel:
+            def __init__(self):
+                self.sizes = []
+
+            def predict(self, image):
+                self.sizes.append(image.size)
+                return {"raw_label": "Plastic", "confidence": 0.9}
+
+        model = RecordingModel()
+        [result] = camera_guess.classify([(0.0, jpeg)], model)
+
+        saved = cv2.imdecode(np.frombuffer(result["jpeg"], np.uint8), cv2.IMREAD_COLOR).astype(int)
+        self.assertEqual(saved.shape, (512, 288, 3))
+        clockwise = np.abs(saved - np.rot90(landscape, k=-1)).mean()
+        counter_clockwise = np.abs(saved - np.rot90(landscape, k=1)).mean()
+        self.assertLess(clockwise, 3)
+        self.assertGreater(counter_clockwise, 20)
+        # The whole frame went to the model as a portrait picture (PIL sizes are width, height).
+        self.assertEqual(model.sizes[0], (288, 512))
+        self.assertTrue(result["boxes"])
+        self.assertEqual([box[0] for box in result["boxes"]], [0.0] * len(result["boxes"]))
 
 
 class GrabFramesTest(unittest.TestCase):

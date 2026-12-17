@@ -1,10 +1,11 @@
 """Shows the waste classifier's top guess on a few frames from the robot's phone camera.
 
 Reads the phone camera's MJPEG stream (a series of JPEG pictures over one HTTP connection, as
-the DroidCam app serves it), keeps a few frames spaced over a few seconds, classifies each one
-with the five-class model in models/, and writes a page showing every frame with its top guess
-and confidence, which it then opens. On each frame it also boxes every item that stands out from
-the floor, picks the largest, and shows the model's guess for that item alone.
+the DroidCam app serves it), keeps a few frames spaced over a few seconds, turns each from
+landscape to portrait with a quarter turn clockwise, classifies each one with the five-class model
+in models/, and writes a page showing every frame with its top guess and confidence, which it
+then opens. On each frame it also boxes every item that stands out from the floor, picks the
+largest, and shows the model's guess for that item alone.
 
 It contacts only the camera address it is given and needs no Internet. It never talks to the
 robot board: it refuses the board's hotspot address and the board's /cmd motor route.
@@ -14,7 +15,6 @@ Run: python tools/camera-guess/camera_guess.py [--ask | --url URL] [--frames N] 
 import argparse
 import datetime
 import html
-import io
 import socket
 import sys
 import time
@@ -202,6 +202,7 @@ def pick_item(boxes: list):
 
 
 def classify(frames: list, classifier) -> list:
+    import cv2
     from PIL import Image
 
     sys.path.insert(0, str(HERE))
@@ -209,8 +210,11 @@ def classify(frames: list, classifier) -> list:
 
     results = []
     for seconds, jpeg in frames:
-        guess = classifier.predict(Image.open(io.BytesIO(jpeg)))
-        image = decode(jpeg)
+        # DroidCam sends landscape pictures and the group wants portrait. The turn comes first, so
+        # the item finder, the model and the saved frame all use the same portrait picture.
+        image = cv2.rotate(decode(jpeg), cv2.ROTATE_90_CLOCKWISE)
+        jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
+        guess = classifier.predict(Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)))
         boxes = find_items(image)
         guesses = []
         for box in boxes:
