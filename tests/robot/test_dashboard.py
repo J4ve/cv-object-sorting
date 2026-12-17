@@ -183,14 +183,42 @@ class Loop(unittest.TestCase):
     def state(self):
         return json.loads(ask(self.port, "GET", "/state.json")[1])
 
-    def test_watch_sends_nothing_to_the_robot_and_needs_no_robot_address(self):
-        self.start(run.watch)
+    def test_watch_sends_nothing_to_a_robot_that_is_there_even_on_stop(self):
+        # The profile names the stand-in robot, as a real profile does: only watch itself keeps it out.
+        self.start(run.watch, robot_address="127.0.0.1", robot_port=self.robot.port)
         wait_for(lambda: self.state()["move"] is not None)
         state = self.state()
         self.assertEqual((state["mode"], state["state"]), ("watch", "armed"))
         move = state["move"]
         self.assertEqual((move["command"], move["sent"], move["reply_ms"]), ("F", False, None))
+        self.assertEqual(ask(self.port, "POST", "/stop")[0], 200)
+        self.commands.put("arm")
+        time.sleep(0.5)
         self.assertEqual((self.robot.requests, self.robot.lines), ([], []))
+
+    def test_watch_starts_with_no_robot_address(self):
+        self.start(run.watch)
+        wait_for(lambda: self.state()["move"] is not None)
+        self.assertEqual(self.state()["state"], "armed")
+
+    def test_a_second_page_on_a_port_in_use_is_refused(self):
+        rig = Rig()
+        self.addCleanup(rig.close)
+        with self.assertRaises(OSError):
+            Dashboard(LatestFrame(), rig.controller, time.monotonic, 0, rig.page.port, "live")
+
+    def test_a_picture_that_cannot_be_turned_does_not_freeze_the_state(self):
+        def broken(jpeg, rotate):
+            raise ValueError("undecodable")
+
+        rig = Rig(turner=broken)
+        self.addCleanup(rig.close)
+        rig.camera.put(marked_jpeg(), time.monotonic())
+        rig.controller.arm()
+        rig.controller.stop()
+        wait_for(lambda: json.loads(ask(rig.page.port, "GET", "/state.json")[1])["render_error"])
+        state = json.loads(ask(rig.page.port, "GET", "/state.json")[1])
+        self.assertEqual((state["render_error"], state["state"], state["camera"]), ("ValueError", "disarmed", True))
 
     def test_the_page_shows_what_the_loop_sees_and_decides(self):
         self.start(run.live, robot_address="127.0.0.1", robot_port=self.robot.port)

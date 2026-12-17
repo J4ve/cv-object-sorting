@@ -130,7 +130,7 @@ not a claim that the robot can complete the course. Known limits:
 
 <table>
   <tr><th>Rule</th><th>What happens</th></tr>
-  <tr><td>Start</td><td>Disarmed. Nothing is sent until <code>arm</code>, <code>stop</code> or <code>quit</code>.</td></tr>
+  <tr><td>Start</td><td>Disarmed. Nothing is sent until <code>arm</code>, <code>stop</code> or <code>quit</code>. (<code>watch</code> arms itself on the first picture but sends nothing to the robot.)</td></tr>
   <tr><td>Arm</td><td>Needs a fresh picture and a stop command the robot answers. A policy with a <code>reset()</code> method is reset.</td></tr>
   <tr><td>Lost, stale or frozen video</td><td>A dropped stream, no frame for <code>stale_ms</code>, or the same picture for <code>freeze_ms</code>, is a fault.</td></tr>
   <tr><td>Robot link</td><td>One request at a time. A late, wrong or missing reply is a fault. Nothing is retried or queued.</td></tr>

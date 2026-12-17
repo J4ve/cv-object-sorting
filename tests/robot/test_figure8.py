@@ -221,7 +221,7 @@ class SharedController(unittest.TestCase):
             self.assertEqual(set(robot.paths()[sent:]), {"/cmd?d=S&s=0"})
 
         profile = dict(run.load_profile(None, False), camera_url=camera.url, robot_address="127.0.0.1",
-                       robot_port=robot.port)
+                       robot_port=robot.port, dashboard_port=0)
         run.live(profile, Figure8Policy(LOOP_SETTINGS), stream, commands(), io.StringIO())
         self.assertNotIn('"fault"', stream.getvalue())
 

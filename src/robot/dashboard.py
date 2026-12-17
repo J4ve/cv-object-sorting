@@ -53,6 +53,12 @@ def clean_boxes(observed):
     return boxes
 
 
+class PageServer(ThreadingHTTPServer):
+    # On Windows, address reuse lets a second program bind a port already in use, and then the
+    # page's Stop could reach the wrong loop. Off, a second start fails with "port in use".
+    allow_reuse_address = False
+
+
 class Dashboard:
     def __init__(self, camera, controller, clock, rotate, port, mode, turner=turn):
         if rotate not in ROTATIONS:
@@ -67,7 +73,7 @@ class Dashboard:
         self._state = {}
         self._samples = deque()
         self._halt = threading.Event()
-        self._http = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+        self._http = PageServer(("127.0.0.1", port), _Handler)
         self._http.daemon_threads = True
         self._http.dashboard = self
         self.port = self._http.server_address[1]
@@ -114,11 +120,6 @@ class Dashboard:
     def _draw(self):
         frame = self._camera.latest()
         now = self._clock()
-        picture = self._picture
-        if frame is not None and (picture is None or picture[0] != frame.seq):
-            picture = (frame.seq, self._turn(frame.jpeg, self._rotate))
-        elif frame is None:
-            picture = None
         self._samples.append((now, frame.seq if frame else None))
         while self._samples and now - self._samples[0][0] > FPS_WINDOW_S:
             self._samples.popleft()
@@ -132,7 +133,7 @@ class Dashboard:
                  "fault_reason": self._controller.fault_reason, "rotate": self._rotate,
                  "camera": frame is not None, "frame_seq": frame.seq if frame else None,
                  "frame_age_ms": round((now - frame.t) * 1000) if frame else None,
-                 "fps": round(fps, 1), "move": None, "boxes": [], "boxes_frame": None}
+                 "fps": round(fps, 1), "move": None, "boxes": [], "boxes_frame": None, "render_error": None}
         if move:
             state["move"] = {"command": move["command"], "speed": move["speed"], "reason": move["reason"],
                              "sent": move["result"] == "sent", "frame_id": move["frame_id"],
@@ -141,6 +142,16 @@ class Dashboard:
                              "age_ms": round((now - move["t_s"]) * 1000)}
             state["boxes"] = clean_boxes(move.get("observed"))
             state["boxes_frame"] = move["frame_id"]
+        picture = self._picture
+        if frame is None:
+            picture = None
+        elif picture is None or picture[0] != frame.seq:
+            # The state is complete before this: a picture that cannot be turned must not
+            # freeze the state, move and fault beside it. The last good picture stays.
+            try:
+                picture = (frame.seq, self._turn(frame.jpeg, self._rotate))
+            except Exception as error:
+                state["render_error"] = type(error).__name__
         with self._lock:
             self._picture, self._state = picture, state
 
@@ -205,12 +216,13 @@ h1{font-size:15px;margin:0 0 8px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0}
 dt{color:#9aa0a6}dd{margin:0;font-family:monospace}
 button{font-size:18px;padding:12px 28px;background:#b91c1c;color:#fff;border:0;border-radius:6px;cursor:pointer}
+#rerr{color:#fbbf24}
 #note{color:#9aa0a6;margin-top:10px;max-width:320px}
 </style></head><body>
 <div id="view"><img id="pic" alt="newest camera frame, turned upright"></div>
 <div id="side">
 <h1>HarveyRobot loop <span id="mode"></span></h1>
-<div id="state">...</div><div id="fault"></div>
+<div id="state">...</div><div id="fault"></div><div id="rerr"></div>
 <dl>
 <dt>Move</dt><dd id="move">none yet</dd>
 <dt>Reason</dt><dd id="reason">-</dd>
@@ -234,10 +246,11 @@ async function tick(){
     $("mode").textContent=s.mode==="watch"?"(watch: nothing is sent to the robot)":"(live)";
     $("state").textContent=s.state||"...";$("state").className=s.state||"";
     $("fault").textContent=s.fault_reason?"Fault: "+s.fault_reason:"";
+    $("rerr").textContent=s.render_error?"Picture not updating ("+s.render_error+")":"";
     $("fps").textContent=s.fps;$("age").textContent=ms(s.frame_age_ms);
     if(s.frame_seq!==seq){seq=s.frame_seq;if(seq!=null)$("pic").src="/frame.jpg?n="+seq;else $("pic").removeAttribute("src");}
     const m=s.move;
-    $("move").textContent=m?m.command+" at speed "+m.speed+(m.sent?" (sent)":" (would send)"):"none yet";
+    $("move").textContent=m?m.command+" at speed "+m.speed+(m.sent?" (sent, ":" (would send, ")+(m.age_ms/1000).toFixed(1)+" s ago)":"none yet";
     $("reason").textContent=m?m.reason:"-";
     $("dage").textContent=m?ms(m.frame_age_ms):"-";
     $("pol").textContent=m?ms(m.policy_ms):"-";
