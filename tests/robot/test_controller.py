@@ -1,5 +1,7 @@
 """Intent (the task's goal for the shared controller): start disarmed, gate motion behind one
-authority, never act on stale or frozen video, latch faults, re-arm only on purpose."""
+authority, never act on stale or frozen video, latch faults, re-arm only on purpose.
+Later ask: ride out short camera drops, clearing their fault when video returns without
+ever arming or sending a move by itself."""
 import io
 import json
 import unittest
@@ -167,6 +169,60 @@ class Driving(unittest.TestCase):
         self.assertEqual(attempts, ["F", "S"])
         self.assertEqual(rig.controller.state, "fault")
 
+
+
+class Recovery(unittest.TestCase):
+    def test_a_stale_video_fault_ends_disarmed_once_a_fresh_picture_is_back(self):
+        rig = Rig().armed()
+        rig.now += 0.6
+        rig.controller.step()
+        self.assertFalse(rig.controller.recover())
+        self.assertEqual(rig.controller.state, "fault")
+        rig.see()
+        self.assertTrue(rig.controller.recover())
+        self.assertEqual((rig.controller.state, rig.controller.fault_reason), ("disarmed", None))
+        line = rig.events()[-1]
+        self.assertEqual((line["event"], line["state"], line["reason"]),
+                         ("fault_cleared", "disarmed", "video back after video stale"))
+        rig.controller.step()
+        self.assertEqual(rig.drive.sent, [("S", 0)])  # the fault's own stop, and nothing since
+        self.assertEqual(rig.controller.arm(), (True, "armed"))
+
+    def test_a_lost_stream_ends_only_when_pictures_arrive_again(self):
+        rig = Rig().armed()
+        rig.camera.drop()
+        rig.controller.fault("camera lost")
+        self.assertFalse(rig.controller.recover())
+        rig.see()
+        self.assertTrue(rig.controller.recover())
+        self.assertEqual(rig.controller.state, "disarmed")
+
+    def test_faults_that_are_not_a_camera_drop_stay_latched_with_fresh_video(self):
+        def crash(frame):
+            raise RuntimeError("vision bug")
+
+        def refuse(command, speed):
+            raise DriveError("no reply from the robot")
+
+        frozen = Rig()
+        frozen.camera.put(PHOTOS[0], frozen.now)
+        frozen.controller.arm()
+        for _ in range(12):
+            frozen.now += 0.1
+            frozen.camera.put(PHOTOS[0], frozen.now)
+            frozen.controller.step()
+        broken = Rig().armed()
+        broken.policy = crash
+        broken.controller.step()
+        unanswered = Rig().armed()
+        unanswered.drive.send = refuse
+        unanswered.controller.step()
+        for rig, reason in ((frozen, "video frozen"), (broken, "policy failed: RuntimeError"),
+                            (unanswered, "no reply from the robot")):
+            self.assertEqual(rig.controller.fault_reason, reason)
+            rig.camera.put(PHOTOS[1], rig.now)
+            self.assertFalse(rig.controller.recover(), reason)
+            self.assertEqual(rig.controller.state, "fault", reason)
 
 if __name__ == "__main__":
     unittest.main()

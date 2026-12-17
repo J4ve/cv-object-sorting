@@ -1,5 +1,6 @@
 """Intent (the task's goal): no-motion replay output, loss handling checked without motors,
-and settings that keep the firmware's 600 ms watchdog as the backup."""
+and settings that keep the firmware's 600 ms watchdog as the backup. Later ask: after a
+camera drop, live mode returns to disarmed and sends nothing until arm is typed."""
 import io
 import json
 import socket
@@ -104,6 +105,35 @@ class Live(unittest.TestCase):
         lines = self.run_live(forward, commands(), stale_ms=1000)
         self.assertEqual([line["reason"] for line in lines if line["event"] in ("fault", "arm_refused")],
                          ["camera lost", "no video yet"])
+
+    def test_after_a_silent_drop_live_ends_disarmed_and_sends_nothing_until_arm(self):
+        # The measured drops: the phone's Wi-Fi went silent for 2 s or more, then came back.
+        seen = {}
+
+        def commands():
+            wait_for(lambda: '"camera_up"' in self.stream.getvalue())
+            yield "arm"
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+            self.camera.mode = "pause"
+            wait_for(lambda: '"camera_lost"' in self.stream.getvalue())
+            seen["at_drop"] = len(self.robot.requests)
+            self.camera.mode = "play"
+            wait_for(lambda: '"fault_cleared"' in self.stream.getvalue())
+            time.sleep(0.5)
+            seen["while_disarmed"] = self.robot.paths()[seen["at_drop"]:]
+            yield "arm"
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths()[seen["at_drop"]:])
+
+        lines = self.run_live(forward, commands())
+        events = [line for line in lines if line["event"] != "command"]
+        self.assertEqual([line["reason"] for line in events if line["event"] == "fault"], ["video stale"])
+        cleared = [line for line in events if line["event"] == "fault_cleared"]
+        self.assertEqual([(line["state"], line["reason"]) for line in cleared],
+                         [("disarmed", "video back after video stale")])
+        self.assertEqual(seen["while_disarmed"], [])
+        arms = [line["n"] for line in events if line["event"] == "arm"]
+        self.assertEqual(len(arms), 2)
+        self.assertGreater(arms[1], cleared[0]["n"])
 
     def test_the_policys_own_time_does_not_add_to_the_gap_between_commands(self):
         def slow(frame):
