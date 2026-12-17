@@ -47,6 +47,15 @@ or parentheses instead. US English spelling.
   unrelated reload). Gradio's client reconnects on its own, but avoid reloading Caddy while a
   real demo session may be live.
 
+## HarveyRobot USB serial (tools/harveyrobot-test)
+
+- With the robot's CP2102 bridge on Silicon Labs driver 11.6.0.420, opening the port replays the
+  last USB packet received while it was closed, at USB speed, until the robot prints again. The
+  tool's `UsbLines` drops bursts faster than the baud rate; any new reader of that port needs the
+  same guard. To reproduce, keep the port closed past one 10 s status print, then open it.
+- .NET `SerialPort.ReadExisting` sizes its result from the driver's queue count and ignores how
+  many bytes the read returned, so its length can include zero padding. Count bytes from `Read`.
+
 ## Report docx and PDF (docs/Midterm - Computer Vision Project Report.*)
 
 - The committed docx is produced by `scripts/restyle_report.py`, which reads the pre-restyle
