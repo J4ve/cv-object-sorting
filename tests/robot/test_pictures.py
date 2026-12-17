@@ -174,12 +174,14 @@ class Pictures(unittest.TestCase):
         controller.step()
         self.assertTrue(started.wait(2))  # the saver's thread is now inside the slow save
         longest = 0.0
-        for _ in range(20):
-            camera.put(SEEN, time.monotonic())
+        for index in range(20):
+            # Two real frames in turn, as a working camera's pictures differ: one repeated frame is a freeze.
+            camera.put((NEWER, SEEN)[index % 2], time.monotonic())
             began = time.monotonic()
             controller.step()
             longest = max(longest, time.monotonic() - began)
             time.sleep(0.02)
+        self.assertEqual(controller.state, "armed")
         self.assertLess(longest, 0.05)
         # Nothing queued behind the slow save: each newer picture replaced the one waiting.
         self.assertGreaterEqual(saver.replaced, 18)
