@@ -102,14 +102,16 @@ fall between two pictures, but each of its moves has its own line in the log.
 
 A file is named by its command's log line number and the command, such as `000123-F.jpg`, so line
 `n` 123 of the log holds everything the policy reported for it. Pictures are scaled so their longest
-side is 640 pixels and saved at JPEG quality 70. A run keeps at most 600 pictures (10 minutes); after
+side is 640 pixels and saved at JPEG quality 70. A run keeps at most 600 pictures (10 minutes at one a second, less when the move changes often); after
 that it saves no more. When the run ends, the log gets a `pictures` line with the folder, the number
 saved, how many of those were taken on a change of move, whether the cap was reached and the first
 error, if any.
 
 The control step only hands the frame and its log line to the saver. A thread of the saver's own
 draws and writes the picture, and a newer picture replaces one still waiting, so a slow disk never
-delays a command and nothing queues up.
+delays a command and nothing queues up. On an AMD Ryzen 7 5700G desktop (CPU only) that other work
+kept 85 to 100% busy, drawing and encoding one picture took a median of 20 to 38 ms, and pictures
+were 15 to 45 kB. The laptop's times have not been measured.
 
 ## Figure-8 line following
 

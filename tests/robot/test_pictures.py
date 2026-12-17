@@ -27,8 +27,8 @@ from src.robot.goto_item import Box, GoToItem
 from src.robot.pictures import PictureSaver
 
 FRAMES = REPO / "tests" / "robot" / "frames" / "items"
-SEEN = (FRAMES / "frame-3.jpg").read_bytes()   # 1280 x 720, paper and cardboard on a floor
-NEWER = (FRAMES / "frame-1.jpg").read_bytes()  # the same camera a few seconds earlier, no item
+SEEN = (FRAMES / "frame-3.jpg").read_bytes()   # 1280 x 720, a laptop on a cutting mat
+NEWER = (FRAMES / "frame-1.jpg").read_bytes()  # the same camera at another moment: a spray can in a dark room
 # 1280 x 720 turned clockwise is 720 x 1280; its longest side scaled to 640 is 360 x 640.
 SHOWN = (360, 640)
 CUP = {"label": "cup", "confidence": 0.77, "box": [0.25, 0.25, 0.75, 0.5]}
