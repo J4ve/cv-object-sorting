@@ -51,6 +51,7 @@ tools/harveyrobot-test/results/
 src/robot/profile.json
 src/robot/figure8.json
 src/robot/goto_item.json
+.venv-detector/
 src/robot/logs/
 
 # Local run results of the camera guess tool

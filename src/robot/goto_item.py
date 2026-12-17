@@ -16,9 +16,10 @@ from src.robot.controller import Decision
 from src.robot.dashboard import ROTATIONS
 
 SETTINGS_NAME = "goto_item.json"
-DEFAULT_SETTINGS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5, "weights": "yolo26n.pt"}
+DEFAULT_SETTINGS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5}
+WEIGHTS = Path(__file__).resolve().parent / "yolo26n.pt"
 
-# The rule's numbers come from the task's spec, not from the robot: none is tuned on a drive yet.
+# The rule's numbers come from the plan, not from the robot: none is tuned on a drive yet.
 CENTER_TOLERANCE = 0.08   # target center this far from the middle (of the width) is turned toward
 STOP_BOTTOM = 0.75        # target bottom edge at or below this fraction of the height: arrived
 AGREE_FRAMES = 3          # frames in a row that must give the same move before it is sent
@@ -52,7 +53,7 @@ class Box:
 
 def load_settings(folder):
     """Defaults plus the file `goto_item.json` in `folder`, when there is one."""
-    settings, given = dict(DEFAULT_SETTINGS), {}
+    settings = dict(DEFAULT_SETTINGS)
     path = Path(folder) / SETTINGS_NAME
     if path.exists():
         given = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -66,12 +67,6 @@ def load_settings(folder):
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) \
             or not DETECTOR_FLOOR <= confidence <= 1:
         raise ValueError("%s confidence must be a number from %s to 1" % (SETTINGS_NAME, DETECTOR_FLOOR))
-    if not isinstance(settings["weights"], str) or not settings["weights"]:
-        raise ValueError("%s weights must be a file name" % SETTINGS_NAME)
-    # A file's own weights name is relative to the file; the default one lives with the code, so a
-    # profile in another folder never makes a run download the model again.
-    base = Path(folder) if "weights" in given else Path(__file__).resolve().parent
-    settings["weights_path"] = str((base / settings["weights"]).resolve())
     return settings
 
 
@@ -126,7 +121,7 @@ class GoToItem:
         self._rotate = profile["rotate"]
         self._settings = load_settings(folder)
         if self._detector is None:
-            self._detector = YoloDetector(self._settings["weights_path"])
+            self._detector = YoloDetector(str(WEIGHTS))
 
     def reset(self):
         """Called at every arm: the robot may have been moved, so what was seen is forgotten."""
@@ -153,7 +148,8 @@ class GoToItem:
         detector_ms = round((self._clock() - asked) * 1000)
         wanted = sorted((b for b in boxes if b.label in self._settings["classes"]
                          and b.confidence >= self._settings["confidence"]), key=lambda b: -b.area)
-        tie = len(wanted) > 1 and wanted[1].area >= TIE_RATIO * wanted[0].area
+        # Rounded like the other thresholds, so an exactly 10% difference is a tie on any float error.
+        tie = len(wanted) > 1 and round(wanted[1].area, 6) >= round(TIE_RATIO * wanted[0].area, 6)
         target = wanted[0] if wanted else None
 
         if self._arrived:

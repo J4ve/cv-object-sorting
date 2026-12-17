@@ -16,7 +16,7 @@ from src.robot import goto_item, run
 from src.robot.camera import Frame, load_recording
 from src.robot.goto_item import Box, GoToItem
 
-FRAMES = REPO / "tests" / "robot" / "frames" / "cvos76"
+FRAMES = REPO / "tests" / "robot" / "frames" / "items"
 NO_FILE = REPO / "no-settings-here"
 try:
     import ultralytics  # noqa: F401
@@ -47,9 +47,12 @@ class Rig:
 
 
 class Rule(unittest.TestCase):
-    def test_no_target_stops(self):
-        rig = Rig()
-        self.assertEqual(rig.commands((), (box("laptop"),), (box("cup", 0.49),)), ["S", "S", "S"])
+    def test_a_target_that_vanishes_mid_move_stops_at_once(self):
+        for gone in ((), (box("laptop"),), (box("cup", 0.49),)):
+            rig = Rig()
+            self.assertEqual(rig.commands(*[(box(center_x=0.2),)] * 3)[-1], "L")
+            stopped = rig.see(*gone)
+            self.assertEqual((stopped.command, stopped.reason), ("S", "no target"), gone)
 
     def test_a_move_is_sent_only_on_the_third_agreeing_frame(self):
         rig = Rig()
@@ -80,6 +83,19 @@ class Rule(unittest.TestCase):
         jump = rig.see(box(center_x=0.5))
         self.assertEqual((jump.command, jump.reason), ("S", "target jumped between frames"))
         self.assertEqual(rig.commands(*[(box(center_x=0.5),)] * 3), ["S", "S", "F"])
+
+    def test_the_jump_limit_is_exactly_0_25_of_the_picture(self):
+        for second_center, jumped in ((0.5, False), (0.51, True)):
+            rig = Rig()
+            rig.commands(*[(box(center_x=0.25),)] * 3)
+            reason = rig.see(box(center_x=second_center)).reason
+            self.assertEqual(reason == "target jumped between frames", jumped, second_center)
+
+    def test_the_tie_limit_is_exactly_10_percent_of_the_largest_area(self):
+        for narrower, tie in ((0.9, True), (0.89, False)):
+            rig = Rig()
+            pair = (Box("cup", 0.9, 0.0, 0.0, 1.0, 1.0), Box("bottle", 0.9, 0.0, 0.0, narrower, 1.0))
+            self.assertEqual(rig.see(*pair).observed["tie"], tie, narrower)
 
     def test_two_targets_of_about_the_same_size_stop(self):
         rig = Rig()
@@ -128,6 +144,14 @@ class Settings(unittest.TestCase):
 
 
 class Turn(unittest.TestCase):
+    def test_the_detector_gets_the_frame_turned_by_the_profiles_rotate(self):
+        for rotate, size in ((0, (720, 1280)), (90, (1280, 720)), (180, (720, 1280)), (270, (1280, 720))):
+            seen = []
+            policy = GoToItem(detector=lambda picture: seen.append(picture.size) or [])
+            policy.prepare(run.load_profile(None, False) | {"rotate": rotate}, NO_FILE)
+            policy(Frame(1, 0.0, (FRAMES / "cup-centered.jpg").read_bytes(), 0.0))
+            self.assertEqual(seen, [size], rotate)
+
     def test_a_quarter_turn_clockwise_moves_the_top_left_corner_to_the_top_right(self):
         from PIL import Image
         source = Image.new("RGB", (16, 32), "white")
@@ -144,21 +168,17 @@ class Turn(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_YOLO, "needs requirements-detector.txt (ultralytics, CPU torch)")
 class RealFrames(unittest.TestCase):
-    """Real camera frames from the YOLO26n trial, through run.py replay with YOLO26n on the processor.
-    The trial's frames carry the trial's own drawn boxes and labels, since the raw files were not kept."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.policy = GoToItem()
+    """Real camera frames through run.py replay with YOLO26n on the processor. They are annotated
+    copies from an earlier detector comparison (see tests/robot/frames/README.md)."""
 
     def replay(self, name, copies=4, rotate=0):
-        self.policy.prepare(run.load_profile(None, False) | {"rotate": rotate}, REPO / "src" / "robot")
-        self.policy.reset()
+        policy = GoToItem()
+        policy.prepare(run.load_profile(None, False) | {"rotate": rotate}, NO_FILE)
         stream = io.StringIO()
         with tempfile.TemporaryDirectory() as folder:
             for i in range(copies):
                 (Path(folder) / ("%02d.jpg" % i)).write_bytes((FRAMES / name).read_bytes())
-            run.replay(load_recording(folder, 10), self.policy, stream, run.load_profile(None, False))
+            run.replay(load_recording(folder, 10), policy, stream, run.load_profile(None, False))
         lines = [json.loads(line) for line in stream.getvalue().splitlines()]
         return [line for line in lines if line["event"] == "command"]
 
@@ -178,19 +198,14 @@ class RealFrames(unittest.TestCase):
         self.assertEqual(observed["target"]["label"], "cup")
         self.assertEqual({"cup", "bottle"} - {b["label"] for b in observed["boxes"]}, set())
 
-    def test_a_laptop_and_a_dark_frame_give_no_target(self):
-        for name in ("laptop-only.jpg", "dark-nothing.jpg"):
-            commands = self.replay(name)
-            self.assertEqual({c["command"] for c in commands}, {"S"}, name)
-            self.assertIsNone(commands[-1]["observed"]["target"], name)
-        self.assertEqual(self.replay("laptop-only.jpg")[-1]["observed"]["boxes"][0]["label"], "laptop")
-
-    def test_the_detector_sees_the_frame_turned_by_rotate(self):
-        commands = self.replay("cup-centered.jpg", rotate=90)
+    def test_a_frame_with_only_a_laptop_has_no_target_but_logs_the_laptop(self):
+        commands = self.replay("laptop-only.jpg")
+        self.assertEqual({c["command"] for c in commands}, {"S"})
         self.assertIsNone(commands[-1]["observed"]["target"])
+        self.assertEqual(commands[-1]["observed"]["boxes"][0]["label"], "laptop")
 
     def test_detector_plus_decision_stay_under_300_ms_a_frame_on_this_computer(self):
-        # The budget is the 600 ms watchdog minus the 300 ms command allowance; Jave measures about 40 ms.
+        # The budget is the 600 ms watchdog minus the 300 ms command allowance; a desktop measured about 40 ms.
         commands = self.replay("mug-and-spray-can.jpg", copies=10)
         self.assertLess(max(c["observed"]["total_ms"] for c in commands), 300)
 

@@ -158,18 +158,21 @@ than 0.25 of the picture between frames stops the robot and restarts the count. 
 agreement send stop. These numbers come from the plan, and none has been tuned by a drive.
 
 Copy `goto_item.example.json` to `goto_item.json` beside the profile (git ignores it) to change
-`classes` (default cup, bottle, sports ball), `confidence` (default 0.5) or `weights`.
+`classes` (default cup, bottle, sports ball) or `confidence` (default 0.5).
 
 Each command's `observed` carries every box above 0.25 with its label and confidence, the target
 (or `null`), whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms`
 (turning the frame, the detector and the rule). The budget is 300 ms a frame: the firmware's 600 ms
-watchdog minus the 300 ms command allowance. Measured on Jave (Ryzen 7 5700G, CPU only): about 35
-to 60 ms a frame. Not yet measured on the laptop that will drive.
+watchdog minus the 300 ms command allowance. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
+over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),
+the detector alone a median of 37 ms and at slowest 67 ms. Not yet measured on the laptop that
+will drive.
 
 What it has and has not seen: tests replay four real camera frames of a mug, a spray can and a
-laptop (`tests/robot/frames/cvos76/`) with no robot. It has not driven the robot. YOLO26n found no
-box in a dark frame and a motion-blurred one, and gave two wrong names in its trial (suitcase,
-sink). A drink can is untested.
+laptop (`tests/robot/frames/items/`) with no robot. It has not driven the robot. In an earlier
+detector comparison YOLO26n found no box in a motion-blurred frame and gave two wrong names
+(suitcase, sink). It also misses the spray can in a dark frame where a hand holds it
+(`dark-spray-can.jpg`). A drink can is untested.
 
 ## Safety rules
 
@@ -193,7 +196,10 @@ Two limits this software cannot remove:
 
 ## Writing a mission policy
 
-A policy is a function that takes a `Frame` (`seq`, arrival time `t`, `jpeg` bytes) and returns
+A policy may also have a `prepare(profile, folder)` method. `main()` calls it once before a
+`replay`, `live` or `watch` loop starts, with the loaded profile and the profile's folder, so a policy can
+load settings or a model before any frame waits on it. Code that calls `replay()` or `serve()` directly
+does not get that call. A policy is a function that takes a `Frame` (`seq`, arrival time `t`, `jpeg` bytes) and returns
 a `Decision(command, reason, speed=None, observed=None)`. `command` is `F`, `B`, `L`, `R` or `S`,
 and `speed` may not exceed the profile's. `observed` is an optional dict of JSON values (such as a
 line offset or a found object's box) written to the command's log line. Import from the repository
