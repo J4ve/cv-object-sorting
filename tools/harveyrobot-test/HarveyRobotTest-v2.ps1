@@ -598,11 +598,12 @@ public class Preview {
 public class UsbLine { public double T; public string Text; }
 
 // Splits the robot's USB bytes into lines and drops data the USB serial driver repeats.
-// Seen with the robot's CP2102 bridge (Silicon Labs driver 11.6.0.420): when the port opens, the
-// driver hands back the last USB packet it got while the port was closed, over and over at USB
-// speed, until the robot sends something new (760,000 bytes in 1.7 s, where 115200 baud carries at
-// most 11,520 a second). No real output can outrun the baud rate, so a burst that does is a repeat:
-// it is dropped, with every line taken from it, until the port goes quiet.
+// Seen with the robot's CP2102 bridge (Silicon Labs driver 11.6.0.420): on the first open after the
+// port sat unopened a long while (a 12 s close did not do it), the driver hands back the last USB
+// packet it got while the port was closed, over and over at USB speed, until the robot sends
+// something new (760,000 bytes in 1.7 s, where 115200 baud carries at most 11,520 a second).
+// No real output can outrun the baud rate, so a burst that does is a repeat: it is dropped, with
+// every line taken from it, until the port goes quiet.
 public class UsbLines {
   // A line waits this long before it is shown, so a repeat found a moment later can still take it back.
   public const double HoldSeconds = 0.5;

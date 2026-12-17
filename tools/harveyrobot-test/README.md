@@ -50,9 +50,10 @@ Firmware that does not print a status line or serve `/health` can still be teste
 
 ### Repeated USB data
 
-Some USB serial drivers repeat data. With the robot's CP2102 bridge, the Silicon Labs driver
-hands back the last USB packet it got while the port was closed, over and over at USB speed,
-until the robot prints something new. Everything in the tool that reads USB (Robot Wi-Fi
+Some USB serial drivers repeat data. With the robot's CP2102 bridge, the first time the port
+opens after sitting unopened a long while, the Silicon Labs driver can hand back the last USB
+packet it got while the port was closed, over and over at USB speed, until the robot prints
+something new. Everything in the tool that reads USB (Robot Wi-Fi
 settings, the `usb` address source, stage B checks and a run's `usb.txt`) drops any burst that
 arrives faster than 115200 baud can carry, so each line the robot prints shows once. A robot line
 appears about half a second after it arrives, so that a repeat found a moment later can still
