@@ -2,7 +2,8 @@
 
 Copies the loop's files from this repository into `--dest` in the same layout, creates a Python
 environment there at the versions pinned in requirements-detector.txt (CPU PyTorch and Ultralytics),
-downloads the YOLO26n weights, writes profile.json, and writes the two launchers into `--launchers`.
+downloads the YOLO26n weights, writes profile.json and runs.json (where copy_runs.py pushes each run's
+log and pictures), and writes the two launchers into `--launchers`.
 Run it while online, from the repository root.
 
 Run with Python 3.12: python tools/robot-loop/install.py --dest C:\\Users\\<you>\\Desktop\\HarveyRobotLoop --launchers C:\\Users\\<you>\\Desktop
@@ -18,12 +19,15 @@ ROOT = Path(__file__).resolve().parents[2]
 PINNED = "requirements-detector.txt"
 LOOP_FILES = ["src/robot/README.md", "src/robot/profile.example.json", "src/robot/goto_item.example.json",
               "src/robot/figure8.example.json", "tools/robot-loop/README.md",
-              "tools/robot-loop/HarveyRobot-watch.cmd", "tools/robot-loop/HarveyRobot-live.cmd"]
+              "tools/robot-loop/HarveyRobot-watch.cmd", "tools/robot-loop/HarveyRobot-live.cmd",
+              "tools/robot-loop/copy_runs.py"]
 LAUNCHERS = ["HarveyRobot-watch.cmd", "HarveyRobot-live.cmd"]
 WEIGHTS_NAME = "yolo26n.pt"
 DEFAULT_CAMERA_URL = "http://10.131.59.191:4747/video"
 DEFAULT_ROBOT_ADDRESS = "10.131.59.242"
 DEFAULT_ROTATE = 90
+DEFAULT_RUNS_REMOTE = "https://github.com/J4ve/harveyrobot-runs.git"
+DEFAULT_RUNS_BRANCH = "main"
 
 
 def run(cmd: list, cwd=None) -> None:
@@ -54,6 +58,15 @@ def write_profile(dest: Path, camera_url: str, robot_address: str, rotate: int, 
     print(f"Wrote {target}")
 
 
+def write_runs_settings(dest: Path, remote: str, branch: str, force: bool) -> None:
+    target = dest / "src" / "robot" / "runs.json"
+    if target.exists() and not force:
+        print(f"Keeping the existing {target} (pass --force-profile to rewrite it)")
+        return
+    target.write_text(json.dumps({"remote": remote, "branch": branch}, indent=2) + "\n", encoding="utf-8")
+    print(f"Wrote {target}: each run is pushed to {remote} branch {branch}")
+
+
 def write_launchers(dest: Path, folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for name in LAUNCHERS:
@@ -69,7 +82,9 @@ def main(argv=None) -> int:
     parser.add_argument("--camera-url", default=DEFAULT_CAMERA_URL, help="the phone camera's MJPEG stream")
     parser.add_argument("--robot-address", default=DEFAULT_ROBOT_ADDRESS, help="the robot's address")
     parser.add_argument("--rotate", type=int, default=DEFAULT_ROTATE, choices=[0, 90, 180, 270])
-    parser.add_argument("--force-profile", action="store_true", help="rewrite profile.json if it exists")
+    parser.add_argument("--runs-remote", default=DEFAULT_RUNS_REMOTE, help="git repository that receives each run")
+    parser.add_argument("--runs-branch", default=DEFAULT_RUNS_BRANCH, help="branch of --runs-remote for the runs")
+    parser.add_argument("--force-profile", action="store_true", help="rewrite profile.json and runs.json if they exist")
     parser.add_argument("--skip-weights", action="store_true", help="do not download YOLO26n now")
     args = parser.parse_args(argv)
 
@@ -93,6 +108,7 @@ def main(argv=None) -> int:
         run([py, "-c", check, weights], cwd=dest)
 
     write_profile(dest, args.camera_url, args.robot_address, args.rotate, args.force_profile)
+    write_runs_settings(dest, args.runs_remote, args.runs_branch, args.force_profile)
     if args.launchers:
         write_launchers(dest, args.launchers.resolve())
     print("Done. Watch runs with no robot connection. Live can move the wheels.")

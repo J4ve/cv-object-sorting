@@ -51,6 +51,8 @@ tools/harveyrobot-test/results/
 src/robot/profile.json
 src/robot/figure8.json
 src/robot/goto_item.json
+src/robot/runs.json
+runs-repo/
 .venv-detector/
 src/robot/logs/
 
