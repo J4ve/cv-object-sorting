@@ -12,13 +12,14 @@ stop.
   <tr><td><code>controller.py</code></td><td>The one authority over the drive output: arming, stop, faults</td></tr>
   <tr><td><code>drive.py</code></td><td>The <code>/cmd</code> adapter for the ESP32, and a no-motion output that only records</td></tr>
   <tr><td><code>events.py</code></td><td>The timestamped decision and event log</td></tr>
-  <tr><td><code>run.py</code></td><td>The <code>replay</code> and <code>live</code> commands</td></tr>
+  <tr><td><code>run.py</code></td><td>The <code>replay</code>, <code>live</code> and <code>watch</code> commands</td></tr>
+  <tr><td><code>dashboard.py</code></td><td>The page on this computer that shows the loop's camera, boxes, move and state, with a Stop button</td></tr>
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
 </table>
 
 It needs Python 3.12. The shared loop uses only the standard library. The Figure-8 policy and
-the overlays also need OpenCV and NumPy (`pip install -r requirements.txt`).
+the overlays also need OpenCV and NumPy (`pip install -r requirements.txt`). The page needs Pillow unless `rotate` is 0.
 
 ## Replay recorded frames (no robot, no network)
 
@@ -39,6 +40,39 @@ the robot's own control page on every device before arming.
 2. Set `camera_url` to the phone app's video stream and `robot_address` to the robot's name or
    address.
 3. Run `python src/robot/run.py live`, then type `arm`. Type `stop`, or just press Enter, to stop.
+
+## Dashboard and watch
+
+`live` and `watch` print `Page: http://127.0.0.1:8765/` and serve it on this computer only. The
+page draws the loop's own camera connection (the phone app serves one viewer at a time, so
+no second connection is opened), so it needs no second viewer.
+
+```bash
+python src/robot/run.py watch --policy module:function
+```
+
+`watch` runs the live camera and the policy with no robot: it needs only `camera_url`, opens no
+connection to the robot, arms itself on the first picture, and shows each move as "would send".
+Type `stop` to disarm and `arm` to start again.
+
+The page shows the newest frame turned by `rotate` (degrees clockwise, 0, 90, 180 or 270;
+default 90), the policy's boxes with label and confidence, the move with its reason and speed, the
+state (and the fault reason), frames per second, the frame's age now and at the decision, the
+policy time per frame, and the robot's reply time. It redraws at most 10 times a second in its own
+thread, so it never delays a control step. Its Stop button stops the robot. There is no arm button:
+arm stays typed in the console. It sends the robot nothing but that stop, and no LED request.
+
+A policy shows boxes by putting `{"boxes": [{"label": "cup", "confidence": 0.77, "box": [left, top,
+right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the picture as turned by
+`rotate`. Boxes from an older frame than the one shown are drawn dashed.
+
+<table>
+  <tr><th>Profile setting</th><th>Meaning</th></tr>
+  <tr><td><code>rotate</code></td><td>Degrees clockwise the page turns the frame (default 90)</td></tr>
+  <tr><td><code>dashboard_port</code></td><td>Port of the page on 127.0.0.1 (default 8765, 0 picks a free one)</td></tr>
+</table>
+
+The command log lines also carry `policy_ms`, the policy's time for that frame.
 
 ## Figure-8 line following
 
