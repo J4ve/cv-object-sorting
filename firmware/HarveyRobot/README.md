@@ -36,10 +36,13 @@ by turning its hotspot or router off and restarting the robot.
 4. Type the network name (1 to 32 characters) and its password (8 to 63 characters, or a 64 digit
    hex key), then press Save and restart. A page naming the network confirms the save.
 5. The robot restarts about 1 s later and joins the saved network. The phone drops off the
-   `HarveyRobot` hotspot by itself: join the same network it just saved (the phone's own hotspot,
-   if that is what you typed) and open `http://harveyrobot.local`.
-6. If the robot does not join within 15 s (wrong name or password), it starts the `HarveyRobot`
-   hotspot again: repeat from step 2. The saved values are kept until you replace them.
+   `HarveyRobot` hotspot by itself: join the same network it just saved and open
+   `http://harveyrobot.local`. If the saved network is the phone's own hotspot, turn that hotspot
+   on before the restart ends (2.4 GHz; on an iPhone, turn on Maximize Compatibility). If it was
+   not on in time, turn it on and restart the robot.
+6. If the robot does not join within 15 s (wrong name or password, or the network was off), it
+   starts the `HarveyRobot` hotspot again. It never retries from the hotspot: fix the cause, then
+   restart the robot, or repeat from step 2 to replace the saved values.
 
 The page uses the same checks and saved keys as `set network`, and never shows or prints the
 password. Any other address on the hotspot redirects to the setup page. The USB commands still work.

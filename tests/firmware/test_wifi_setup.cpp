@@ -52,9 +52,12 @@ static bool leaks(const std::string& secret) {
 static void formIsServedOnTheHotspotAndDriveStaysAtRoot() {
   hotspot();
   server.request("/wifi");
-  CHECK(server.code == 200 && server.type == "text/html");
+  CHECK(server.code == 200 && server.type == "text/html; charset=utf-8");
   CHECK(server.body.find("<form method=\"POST\" action=\"/wifi\"") != std::string::npos);
+  CHECK(server.body.find("<meta charset=\"utf-8\">") != std::string::npos);
   CHECK(server.body.find("name=\"ssid\"") != std::string::npos);
+  // Network names are case-sensitive, so phone keyboards must not change them.
+  CHECK(server.body.find("autocapitalize=\"none\" autocorrect=\"off\"") != std::string::npos);
   CHECK(server.body.find("name=\"pass\" type=\"password\"") != std::string::npos);
   server.request("/");
   CHECK(server.code == 200 && server.body.find("Harvey Robot Wi-Fi Control") != std::string::npos);
@@ -63,7 +66,7 @@ static void formIsServedOnTheHotspotAndDriveStaysAtRoot() {
 static void validSaveUsesTheUsbKeysNamesTheNetworkAndRestartsAboutASecondLater() {
   hotspot();
   post("Spare Phone 2", PASSWORD);
-  CHECK(server.code == 200 && server.type == "text/plain");
+  CHECK(server.code == 200 && server.type == "text/plain; charset=utf-8");
   CHECK(savedSettings["ssid"] == "Spare Phone 2" && savedSettings["pass"] == PASSWORD);
   CHECK(server.body.find("Spare Phone 2") != std::string::npos);
   CHECK(!leaks(PASSWORD));
@@ -75,6 +78,16 @@ static void validSaveUsesTheUsbKeysNamesTheNetworkAndRestartsAboutASecondLater()
   CHECK(!leaks(PASSWORD));
   boot(true);  // the next boot joins what the phone saved
   CHECK(WiFi.ssid == "Spare Phone 2" && WiFi.pass == PASSWORD);
+  CHECK(!leaks(PASSWORD));
+}
+
+static void nonAsciiNameIsSavedAsTheUtf8BytesTheUsbToolSaves() {
+  hotspot();
+  const std::string name = "Tara\xE2\x80\x99s iPhone";  // curly apostrophe, as an older iPhone names itself
+  post(name, PASSWORD);
+  CHECK(server.code == 200 && server.type == "text/plain; charset=utf-8");
+  CHECK(savedSettings["ssid"] == name);
+  CHECK(server.body.find(name) != std::string::npos);
   CHECK(!leaks(PASSWORD));
 }
 
@@ -165,6 +178,7 @@ static void setupPageLeavesWatchdogBoostAndMotorsAlone() {
 int main() {
   formIsServedOnTheHotspotAndDriveStaysAtRoot();
   validSaveUsesTheUsbKeysNamesTheNetworkAndRestartsAboutASecondLater();
+  nonAsciiNameIsSavedAsTheUtf8BytesTheUsbToolSaves();
   refusedFormsSaveNothingAndEchoNoPassword();
   joinedNetworkAnswers404OnWifiAndSavesNothing();
   hotspotRedirectsUnknownPathsAndAnswersEveryName();

@@ -37,7 +37,7 @@ StartBoost boost;
 bool watchdogTripped = false;
 bool blueLedOn = false;
 
-// Saved on the board over USB serial, never in source.
+// Saved on the board over USB serial or the hotspot's /wifi page, never in source.
 Preferences prefs;
 String netName;                  // empty: no saved network
 String netPass;
@@ -52,13 +52,13 @@ unsigned long restartAtMs = 0;   // a setup page save restarts after its reply i
 
 // Served only on the robot's own hotspot. POST, so the password is never in a URL.
 const char SETUP_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head>
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>HarveyRobot Wi-Fi</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HarveyRobot Wi-Fi</title>
 <style>body{font-family:Arial,sans-serif;background:#111;color:#eee;margin:20px}
 .box{max-width:420px;margin:auto;padding:16px;background:#1e1e1e;border-radius:12px}
 input,button{width:100%;box-sizing:border-box;font-size:18px;margin:6px 0;padding:10px;border-radius:8px;border:none}
 button{background:#1e88e5;color:#fff;font-weight:bold}</style></head><body><div class="box">
 <h2>Robot Wi-Fi</h2><p>The robot joins this network after it restarts.</p>
-<form method="POST" action="/wifi"><label>Network name<input name="ssid" maxlength="32" required></label>
+<form method="POST" action="/wifi"><label>Network name<input name="ssid" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
 <label>Password<input name="pass" type="password" minlength="8" maxlength="64" required></label>
 <button>Save and restart</button></form><p><a href="/" style="color:#90caf9">Drive page</a></p></div></body></html>)rawliteral";
 
@@ -456,30 +456,31 @@ void setup() {
 
   // Only on the robot's own hotspot, where a device already knows its password.
   server.on("/wifi", HTTP_GET, []() {
-    if (clientMode) { server.send(404, "text/plain", "Setup is on the HarveyRobot hotspot."); return; }
-    server.send(200, "text/html", SETUP_HTML);
+    if (clientMode) { server.send(404, "text/plain; charset=utf-8", "Setup is on the HarveyRobot hotspot."); return; }
+    server.send(200, "text/html; charset=utf-8", SETUP_HTML);
   });
 
   server.on("/wifi", HTTP_POST, []() {
-    if (clientMode) { server.send(404, "text/plain", "Setup is on the HarveyRobot hotspot."); return; }
+    if (clientMode) { server.send(404, "text/plain; charset=utf-8", "Setup is on the HarveyRobot hotspot."); return; }
+    // The page declares UTF-8, so the bytes saved match what the USB tool saves.
     String name = server.arg("ssid");
     String pass = server.arg("pass");
     // Same checks and keys as the USB set network command. Replies never hold the password.
     if (!validNetworkName(name.c_str()) || !validPassword(pass.c_str())) {
-      server.send(400, "text/plain", "Name 1 to 32 bytes, password 8 to 63 characters. Nothing changed.");
+      server.send(400, "text/plain; charset=utf-8", "Name 1 to 32 bytes, password 8 to 63 characters. Nothing changed.");
     } else if (prefs.putString("ssid", name) == 0 || prefs.putString("pass", pass) == 0) {
-      server.send(500, "text/plain", "Could not save. Nothing changed.");
+      server.send(500, "text/plain; charset=utf-8", "Could not save. Nothing changed.");
     } else {
-      server.send(200, "text/plain", String("Saved. The robot restarts and joins ") + name +
+      server.send(200, "text/plain; charset=utf-8", String("Saved. The robot restarts and joins ") + name +
                   ". Move this phone to that network and open http://" + robotName + ".local");
       restartAtMs = millis() | 1;
     }
   });
 
   server.onNotFound([]() {
-    if (clientMode) { server.send(404, "text/plain", "Not found"); return; }
+    if (clientMode) { server.send(404, "text/plain; charset=utf-8", "Not found"); return; }
     server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/wifi");
-    server.send(302, "text/plain", "");
+    server.send(302, "text/plain; charset=utf-8", "");
   });
 
   server.on("/health", []() {
