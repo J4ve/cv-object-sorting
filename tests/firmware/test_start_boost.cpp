@@ -109,17 +109,17 @@ static void directionChangeBoostsAgain() {
   run(BOOST_MS + 10);
   CHECK(left() == 220);
   cmd('L', 220);
-  CHECK(left() == BOOST_PWM && right() == BOOST_PWM);
-  CHECK(board.level[LEFT_IN2] == HIGH && board.level[RIGHT_IN1] == HIGH);
+  CHECK(right() == BOOST_PWM && left() == 0);
+  CHECK(board.level[RIGHT_IN1] == HIGH);
   run(BOOST_MS);
-  CHECK(left() == 220);
+  CHECK(right() == 220 && left() == 0);
   cmd('B', 220);
   CHECK(left() == BOOST_PWM && board.level[LEFT_IN2] == HIGH && board.level[RIGHT_IN2] == HIGH);
   run(BOOST_MS);
   cmd('R', 220);
-  CHECK(left() == BOOST_PWM && board.level[LEFT_IN1] == HIGH && board.level[RIGHT_IN2] == HIGH);
+  CHECK(left() == BOOST_PWM && right() == 0 && board.level[LEFT_IN1] == HIGH);
   run(BOOST_MS);
-  CHECK(left() == 220 && right() == 220);
+  CHECK(left() == 220 && right() == 0);
 }
 
 static void fullSpeedAndZeroSpeedNeedNoBoost() {
@@ -145,8 +145,38 @@ static void boostEndsAcrossMillisWraparound() {
   CHECK(left() == 220);
 }
 
+// Intent (captain): LEFT drives only the right wheel pair forward, RIGHT only the
+// left pair forward, like a tank; the other side stays off, through the boost
+// expiry and the watchdog too.
+static bool sideOff(int en, int in1, int in2) {
+  return board.duty[en] == 0 && board.level[in1] == LOW && board.level[in2] == LOW;
+}
+static void turnsDriveOnlyTheOppositePairForward() {
+  rest();
+  cmd('L', 150);
+  CHECK(sideOff(LEFT_EN, LEFT_IN1, LEFT_IN2));
+  CHECK(board.level[RIGHT_IN1] == HIGH && board.level[RIGHT_IN2] == LOW);
+  for (int i = 0; i < 40; i++) {  // boost expiry at 150 ms, then held with resends
+    run(10);
+    CHECK(sideOff(LEFT_EN, LEFT_IN1, LEFT_IN2));
+    CHECK(right() == (i < 14 ? BOOST_PWM : 150));
+    if (i % 18 == 17) cmd('L', 150);
+  }
+  rest();
+  cmd('R', 150);
+  CHECK(sideOff(RIGHT_EN, RIGHT_IN1, RIGHT_IN2));
+  CHECK(board.level[LEFT_IN1] == HIGH && board.level[LEFT_IN2] == LOW);
+  run(BOOST_MS + 20);
+  CHECK(sideOff(RIGHT_EN, RIGHT_IN1, RIGHT_IN2) && left() == 150);
+  run(WATCHDOG_MS);  // the stop timer stops both and nothing re-enables a side
+  CHECK(stopped());
+  run(BOOST_MS * 2);
+  CHECK(stopped());
+}
+
 int main() {
   setup();
+  turnsDriveOnlyTheOppositePairForward();
   coldStartBoostsThenDropsToRequestedSpeed();
   repeatedSameDirectionNeverRestartsBoost();
   speedChangeWhileHoldingDoesNotBoost();
