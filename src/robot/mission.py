@@ -81,9 +81,9 @@ class Mission:
         for leg in self._legs:
             leg._settings = settings
 
-    def use_clock(self, clock):
+    def use_clock(self, clock, sleep=None):
         for leg in self._legs:
-            leg.use_clock(clock)
+            leg.use_clock(clock, sleep)
 
     def use_settings(self, settings):
         self._preset = check_settings(settings)
