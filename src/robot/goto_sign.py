@@ -84,9 +84,12 @@ class GoToSign:
         self._detector = detector
         self._settings = settings
         self._rotate = rotate
-        self._clock = clock  # the live loop's clock, which also stamps each frame's arrival
+        self._clock = clock  # run.py replaces it with the loop's clock, which stamps each frame
         self._preset = None
         self.reset()
+
+    def use_clock(self, clock):
+        self._clock = clock
 
     def use_settings(self, settings):
         self._preset = check_settings(settings)

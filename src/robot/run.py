@@ -178,6 +178,10 @@ class Tally:
 
 
 def make_controller(camera, drive, policy, log, clock, profile, on_command=None):
+    # A policy that times its own moves must read the loop's clock: a replay runs on the
+    # recording's clock, and a frame's arrival time is stamped by it.
+    if hasattr(policy, "use_clock"):
+        policy.use_clock(clock)
     return Controller(camera, drive, policy, log, clock, profile["speed"],
                       profile["stale_ms"] / 1000, profile["freeze_ms"] / 1000, on_command)
 
