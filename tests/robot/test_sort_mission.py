@@ -157,7 +157,9 @@ class Sorting(unittest.TestCase):
         naming = [d for d in after if d.reason.endswith("[naming]")]
         self.assertEqual(len(naming), 3, [d.reason for d in after])
         box = held(naming[0])
-        self.assertEqual(box["label"], "cup in scooper")
+        self.assertEqual(box["label"], "cup in scooper, naming: Tools 0.90")
+        # The item area lies on the scooper box: a box of its own there would hide one of the labels.
+        self.assertEqual([len(d.observed["boxes"]) for d in naming], [1, 1, 1])
         named = dict(box, label="Tools in scooper")
         # The third agreeing picture names it, and its page already shows the class.
         self.assertEqual([held(d) for d in naming], [box, box, named])
