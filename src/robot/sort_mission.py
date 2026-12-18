@@ -111,8 +111,6 @@ class SortingMission(Mission):
         self._naming_since = None
         self._gave_up = False
         self._last = None          # (frame seq, decision), so one picture counts once
-        if self._settings and len(self._legs) > 1:
-            self._legs[1]._settings = self._settings
 
     def __call__(self, frame):
         if self._leg == 0 and self._legs[0].finished and self._chosen is None:

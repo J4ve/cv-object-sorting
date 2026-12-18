@@ -109,8 +109,10 @@ class Sorting(unittest.TestCase):
         rig = Rig([("Boards", 0.4)], sorting={"identify_s": 2})
         after = rig.load() + rig.hold(Scene(marker_id=30).loaded, 2.0)
         self.assertTrue(after[-1].reason.startswith("item not named within 2 s"), after[-1].reason)
-        later = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Boards"]))
-        self.assertEqual(later.command, "S")
+        rig.namer.answers = [("Boards", 0.9)]   # sure only after the time is up: still no sign
+        later = rig.hold(Scene(marker_id=30).loaded, 1.0) + [rig.look(picture_with_sign(0.52, 0.15, 20))]
+        self.assertTrue(all(d.command == "S" and d.reason.startswith("item not named") for d in later),
+                        [d.reason for d in later])
         rig.mission.reset()
         rig.namer.answers = [("Boards", 0.9)]
         again = rig.load()
