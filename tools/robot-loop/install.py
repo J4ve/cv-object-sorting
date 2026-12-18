@@ -31,6 +31,7 @@ DEFAULT_ROBOT_ADDRESS = "10.131.59.242"
 DEFAULT_ROTATE = 90
 DEFAULT_RUNS_REMOTE = "https://github.com/J4ve/harveyrobot-runs.git"
 DEFAULT_RUNS_BRANCH = "main"
+CODE_VERSION_FILE = Path("tools") / "robot-loop" / "code-version.txt"
 
 
 def run(cmd: list, cwd=None) -> None:
@@ -48,11 +49,21 @@ def copy_loop(dest: Path) -> None:
         shutil.copy2(path, dest / "src" / "robot" / path.name)
 
 
-def code_version() -> str:
-    """The commit this copy of the loop is installed from, with a + when the working copy has edits."""
-    def git(*args):
-        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
-    return git("rev-parse", "--short", "HEAD") + ("+" if git("status", "--porcelain", "--", "src", "tools") else "")
+def code_version(root: Path = ROOT):
+    """The commit this copy of the loop is installed from, with a + when the working copy has edits.
+
+    A ZIP download has no .git: its commit comes from code-version.txt, which git stamps when it
+    makes the archive. None when neither names one. git is asked only inside a checkout, so a ZIP
+    unpacked under some other repository never reports that repository's commit."""
+    root = Path(root)
+    if (root / ".git").exists() and shutil.which("git"):
+        def git(*args):
+            return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        return git("rev-parse", "--short", "HEAD") + ("+" if git("status", "--porcelain", "--", "src", "tools") else "")
+    stamped = root / CODE_VERSION_FILE
+    text = stamped.read_text(encoding="utf-8").strip() if stamped.exists() else ""
+    return text if text and not text.startswith("$Format") else None
 
 
 def write_profile(dest: Path, camera_url: str, robot_address: str, rotate: int, force: bool,
@@ -132,11 +143,17 @@ def main(argv=None) -> int:
              "print('Five-class model runs:', ', '.join(c.classes), 'from', item_class.MODEL_DIR)")
     run([py, "-c", check], cwd=dest)
 
+    code = code_version() if args.code_version else None
+    if args.code_version and not code:
+        print("No code version: this copy has no git history and no stamped code-version.txt")
     write_profile(dest, args.camera_url, args.robot_address, args.rotate, args.force_profile,
-                  args.firmware, code_version() if args.code_version else None)
+                  args.firmware, code)
     write_runs_settings(dest, args.runs_remote, args.runs_branch, args.force_profile)
     if args.launchers:
         write_launchers(dest, args.launchers.resolve())
+    if not shutil.which("git"):
+        print(f"Git is not installed: each run's log and pictures stay in {dest / 'src' / 'robot' / 'logs'}. "
+              "To copy them off after each run, install Git for Windows (https://git-scm.com/download/win).")
     print("Done. Watch runs with no robot connection. Live can move the wheels.")
     return 0
 

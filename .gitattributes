@@ -1,0 +1,7 @@
+# cmd.exe can miss a goto label in a batch file with LF line endings. git applies this on checkout
+# and in ZIP downloads of the repository, which tools/laptop-setup installs from.
+*.cmd text eol=crlf
+
+# A ZIP download has no git history. git writes the commit's short id into this file when it
+# makes the archive, so a laptop installed from a ZIP still logs which code it runs.
+tools/robot-loop/code-version.txt export-subst
