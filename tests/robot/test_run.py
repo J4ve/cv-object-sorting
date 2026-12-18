@@ -120,7 +120,8 @@ class Live(unittest.TestCase):
             self.camera.mode = "play"
             wait_for(lambda: '"fault_cleared"' in self.stream.getvalue())
             time.sleep(0.5)
-            seen["while_disarmed"] = self.robot.paths()[seen["at_drop"]:]
+            # GET /health only reads the robot's status line; any other request would act.
+            seen["while_disarmed"] = [path for path in self.robot.paths()[seen["at_drop"]:] if path != "/health"]
             yield "arm"
             wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths()[seen["at_drop"]:])
 
@@ -134,6 +135,27 @@ class Live(unittest.TestCase):
         arms = [line["n"] for line in events if line["event"] == "arm"]
         self.assertEqual(len(arms), 2)
         self.assertGreater(arms[1], cleared[0]["n"])
+
+    def test_a_robot_that_restarts_mid_run_is_logged_as_restarted(self):
+        # Test 5 of the demo test plan: a silent robot that restarted (a brown-out resets the ESP32)
+        # must read apart from one that only lost the network. Its /health lines, at two uptimes.
+        self.robot.health = "mode=client ip=10.131.59.242 joined=yes rssi=-46 uptime=4896s"
+
+        def commands():
+            wait_for(lambda: '"camera_up"' in self.stream.getvalue())
+            yield "arm"
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+            self.robot.health = "mode=client ip=10.131.59.242 joined=yes rssi=-51 uptime=3s"
+            self.robot.mode = "hang"
+            wait_for(lambda: '"reply_missed"' in self.stream.getvalue())
+            self.robot.mode = "ok"
+            wait_for(lambda: '"why": "reply_back"' in self.stream.getvalue())
+
+        lines = self.run_live(forward, commands())
+        status = [line for line in lines if line["event"] == "robot_status"]
+        self.assertEqual([(line["why"], line["uptime_s"]) for line in status],
+                         [("start", 4896), ("reply_back", 3), ("end", 3)])
+        self.assertIs(status[1]["restarted"], True)
 
     def test_the_policys_own_time_does_not_add_to_the_gap_between_commands(self):
         def slow(frame):

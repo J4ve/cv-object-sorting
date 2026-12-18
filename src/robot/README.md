@@ -74,6 +74,16 @@ console asks for an outcome (pass, fail or aborted) and a note; Enter skips each
 logs both with the counts of arms, operator stops, faults by reason, whether the policy reported
 `arrived`, and frames recorded.
 
+A run that talks to the robot (`live`, or `watch --beep`) also logs `robot_status` lines from the
+robot's `GET /health`: its uptime, Wi-Fi signal and how long the reply took, at the start and end of
+the run, after each fault, and when the robot answers again after missed replies. After a fault or
+missed replies it asks every 2 s, up to 30 times, until the robot answers. Each reading after the
+first carries `expected_uptime_s` (the last uptime plus the time since) and `restarted`, true when
+the uptime is more than 5 s short of it. The uptime keeps counting through a Wi-Fi gap and starts
+again from 0 when the ESP32 restarts, as a brown-out from the motors would, so the line after
+a silent stretch tells which one it was. `GET /health` only reads the status line; a read after
+missed replies can come while the loop is sending commands.
+
 ## Live run
 
 <mark>A live run can move the motors.</mark> Keep a hand on the motor battery switch. A press on the

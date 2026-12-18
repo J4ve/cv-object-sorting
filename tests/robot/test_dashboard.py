@@ -296,7 +296,9 @@ class Loop(unittest.TestCase):
         self.assertIn("/cmd?d=S&s=0", self.robot.paths()[count:])
         time.sleep(0.4)
         self.assertEqual(self.state()["state"], "disarmed")
-        self.assertTrue(all(path.startswith("/cmd?") for path in self.robot.paths()), self.robot.paths())
+        # GET /health only reads the status line for the run's uptime; any other request would act.
+        self.assertTrue(all(path.startswith("/cmd?") or path == "/health" for path in self.robot.paths()),
+                        self.robot.paths())
 
 
 class RobotLink(unittest.TestCase):
