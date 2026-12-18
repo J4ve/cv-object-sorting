@@ -20,13 +20,16 @@ const int LEFT_IN2  = 27;  // Purple - IN4
 
 const int RIGHT_EN  = 32;  // Orange - ENA
 const int RIGHT_IN1 = 33;  // Yellow - IN1
-const int RIGHT_IN2 = 25;  // Green  - IN2
+const int RIGHT_IN2 = 25;  // Maroon - IN2
 
 // Status LED Pins (Right Side of ESP32)
 const int LED_GREEN  = 18; // Ready / Wi-Fi connected
 const int LED_YELLOW = 19; // Driving
 const int LED_RED    = 21; // Stopped / Watchdog alert
 const int LED_BLUE   = 22; // Toggleable Mode / Sorting indicator
+
+// 2-pin buzzer on D23, through a 220 ohm resistor (see the wiring guide).
+const int BUZZER_PIN = 23;
 
 WebServer server(80);
 unsigned long lastCmdTime = 0;
@@ -36,6 +39,15 @@ bool isMoving = false;
 StartBoost boost;
 bool watchdogTripped = false;
 bool blueLedOn = false;
+
+// A beep is a tone for passive buzzers, then a steady HIGH for active ones, so one
+// button works with either kind. Stepped by updateBuzzer() so the loop never blocks.
+const unsigned int  BEEP_TONE_HZ = 2200;
+const unsigned long BEEP_TONE_MS = 180;
+const unsigned long BEEP_GAP_MS  = 70;
+const unsigned long BEEP_HIGH_MS = 180;
+int buzzerStage = 0;  // 0 idle, 1 tone, 2 gap, 3 steady HIGH
+unsigned long buzzerTimer = 0;
 
 // Saved on the board over USB serial or the hotspot's /wifi page, never in source.
 Preferences prefs;
@@ -76,8 +88,11 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   button { height: 64px; font-size: 18px; font-weight: bold; border: none; border-radius: 10px; background: #3a3a3a; color: #fff; cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   button:active { background: #1e88e5; }
   .stop { background: #c62828; }
-  .blue-btn { width: 80%; height: 46px; font-size: 15px; margin-top: 6px; background: #263238; border: 2px solid #1e88e5; }
+  .blue-btn, .beep-btn { width: 82%; height: 46px; font-size: 15px; margin-top: 8px; }
+  .blue-btn { background: #263238; border: 2px solid #1e88e5; }
   .blue-btn.on { background: #1565c0; }
+  .beep-btn { background: #3e2723; border: 2px solid #ff9800; }
+  .beep-btn.active { background: #ef6c00; }
   input[type=range] { width: 80%; }
   .hint { font-size: 12px; color: #aaa; margin-top: 12px; line-height: 1.5; }
 </style>
@@ -97,20 +112,22 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     <div></div><button onpointerdown="btn='B'" onpointerup="btn='S'" onpointerleave="btn='S'">REV</button><div></div>
   </div>
   <button id="blueBtn" class="blue-btn" onclick="toggleBlue()">BLUE LED (MODE): OFF</button>
+  <button id="beepBtn" class="beep-btn" onclick="testBuzzer()">BUZZER TEST (HORN)</button>
   <div class="hint">
-    Gamepad: Left stick or D-pad to drive | Button 1 toggles Blue LED.<br>
-    Keyboard: W/A/S/D or Arrows | Space = Stop | T = Blue LED.
+    Gamepad: Left stick or D-pad to drive | Button 1 = Blue LED | Button 2 = Buzzer.<br>
+    Keyboard: W/A/S/D or Arrows | Space = Stop | T = Blue LED | H = Buzzer.
   </div>
 </div>
 <script>
 let btn = 'S', keyDir = 'S', lastDir = 'S', lastSent = 0, busy = false;
-let prevGpBlue = false;
+let prevGpBlue = false, prevGpBeep = false;
 const keys = { ArrowUp:'F', KeyW:'F', ArrowDown:'B', KeyS:'B', ArrowLeft:'L', KeyA:'L', ArrowRight:'R', KeyD:'R' };
 
 window.addEventListener('keydown', e => {
   if (keys[e.code]) { keyDir = keys[e.code]; e.preventDefault(); }
   else if (e.code === 'Space') { btn = 'S'; keyDir = 'S'; sendCmd('S', true); e.preventDefault(); }
   else if (e.code === 'KeyT' && !e.repeat) { toggleBlue(); }
+  else if (e.code === 'KeyH' && !e.repeat) { testBuzzer(); }
 });
 window.addEventListener('keyup', e => { if (keys[e.code] === keyDir) keyDir = 'S'; });
 window.addEventListener('blur', () => { btn = 'S'; keyDir = 'S'; sendCmd('S', true); });
@@ -125,6 +142,14 @@ function toggleBlue() {
       el.classList.toggle('on', isOn);
     })
     .catch(() => {});
+}
+
+function testBuzzer() {
+  const el = document.getElementById('beepBtn');
+  el.classList.add('active');
+  fetch('/beep')
+    .catch(() => {})
+    .finally(() => { setTimeout(() => el.classList.remove('active'), 450); });
 }
 
 function sendCmd(dir, force) {
@@ -161,6 +186,7 @@ function readGamepad() {
   if (!gp) {
     statusEl.textContent = 'No gamepad active yet - plug in USB & press any button (1-4 or START).';
     prevGpBlue = false;
+    prevGpBeep = false;
     return 'S';
   }
 
@@ -173,6 +199,11 @@ function readGamepad() {
   const bluePressed = !!(b[0] && b[0].pressed);
   if (bluePressed && !prevGpBlue) toggleBlue();
   prevGpBlue = bluePressed;
+
+  // Sound the buzzer on Button 2 (index 1) press
+  const beepPressed = !!(b[1] && b[1].pressed);
+  if (beepPressed && !prevGpBeep) testBuzzer();
+  prevGpBeep = beepPressed;
 
   if (y < -0.45 || (b[12] && b[12].pressed)) return 'F';
   if (y >  0.45 || (b[13] && b[13].pressed)) return 'B';
@@ -193,15 +224,41 @@ requestAnimationFrame(loop);
 </html>
 )rawliteral";
 
+void startBuzzerTest() {
+  buzzerStage = 1;
+  buzzerTimer = millis();
+  tone(BUZZER_PIN, BEEP_TONE_HZ);
+}
+
+void updateBuzzer() {
+  if (buzzerStage == 0) return;
+  unsigned long elapsed = millis() - buzzerTimer;
+  if (buzzerStage == 1 && elapsed >= BEEP_TONE_MS) {
+    noTone(BUZZER_PIN);
+    // noTone() leaves the pin to the LEDC peripheral; take it back as a plain output.
+    pinMode(BUZZER_PIN, OUTPUT);
+    digitalWrite(BUZZER_PIN, LOW);
+    buzzerStage = 2;
+    buzzerTimer = millis();
+  } else if (buzzerStage == 2 && elapsed >= BEEP_GAP_MS) {
+    digitalWrite(BUZZER_PIN, HIGH);
+    buzzerStage = 3;
+    buzzerTimer = millis();
+  } else if (buzzerStage == 3 && elapsed >= BEEP_HIGH_MS) {
+    digitalWrite(BUZZER_PIN, LOW);
+    buzzerStage = 0;
+  }
+}
+
 void ledStartupSweep() {
   const int leds[4] = { LED_GREEN, LED_YELLOW, LED_RED, LED_BLUE };
   for (int i = 0; i < 4; i++) {
     digitalWrite(leds[i], HIGH);
-    delay(220);
+    delay(200);
     digitalWrite(leds[i], LOW);
   }
   for (int i = 0; i < 4; i++) digitalWrite(leds[i], HIGH);
-  delay(350);
+  delay(300);
   for (int i = 0; i < 4; i++) digitalWrite(leds[i], LOW);
 }
 
@@ -431,6 +488,9 @@ void setup() {
   pinMode(LED_RED, OUTPUT);
   pinMode(LED_BLUE, OUTPUT);
 
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+
   ledStartupSweep();
 
   loadSettings();
@@ -452,6 +512,12 @@ void setup() {
     blueLedOn = !blueLedOn;
     digitalWrite(LED_BLUE, blueLedOn ? HIGH : LOW);
     server.send(200, "text/plain", blueLedOn ? "ON" : "OFF");
+  });
+
+  // Not a drive command: it leaves the watchdog and the motors alone.
+  server.on("/beep", []() {
+    startBuzzerTest();
+    server.send(200, "text/plain", "OK");
   });
 
   // Only on the robot's own hotspot, where a device already knows its password.
@@ -516,4 +582,5 @@ void loop() {
   if (millis() - lastStatusMs >= STATUS_MS) printStatus();
 
   updateStatusLEDs();
+  updateBuzzer();
 }

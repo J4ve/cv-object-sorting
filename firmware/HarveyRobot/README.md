@@ -3,7 +3,7 @@
 Wi-Fi web controller for the robot's 4WD motor driver. It belongs to the robot work
 planned for the Final project and is not part of the Midterm deliverable.
 
-- `HarveyRobot.ino` serves the control page, `/cmd` with a 600 ms watchdog, `/blue`, `/health` and, on the hotspot only, the `/wifi` setup page.
+- `HarveyRobot.ino` serves the control page, `/cmd` with a 600 ms watchdog, `/blue`, `/beep`, `/health` and, on the hotspot only, the `/wifi` setup page.
 - `StartBoost.h` drives full power for `BOOST_MS` when a motor starts from rest or changes
   direction, then the requested speed. The values are untested on the robot.
 - `RobotNet.h` reads USB serial lines and checks the values to be saved.
@@ -21,6 +21,14 @@ Joining a saved network was used on the robot with a phone hotspot, set over USB
 - If the saved network drops after joining, the robot keeps retrying it and does not start the
   hotspot. The watchdog stops the motors, and only a new command moves them again.
 - The green LED is solid while joined (or while a device is on the hotspot) and blinks otherwise.
+
+## Buzzer
+
+A 2-pin buzzer on GPIO23 (D23) with a 220 ohm resistor in series, wired as in the wiring guide.
+`GET /beep` sounds it without stopping the loop: a 2200 Hz tone for 180 ms, 70 ms of silence,
+then the pin held HIGH for 180 ms, so a passive and an active buzzer both sound. It is not a drive
+command and leaves the motors and the 600 ms watchdog alone. The page's BUZZER TEST (HORN)
+button, the H key and gamepad Button 2 call it. Untested on the robot.
 
 ## Change the network from a phone
 
@@ -78,7 +86,7 @@ drive command: it leaves the watchdog and the motors alone.
 <table>
   <tr><th>Part</th><th>Must have</th></tr>
   <tr><td>Network to join</td><td>2.4 GHz (the ESP32 has no 5 GHz radio), WPA2-Personal with a password and no sign-in page, gives out addresses, lets its devices reach each other, stays on without Internet, and has room for the robot, the computer and the camera. WPA3-only networks are untested.</td></tr>
-  <tr><td>Robot board</td><td>A classic ESP32 that builds with core 4.0.0 as "ESP32 Dev Module" (<code>esp32:esp32:esp32</code>), wired to pins 13, 26, 27, 32, 33 and 25 for the motors and 18, 19, 21 and 22 for the LEDs. ESP32-S2, S3, C3 and C6 need another build target and a pin check.</td></tr>
+  <tr><td>Robot board</td><td>A classic ESP32 that builds with core 4.0.0 as "ESP32 Dev Module" (<code>esp32:esp32:esp32</code>), wired to pins 13, 26, 27, 32, 33 and 25 for the motors 18, 19, 21 and 22 for the LEDs and 23 for the buzzer. ESP32-S2, S3, C3 and C6 need another build target and a pin check.</td></tr>
 </table>
 
 Host tests (need only a C++17 compiler, no robot): `sh tests/firmware/run.sh`.
