@@ -14,8 +14,8 @@ of still photos and against local stand-ins only. There is no sorting behavior y
   <tr><td><code>drive.py</code></td><td>The <code>/cmd</code> adapter for the ESP32, and a no-motion output that only records</td></tr>
   <tr><td><code>events.py</code></td><td>The timestamped decision and event log</td></tr>
   <tr><td><code>run.py</code></td><td>The <code>replay</code>, <code>live</code> and <code>watch</code> commands</td></tr>
-  <tr><td><code>dashboard.py</code></td><td>The page on this computer that shows the loop's camera, boxes, move and state, with a Stop button</td></tr>
-  <tr><td><code>phones.py</code></td><td>The page's Swap a phone actions: find, check and save the robot's and the camera phone's addresses</td></tr>
+  <tr><td><code>dashboard.py</code></td><td>The page on this computer that shows the loop's camera, boxes, move and state, with a Stop button, and the main dashboard that links to every page</td></tr>
+  <tr><td><code>phones.py</code></td><td>The page's Swap a phone actions: find, check and save the robot's and the camera phone's addresses; and the main dashboard's device form</td></tr>
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>goto_sign.py</code></td><td>The go-to-sign policy: finds one printed station sign by its ArUco marker and approaches it in short steps, judging each step from a picture taken after the robot stopped</td></tr>
@@ -100,8 +100,9 @@ is back, the fault clears to disarmed and the console prints `fault_cleared`; ty
 
 ## Dashboard and watch
 
-`live` and `watch` print `Page: http://127.0.0.1:8765/` and serve it on this computer only. The
-page draws the loop's own camera connection (the phone app serves one viewer at a time, so
+`live` and `watch` print `Page: http://127.0.0.1:8765/` and `Main dashboard:
+http://harvs.localhost:8765/`, and serve both on this computer only. The page (the live view, also
+at `/live`) draws the loop's own camera connection (the phone app serves one viewer at a time, so
 no second connection is opened), so it needs no second viewer.
 
 ```bash
@@ -116,7 +117,11 @@ once a fresh picture is back, arms itself again, unless `stop` was typed.
 The page shows the newest frame turned by `rotate` (degrees clockwise, 0, 90, 180 or 270;
 default 90), the policy's boxes with label and confidence, the move with its reason and speed, the
 state (and the fault reason), frames per second, the frame's age now and at the decision, the
-policy time per frame, and the robot's reply time. It redraws at most 10 times a second in its own
+policy time per frame, and the robot's reply time. Beside them it lists the policy's other
+`observed` values as readings, and the latest decisions (newest first, a run of identical ones as
+one, each with how long it lasted, and a strip of the last 30 s) with the loop's arm, stop, fault
+and camera events between them. On a wide window the picture, the controls and these lists sit side
+by side; on a narrow or tall one they stack. It redraws at most 10 times a second in its own
 thread, so it never delays a control step. Its Stop button stops the robot. There is no arm button:
 arm stays typed in the console. It sends the robot nothing but that stop, and no LED request,
 apart from the `GET /health` of the Swap a phone page below.
@@ -132,6 +137,24 @@ right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the pict
   <tr><td><code>rotate</code></td><td>Degrees clockwise the page turns the frame (default 90)</td></tr>
   <tr><td><code>dashboard_port</code></td><td>Port of the page on 127.0.0.1 (default 8765, 0 picks a free one)</td></tr>
 </table>
+
+### Main dashboard
+
+`http://harvs.localhost:8765/` (also `/hub` at any address the page answers) links to every page:
+the live view, Swap a phone, the newest frame, the robot's own drive page and Wi-Fi setup page, and
+the other tools on this laptop (training photos on 8767, sorting dashboard on 8766, container
+tracking test on 8768, and the station signs and tools marker PDFs on 8769), each with whether it
+answers now. Chromium-based browsers, Brave and Chrome among them, send every name under
+`.localhost` to this computer by themselves, so the name needs no hosts file and no administrator.
+`http://127.0.0.1:8765/` stays the live view.
+
+Its device form saves the camera's address and DroidCam port, the robot's address and HTTP port,
+and the clockwise rotation (`camera_url`, `robot_address`, `robot_port`, `rotate`) together into the
+profile file the loop started with, or nothing if one of them is wrong. It contacts neither the
+camera nor the robot. The running loop keeps what it started with: restart it to use them.
+
+Each page has a tab icon of its own: a green lens for the live view, an amber phone for Swap a phone
+and a blue grid for the main dashboard.
 
 ### Swap a phone
 

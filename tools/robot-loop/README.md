@@ -36,7 +36,8 @@ uncommitted edits); both go to every run's log, and a reinstall that keeps the p
   <tr><td><code>HarveyRobot-live.cmd</code></td><td>Prints the motor warning, waits for a key, then runs <code>live</code>. Nothing moves until you type <code>arm</code>.</td><td>Yes.</td></tr>
 </table>
 
-The page is at `http://127.0.0.1:8765/` while either runs. Its Swap a phone link walks through
+The page is at `http://127.0.0.1:8765/` while either runs, and the main dashboard, which links to
+every page and tool, at `http://harvs.localhost:8765/` (in Brave or Chrome). Its Swap a phone link walks through
 replacing the hotspot phone or the camera phone and saves their new addresses to
 `src/robot/profile.json` for the next start. Type `stop`, or press Enter, in the console
 to stop. Each launcher first asks for a test id (letters, digits, `-`, `_`, `.`; Enter skips), and after `quit` the
