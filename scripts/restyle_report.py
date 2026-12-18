@@ -80,8 +80,8 @@ FIGURE_SIZES = {
     12: (5.2, 2.3),    # misclassified test images
     13: (5.7, 2.3),   # the test-set matrix, repeated in Appendix B
     14: (3.8, 3.2),   # the TrashNet matrix, repeated in Appendix C
-    15: (4.6, 2.4),   # presenter view of the demonstration program
-    16: (5.2, 2.1),   # the Uncertain result
+    15: (5.0, 2.65),  # presenter view of the demonstration program
+    16: (5.6, 2.3),   # the Uncertain result
     17: (6.0, 3.5),   # the architecture diagram, repeated in Appendix E
 }
 DEFAULT_FIGURE_SIZE = (6.5, 7.1)
@@ -586,7 +586,7 @@ def restyle(in_path: Path, out_path: Path) -> None:
 
     new_captions = [
         (hardware_tbl,
-         "Table 2. Hardware used by the Computer Vision prototype.",
+         "Table 2. Hardware of the Computer Vision prototype and of Harvs Rover.",
          "The prototype runs on ordinary equipment. One laptop or PC does the "
          "preprocessing and inference for every connected camera, and the phones listed "
          "as remote camera clients only capture and send pictures."),
@@ -938,6 +938,206 @@ def restyle(in_path: Path, out_path: Path) -> None:
                     rpr.remove(node)
                 rpr.append(el(tag, val="0"))
 
+    # -- 14b. Harvs Rover: the robot as the group is building it -----------
+    # The report stays a Midterm report: the RealWaste classifier and every
+    # number measured on it are the Midterm work and are not touched here. These
+    # edits bring the parts that describe the robot (1.1, 1.4, 1.5, 2.3, 9.2) in
+    # line with the robot the group is building for the Final, which the group
+    # calls Harvs Rover. Each robot claim traces to the firmware or robot loop in
+    # this repository, the manifest in dataset/five-classes/, or the run logs of
+    # the robot's floor trial and motors-off trial; anything not yet run on the
+    # robot is worded as planned or untried.
+    def labeled_clone(template, label, text):
+        """The template's first run must be its bold label and its second the text;
+        any later runs are dropped."""
+        new = copy.deepcopy(template._p)
+        runs = new.findall(qn("w:r"))
+        for run in runs[2:]:
+            new.remove(run)
+        for run, value in ((runs[0], label), (runs[1], " " + text)):
+            nodes = run.findall(qn("w:t"))
+            for extra in nodes[1:]:
+                run.remove(extra)
+            nodes[0].text = value
+            nodes[0].set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        return Paragraph(new, doc)
+
+    def rewrite(prefix, parts):
+        p = find_paragraph(all_paragraphs(), lambda t, pre=prefix: t.strip().startswith(pre))
+        if p is None:
+            raise SystemExit(f"Section text not found: {prefix!r}")
+        set_text(p, parts)
+        set_run_props(p, size=BODY_SIZE)
+        return p
+
+    rewrite("This project develops the computer vision component", [(
+        "This project develops the computer vision component of Harvs Rover, the group's "
+        "camera-guided 4WD robot for the Object Sorting specialization. For the Midterm, "
+        "the system asks one question: can it see and recognize objects in front of the "
+        "camera? Given an image or a live camera frame of a waste item, the system must "
+        "identify which type of material it is and show that result visibly on screen. "
+        "The robot is not required to move at this stage. For the Final, the group is "
+        "building Harvs Rover to sort electronic items into five proposed categories "
+        "(Boards, Power, Tools, Devices and Cables): it selects one item, drives up to it, "
+        "sounds a buzzer so that a person can place the item in its front scoop, and then "
+        "drives to the container for that category. Sections 1.4, 2.3 and 9.2 describe "
+        "the robot work as it stands; the rest of this report covers the Midterm vision "
+        "work.", False, False)])
+
+    rewrite("The current project progress covers the Computer Vision stage", [(
+        "The current project progress covers the Computer Vision stage of Object Sorting "
+        "for the Midterm. Robot motion and sorting mechanics belong to the Final project; "
+        "the robot work done so far is summarized at the end of this section.",
+        False, False)])
+
+    specialization = find_paragraph(
+        all_paragraphs(), lambda t: t.startswith("The group's assigned specialization is"))
+    old_close = ("The recognition result will be used for decision logic and motor control "
+                 "to move and sort objects autonomously.")
+    text = paragraph_text(specialization)
+    if old_close not in text:
+        raise SystemExit("Section 1.5 no longer ends with the expected sentence")
+    head, bold_part, tail = text.partition("Object Sorting")
+    tail = tail.replace(old_close, (
+        "In the Final project, the recognition result will feed the decision logic and "
+        "motor control of Harvs Rover so that it moves and sorts objects autonomously."))
+    set_text(specialization, [(head, False, False), (bold_part, True, False),
+                              (tail.rstrip(), False, False)])
+    set_run_props(specialization, size=BODY_SIZE)
+
+    # 1.4 ends with the robot's state: a lead-in like "Relevant limitations."
+    # and bullets with a bold label, like the scope bullets above them.
+    scope_bullet = find_paragraph(all_paragraphs(),
+                                  lambda t: t.strip().startswith("Classes/categories."))
+    limits_lead = find_paragraph(all_paragraphs(),
+                                 lambda t: t.strip() == "Relevant limitations.")
+    last_limit = find_paragraph(all_paragraphs(),
+                                lambda t: t.strip().startswith("Visually similar classes"))
+    robot_lead = Paragraph(copy.deepcopy(limits_lead._p), doc)
+    set_text(robot_lead, [("Robot work for the Final project (in progress).", False, False)])
+    set_run_props(robot_lead, size=BODY_SIZE)
+    robot_state = [
+        ("Planned run.",
+         "Items from the five categories lie on the floor, and each container has a "
+         "printed sign with its category name and a square marker. The robot turns in "
+         "place to scan, selects one item and drives up to it in short steps; the buzzer "
+         "sounds when it is close, and a person places the item in the front scoop. The "
+         "laptop identifies the item's category, the robot drives to the matching sign, "
+         "and the buzzer sounds about once a second until a person takes the item out of "
+         "the scoop. Then the search starts again."),
+        ("Built.",
+         "Harvs Rover's ESP32 controller receives drive and buzzer requests from the laptop "
+         "over Wi-Fi and drives the left and right wheel pairs through an L298N motor "
+         "driver. It stops the motors by itself when no drive command arrives for 0.6 s. "
+         "The buzzer sounds on request from the laptop or from a button on the robot's own "
+         "control page. A drive button held on that page takes over the wheels from the "
+         "laptop, whose commands take effect again 1 s after the button is released; this "
+         "takeover has so far been tried only in a simulation on a PC."),
+        ("Laptop software.",
+         "A control loop on the laptop reads the newest frame of the phone's video stream, "
+         "decides one move per frame and sends it to the robot, logging each decision so "
+         "that a run can be replayed. It also holds a Figure-8 line-following rule for "
+         "Test 1, which has not yet been tried on the course track."),
+        ("Tried so far.",
+         "In a floor trial, the laptop steered the robot toward a printed Boards sign "
+         "in 11 short turn and forward steps and stopped it when the sign filled 0.36 of "
+         "the camera picture's width. In a separate trial with the motors off, the laptop "
+         "sounded the buzzer about once a second at the sign until the camera judged the "
+         "item taken out of the scoop."),
+        ("Images gathered.",
+         "So far the group has gathered 5,343 openly licensed images: Boards 1,226, Power "
+         "1,482, Tools 33, Devices 2,359 and Cables 243. Of these, 5,057 come from the "
+         "E-Tadweer Image Dataset (Sayed et al., 2026), mapped from its Battery (Power), "
+         "PCB (Boards), Mobile and Mouse (Devices) and Cable (Cables) folders, and 286 "
+         "from Wikimedia Commons and Open Images (Kuznetsova et al., 2020), each credited "
+         "in the project repository. The E-Tadweer labels come from its folder names and "
+         "the Commons labels from search terms, neither checked by hand; the images have no "
+         "bounding boxes, and Tools is below the 100-image minimum."),
+        ("Not yet done.",
+         "The full sequence has not been run from start to finish, and no detector has been "
+         "trained, so the trials find a container by the square marker printed on its sign "
+         "(an ArUco marker, a black and white pattern that encodes a number; Garrido-Jurado "
+         "et al., 2014). The stopping distance and the scoop's place in the camera picture "
+         "are estimates, not yet measured on the robot."),
+    ]
+    insert_after(last_limit._p, robot_lead,
+                 *[labeled_clone(scope_bullet, label, text) for label, text in robot_state])
+
+    rewrite("Listed below are the proposed hardware components", [(
+        "Listed below are the hardware components of the prototype and of Harvs Rover "
+        "(last two rows).", False, False)])
+
+    robot_hardware = [
+        ("Robot (Final project)",
+         "ESP32 board; L298N motor driver; 4WD chassis with a front scoop; buzzer on "
+         "GPIO23; motor battery with a switch",
+         "Drives the wheels on the laptop's Wi-Fi commands; the buzzer signals a person"),
+        ("Robot camera (Final project)",
+         "Smartphone facing forward over the front scoop",
+         "Streams video over Wi-Fi to the laptop"),
+    ]
+    template_row = hardware_tbl.findall(qn("w:tr"))[-1]
+    anchor_row = template_row
+    for values in robot_hardware:
+        row = copy.deepcopy(template_row)
+        for tc, value in zip(row.findall(qn("w:tc")), values):
+            paragraphs_in_cell = tc.findall(qn("w:p"))
+            for extra in paragraphs_in_cell[1:]:
+                tc.remove(extra)
+            cell_p = Paragraph(paragraphs_in_cell[0], doc)
+            set_text(cell_p, [(value, False, False)])
+            set_run_props(cell_p, size=TABLE_SIZE)
+        anchor_row.addnext(row)
+        anchor_row = row
+
+    # 9.2: the updated plan replaces the old one in the label-and-text form of
+    # the recommendations above it; the run itself is described in 1.4.
+    plan = find_paragraph(all_paragraphs(),
+                          lambda t: t.strip().startswith("Planned for the Final project"))
+    recommendations = [
+        ("Planned for the Final project: complete Harvs Rover.",
+         "Review the labels of the five-category images, draw bounding boxes, add Tools "
+         "images and train a detector on them; then run the sorting sequence of Section "
+         "1.4 from start to finish, measure its stopping distance on the robot, and "
+         "evaluate it in Test 1 (Figure-8 line tracking) and Test 2 (Object Sorting)."),
+    ]
+    insert_after(plan._p, *[labeled_clone(plan, label, text)
+                            for label, text in recommendations])
+    plan._p.getparent().remove(plan._p)
+
+    # The sources the robot text in 1.4 cites, each after the entry it follows
+    # alphabetically; step 16 gives them the hanging indent and the clickable DOI.
+    new_references = [
+        ("Fumera, G.", [
+            ("Garrido-Jurado, S., Muñoz-Salinas, R., Madrid-Cuevas, F. J., & "
+             "Marín-Jiménez, M. J. (2014). Automatic generation and detection of "
+             "highly reliable fiducial markers under occlusion. ", False, False),
+            ("Pattern Recognition, 47", False, True),
+            ("(6), 2280–2292. https://doi.org/10.1016/j.patcog.2014.01.005",
+             False, False),
+        ]),
+        ("Kull, M.", [
+            ("Kuznetsova, A., Rom, H., Alldrin, N., Uijlings, J., Krasin, I., Pont-Tuset, J., "
+             "Kamali, S., Popov, S., Malloci, M., Kolesnikov, A., Duerig, T., & Ferrari, V. "
+             "(2020). The Open Images Dataset V4. ", False, False),
+            ("International Journal of Computer Vision, 128", False, True),
+            ("(7), 1956–1981. https://doi.org/10.1007/s11263-020-01316-z", False, False),
+        ]),
+        ("Sandler, M.", [
+            ("Sayed, A., Hossen, M. M., Jano, T., Hamila, R., Bensaali, F., Touati, F., & "
+             "Varlamis, I. (2026). ", False, False),
+            ("E-Tadweer Image Dataset (ETID)", False, True),
+            (" (Version 1) [Data set]. Mendeley Data. "
+             "https://doi.org/10.17632/bndsgcspbx.1", False, False),
+        ]),
+    ]
+    for before_prefix, parts in new_references:
+        before_ref = find_paragraph(all_paragraphs(),
+                                    lambda t, pre=before_prefix: t.startswith(pre))
+        ref = make_paragraph(doc, parts)
+        set_run_props(ref, size=BODY_SIZE)
+        before_ref._p.addnext(ref._p)
+
     # -- 15. clickable URLs ------------------------------------------------
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
 
@@ -1160,8 +1360,8 @@ def restyle(in_path: Path, out_path: Path) -> None:
         emit(p._p)
         return p
 
-    def appendix_body(text):
-        p = body(doc, [text])
+    def appendix_body(text, keep_next=False):
+        p = body(doc, [text], keep_next=keep_next)
         set_run_props(p, size=BODY_SIZE)
         emit(p._p)
         return p
@@ -1209,7 +1409,9 @@ def restyle(in_path: Path, out_path: Path) -> None:
         appendix_body(
             "Section 4.5 explains why the classifier is allowed to answer “Uncertain” "
             "instead of forcing a label, and Section 4.6 applies one threshold per predicted "
-            "class. The two tables below are the validation evidence behind those numbers."
+            "class. The two tables below are the validation evidence behind those numbers.",
+            # it introduces the tables below, so it moves to their page with them
+            keep_next=True,
         )
         rows = [["Threshold", "Coverage", "Accuracy on covered predictions",
                  "Wrong predictions caught"]]
