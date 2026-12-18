@@ -11,7 +11,9 @@ pressed: to a typed camera address, or to the robot's GET /health.
 
 Boxes come from the policy's `observed` dict: `observed["boxes"]` is a list of
 {"label": text, "confidence": 0 to 1, "box": [left, top, right, bottom]}, with the box
-in fractions (0 to 1) of the picture as shown here, after `rotate` is applied.
+in fractions (0 to 1) of the picture as shown here, after `rotate` is applied. A box with
+"kind": "held" is an item the robot carries in its scooper, drawn orange and labeled
+without a confidence.
 """
 import base64
 import io
@@ -58,8 +60,11 @@ def clean_boxes(observed):
     for item in (observed or {}).get("boxes", []) if isinstance(observed, dict) else []:
         try:
             left, top, right, bottom = (min(1.0, max(0.0, float(v))) for v in item["box"])
-            boxes.append({"label": str(item["label"])[:40], "confidence": round(float(item["confidence"]), 3),
-                          "box": [left, top, right, bottom]})
+            box = {"label": str(item["label"])[:40], "confidence": round(float(item["confidence"]), 3),
+                   "box": [left, top, right, bottom]}
+            if item.get("kind") == "held":
+                box["kind"] = "held"
+            boxes.append(box)
         except (TypeError, ValueError, KeyError):
             continue
         if len(boxes) == MAX_BOXES:
@@ -259,6 +264,8 @@ body{margin:0;font:14px system-ui,sans-serif;background:#14161a;color:#e8e8e8;di
 .box{position:absolute;border:2px solid #4ade80;box-sizing:border-box}
 .box.old{border-style:dashed;opacity:.6}
 .box span{position:absolute;left:0;top:0;background:#4ade80;color:#000;font:12px/1.3 monospace;padding:0 3px;white-space:nowrap}
+.box.held{border:3px solid #f59e0b}
+.box.held span{background:#f59e0b;top:auto;bottom:100%}
 #side{min-width:300px}
 h1{font-size:15px;margin:0 0 8px}
 #state{font-size:22px;font-weight:600;padding:6px 10px;border-radius:6px;display:inline-block;background:#333}
@@ -310,12 +317,13 @@ async function tick(){
     $("reply").textContent=m?(m.sent?ms(m.reply_ms):"none (not sent)"):"-";
     const view=$("view");view.querySelectorAll(".box").forEach(e=>e.remove());
     const old=s.boxes_frame!==s.frame_seq;
-    $("boxes").textContent=s.boxes.length?s.boxes.map(b=>b.label+" "+b.confidence).join(", ")+(old?" (from frame "+s.boxes_frame+")":""):"none";
+    const name=b=>b.kind==="held"?b.label:b.label+" "+b.confidence;
+    $("boxes").textContent=s.boxes.length?s.boxes.map(name).join(", ")+(old?" (from frame "+s.boxes_frame+")":""):"none";
     for(const b of s.boxes){
-      const d=document.createElement("div");d.className="box"+(old?" old":"");
+      const d=document.createElement("div");d.className="box"+(b.kind==="held"?" held":"")+(old?" old":"");
       d.style.left=b.box[0]*100+"%";d.style.top=b.box[1]*100+"%";
       d.style.width=(b.box[2]-b.box[0])*100+"%";d.style.height=(b.box[3]-b.box[1])*100+"%";
-      const t=document.createElement("span");t.textContent=b.label+" "+b.confidence;d.appendChild(t);view.appendChild(d);
+      const t=document.createElement("span");t.textContent=name(b);d.appendChild(t);view.appendChild(d);
     }
   }catch(e){$("state").textContent="page lost the loop";$("state").className="fault";}
 }

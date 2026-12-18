@@ -10,6 +10,10 @@ Two legs, each in the go-to-sign policy's short steps (a move, a stop, a look):
 2. The container: the sign carrying ArUco marker `marker_id`. At the sign it stops and beeps until
    the scooper changes again: the item has been taken out.
 
+From loading until unloading, every decision's boxes also hold the item in the scooper, with
+"kind": "held", which the page draws in a color of its own. It is where the scooper changed when
+the item went in, measured once: the scooper rides with the camera, so a carried item stays put.
+
 Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by both legs; the
 container is `marker_id`) and `classes`, `confidence` and `arrive_bottom` for the item.
 """
@@ -111,6 +115,7 @@ class Mission:
     def reset(self):
         """Called at every arm: the mission starts again from the item."""
         self._leg = 0
+        self._held = None
         for leg in self._legs:
             leg.reset()
 
@@ -121,9 +126,15 @@ class Mission:
         decision = leg(frame)
         if self._leg == 1 and leg.finished:
             return Decision("S", "done: %s" % decision.reason, observed=decision.observed)
+        if self._leg == 0 and leg.finished and self._held is None:
+            self._held = {"label": "%s in scooper" % leg.arrived_label, "confidence": 1.0, "kind": "held",
+                          "box": leg.scooper_change or list(self._settings["scooper_box"])}
+        observed = decision.observed
+        if self._held:
+            observed = dict(observed or {}, boxes=list((observed or {}).get("boxes", [])) + [self._held])
         # The leg goes last, so a reason still starts with "arrived" where run.py counts arrivals.
         return Decision(decision.command, "%s [%s]" % (decision.reason, ("item", "container")[self._leg]),
-                        speed=decision.speed, observed=decision.observed)
+                        speed=decision.speed, observed=observed)
 
 
 # What `--policy src.robot.mission:policy` loads. run.py calls its prepare() once before the loop.

@@ -1,7 +1,8 @@
 """Intent (the task's goal): the live and watch page shows what the loop sees and decides,
 watch moves nothing, the page's Stop reaches the robot, the shown frame is turned
 clockwise, and drawing never delays a control step. Later ask: after a camera drop the
-watch page shows live video and decisions again, with no fault left behind."""
+watch page shows live video and decisions again, with no fault left behind. Later ask: the item
+the robot carries in its scooper has a box of a look of its own."""
 import http.client
 import io
 import json
@@ -19,7 +20,7 @@ from standins import CameraStandIn, RobotStandIn
 from src.robot import run
 from src.robot.camera import LatestFrame
 from src.robot.controller import Controller, Decision
-from src.robot.dashboard import Dashboard
+from src.robot.dashboard import Dashboard, clean_boxes
 from src.robot.drive import NoMotionDrive, NoReply
 from src.robot.events import EventLog
 
@@ -106,6 +107,16 @@ class Picture(unittest.TestCase):
                 path.write_text(json.dumps({"rotate": bad}), encoding="utf-8")
                 with self.assertRaises(ValueError, msg=bad):
                     run.load_profile(path, False)
+
+
+class Boxes(unittest.TestCase):
+    def test_a_carried_item_keeps_its_held_kind_and_no_other_kind_reaches_the_page(self):
+        boxes = clean_boxes({"boxes": [
+            {"label": "sign 20", "confidence": 1.0, "box": [0.4, 0.2, 0.6, 0.4]},
+            {"label": "cup in scooper", "confidence": 1.0, "box": [0.27, 0.86, 0.6, 0.98], "kind": "held"},
+            {"label": "cup", "confidence": 0.8, "box": [0.4, 0.5, 0.55, 0.7], "kind": "<b>loud</b>"}]})
+        self.assertEqual([(b["label"], b.get("kind")) for b in boxes],
+                         [("sign 20", None), ("cup in scooper", "held"), ("cup", None)])
 
 
 class Drawing(unittest.TestCase):

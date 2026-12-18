@@ -153,6 +153,8 @@ class GoToSign:
         self._misses = 0         # new pictures in a row, since the last move, that missed the target
         self._missed_seq = None  # the last of them: the loop can hand the same picture to two ticks
         self.finished = False    # true once the scooper changed after arriving: the leg is over
+        self.arrived_label = None  # the label of the box it arrived at
+        self.scooper_change = None  # where the scooper changed when the leg ended
 
     def __call__(self, frame):
         now = self._clock()
@@ -178,6 +180,8 @@ class GoToSign:
         seen = self._scooper.look(numpy.asarray(turn_upright(frame.jpeg, self._rotate)), frame.t)
         limit = self._settings["beep_max_s"]
         if seen["item"] == "out":
+            if not self.finished:
+                self.scooper_change = self._scooper.changed_box()
             self.finished = True
             why, beep = "arrived: %s" % self._words["done"], False
         elif limit and now - self._arrived_at >= limit:
@@ -228,6 +232,7 @@ class GoToSign:
         observed[measure] = round(size, 4)
         if close:
             self._arrived_at = self._clock()
+            self.arrived_label = name
             self._scooper = ScooperWatch(settings["scooper_box"])
             observed["beep"] = True
             return Decision("S", "arrived: %s %s %.2f" % (name, measure, size), observed=observed)

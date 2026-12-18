@@ -28,6 +28,7 @@ class ScooperWatch:
         self._previous = None
         self._still_since = None
         self._out = False
+        self._changed = None     # which of the place's pixels differ from the learned look, newest picture
 
     def _place(self, rgb):
         height, width = rgb.shape[:2]
@@ -51,7 +52,8 @@ class ScooperWatch:
         # A light that brightens or dims the whole place moves every pixel alike; up to 18 levels of
         # that is taken off, so a passing shadow is not read as the item leaving.
         difference -= numpy.clip(numpy.median(difference, axis=(0, 1)), -18, 18)
-        changed = float((numpy.abs(difference).max(axis=2) > self._pixel_change).mean())
+        self._changed = numpy.abs(difference).max(axis=2) > self._pixel_change
+        changed = float(self._changed.mean())
         moving = float(numpy.abs(place - self._previous).mean())
         self._previous = place
         if not self._out:
@@ -62,3 +64,20 @@ class ScooperWatch:
             else:
                 self._still_since = None
         return {"item": "out" if self._out else "in", "changed": round(changed, 3), "moving": round(moving, 2)}
+
+    def changed_box(self):
+        """Where the newest picture differs from the learned look, as [left, top, right, bottom]
+        fractions of the whole picture, or None when no patch of it does."""
+        if self._changed is None:
+            return None
+        # An opening drops lone changed pixels (noise, a glint), so the box holds the changed patch.
+        kept = self._cv2.morphologyEx(self._changed.astype(numpy.uint8), self._cv2.MORPH_OPEN,
+                                      numpy.ones((3, 3), numpy.uint8))
+        rows, columns = numpy.nonzero(kept)
+        if not len(rows):
+            return None
+        height, width = kept.shape
+        left, top, right, bottom = self._box
+        across, down = (right - left) / width, (bottom - top) / height
+        return [round(left + columns.min() * across, 4), round(top + rows.min() * down, 4),
+                round(left + (columns.max() + 1) * across, 4), round(top + (rows.max() + 1) * down, 4)]
