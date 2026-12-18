@@ -11,6 +11,21 @@ model), and it is used only by the robot loop.
   <tr><td><code>five_class.json</code></td><td>The class order, input size, backbone, chosen weight decay, the weights file's SHA-256 and the PyTorch version that wrote it</td></tr>
 </table>
 
+## Data
+
+The photos are not committed. Two lists credit them, one row per file, with its source page,
+author, license and credit line:
+
+<table>
+  <tr><th>List</th><th>What it covers</th></tr>
+  <tr><td><code>dataset/five-classes/manifest.csv</code></td><td>The five-class dataset: E-Tadweer Image Dataset v1 (CC BY 4.0), Wikimedia Commons and Open Images photos</td></tr>
+  <tr><td><code>dataset/five-classes/manifest-open-images-tools.csv</code></td><td>794 Tools photos added for this model, since the dataset had only a few dozen: Open Images V5 photos with a human-verified label Screwdriver, Drill, Wrench, Scissors, Hammer or Chisel, all CC BY 2.0. They sit under <code>Tools/OpenImages/</code></td></tr>
+</table>
+
+The broader Open Images label "Tool" was not used: it also covers snowplows, forks, spoons,
+cameras and flashlights. The six narrow labels still include some photos where the tool is
+small in a wider scene; they were not removed by hand.
+
 ## How it was made
 
 `src/training/train_five_class.py` builds it on a processor, with no graphics card:
@@ -37,37 +52,41 @@ weight decay. The class counts are photos after exact copies were dropped. Full 
 <table>
   <thead><tr><th>Class</th><th>Training</th><th>Validation</th><th>Test</th><th>Test pictures named right</th><th>Test accuracy</th></tr></thead>
   <tbody>
-    <tr><td>Boards</td><td>856</td><td>184</td><td>184</td><td>179 of 184</td><td>97.3%</td></tr>
-    <tr><td>Power</td><td>1,016</td><td>218</td><td>218</td><td>213 of 218</td><td>97.7%</td></tr>
-    <tr><td>Tools</td><td>4</td><td>2</td><td>2</td><td>2 of 2</td><td>100.0%</td></tr>
-    <tr><td>Devices</td><td>1,607</td><td>345</td><td>345</td><td>342 of 345</td><td>99.1%</td></tr>
+    <tr><td>Boards</td><td>856</td><td>184</td><td>184</td><td>178 of 184</td><td>96.7%</td></tr>
+    <tr><td>Power</td><td>1,016</td><td>218</td><td>218</td><td>212 of 218</td><td>97.2%</td></tr>
+    <tr><td>Tools</td><td>562</td><td>121</td><td>121</td><td>118 of 121</td><td>97.5%</td></tr>
+    <tr><td>Devices</td><td>1,607</td><td>345</td><td>345</td><td>341 of 345</td><td>98.8%</td></tr>
     <tr><td>Cables</td><td>134</td><td>29</td><td>29</td><td>26 of 29</td><td>89.7%</td></tr>
   </tbody>
 </table>
 
-Test accuracy is 97.9% over 778 photos; the mean of the five per-class accuracies is 96.8%.
-<strong>Tools has only 8 photos so far</strong> (4 to train on, mostly wire cutters by their file
-names), so its 2 of 2 says little: it has not been shown to name a screwdriver, a drill or a hammer.
+Test accuracy is 97.5% over 897 photos (875 named right); the mean of the five per-class
+accuracies is 96.0%. Of the 121 Tools test photos, 118 are Open Images photos and 3 come from the
+dataset's own list, so the Tools score mostly measures photos like the ones it learned from.
+Cables has the fewest photos (134 to train on, 29 to test).
 
 Rows are the true class, columns the class the model named:
 
 <table>
   <thead><tr><th>True class</th><th>Named Boards</th><th>Named Power</th><th>Named Tools</th><th>Named Devices</th><th>Named Cables</th></tr></thead>
   <tbody>
-    <tr><td>Boards</td><td>179</td><td>4</td><td>0</td><td>0</td><td>1</td></tr>
-    <tr><td>Power</td><td>0</td><td>213</td><td>0</td><td>5</td><td>0</td></tr>
-    <tr><td>Tools</td><td>0</td><td>0</td><td>2</td><td>0</td><td>0</td></tr>
-    <tr><td>Devices</td><td>1</td><td>0</td><td>0</td><td>342</td><td>2</td></tr>
+    <tr><td>Boards</td><td>178</td><td>4</td><td>1</td><td>0</td><td>1</td></tr>
+    <tr><td>Power</td><td>1</td><td>212</td><td>0</td><td>5</td><td>0</td></tr>
+    <tr><td>Tools</td><td>0</td><td>0</td><td>118</td><td>1</td><td>2</td></tr>
+    <tr><td>Devices</td><td>0</td><td>1</td><td>1</td><td>341</td><td>2</td></tr>
     <tr><td>Cables</td><td>0</td><td>0</td><td>0</td><td>3</td><td>26</td></tr>
   </tbody>
 </table>
 
+Run the way the robot loop runs it (`ItemClassifier` on each original file, not the smaller copies
+training read), the saved model named 878 of the 897 test photos right; 5 photos got a different
+answer than in training.
+
 Time, on a laptop with an AMD Ryzen 5 PRO 5650U (processor only, 6 threads): the first run read
 12,374 pictures (each training photo and its two changed copies) in 490 s, 560 s in all. Later
-runs read only new photos; the run that made this model read 319 in 42 s, 170 s in all.
-Run the way the robot loop runs it, the saved model named one test photo in a median of 151 ms
-(slowest 1,184 ms) while other programs kept the processor about 80% busy. The same model size
-took a median of 49.5 ms (slowest 254 ms) in an earlier check.
+runs read only new photos; the run that made this model read 1,918 in 91 s, 177 s in all. The
+saved model named one test photo in a median of 62 ms, 117 ms for 95% of them, and 262 ms at
+the slowest.
 
 ## Use it
 
