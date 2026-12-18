@@ -1,0 +1,171 @@
+"""Sorting mission: the mission (mission.py) with the container sign chosen by the item's class.
+
+    python src/robot/run.py watch --policy src.robot.sort_mission:policy
+    python src/robot/run.py live --policy src.robot.sort_mission:policy
+
+The item leg runs as in mission.py and ends once the scooper shows the item put in and the hand
+away. The robot then holds still and names the item: it cuts `item_box` out of each new upright
+picture and runs the five-class model (item_class.py). Once `agree_frames` pictures in a row give
+the same class at `min_confidence` or more, the container leg goes to that class's sign
+(`markers`). If no class is agreed within `identify_s` seconds, the robot stays stopped until the
+next arm, so an item the model cannot name never goes to a guessed sign.
+
+Settings: `sorting.json` beside the profile may set the keys of DEFAULT_SETTINGS. The legs still
+read `mission.json`; its `marker_id` is replaced by the sign of the item's class.
+"""
+import json
+import time
+from pathlib import Path
+
+from src.robot.controller import Decision
+from src.robot.goto_item import turn_upright
+from src.robot.mission import Mission
+
+SETTINGS_NAME = "sorting.json"
+CLASSES = ("Boards", "Power", "Tools", "Devices", "Cables")
+DEFAULT_SETTINGS = {
+    # The printed station signs: the sign generator's categories.json gives these marker IDs.
+    "markers": {"Boards": 20, "Power": 21, "Tools": 22, "Devices": 23, "Cables": 24},
+    # Left, top, right, bottom of the upright picture: the scooper (goto_sign's scooper_box,
+    # 0.845 to 0.995 high) and the part above it, where a taller item shows. Not measured on
+    # the robot yet.
+    "item_box": [0.10, 0.55, 0.77, 1.0],
+    "min_confidence": 0.6,
+    "agree_frames": 3,
+    "identify_s": 10,
+}
+
+
+def check_settings(given):
+    settings = dict(DEFAULT_SETTINGS)
+    if not isinstance(given, dict) or set(given) - set(settings):
+        raise ValueError("%s may only set %s" % (SETTINGS_NAME, ", ".join(settings)))
+    settings.update(given)
+    markers = settings["markers"]
+    if not (isinstance(markers, dict) and set(markers) == set(CLASSES)
+            and all(type(v) is int and 0 <= v <= 49 for v in markers.values())
+            and len(set(markers.values())) == len(markers)):
+        raise ValueError("%s markers must give each of %s its own marker from 0 to 49"
+                         % (SETTINGS_NAME, ", ".join(CLASSES)))
+    box = settings["item_box"]
+    if not (isinstance(box, list) and len(box) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in box)
+            and box[0] < box[2] and box[1] < box[3]):
+        raise ValueError("%s item_box must be [left, top, right, bottom], fractions from 0 to 1" % SETTINGS_NAME)
+    for key, low, high in (("min_confidence", 0.2, 1.0), ("identify_s", 1, 120)):
+        value = settings[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError("%s %s must be a number from %s to %s" % (SETTINGS_NAME, key, low, high))
+    if type(settings["agree_frames"]) is not int or not 1 <= settings["agree_frames"] <= 20:
+        raise ValueError("%s agree_frames must be a whole number from 1 to 20" % SETTINGS_NAME)
+    return settings
+
+
+class SortingMission(Mission):
+    def __init__(self, classifier=None, sorting=None, clock=time.monotonic, **mission):
+        self._classifier = classifier   # anything with probabilities(picture) -> {class: probability}
+        self._sorting = sorting
+        self._sorting_preset = None
+        self._clock = clock
+        self._rotate = 90
+        super().__init__(clock=clock, **mission)
+
+    def use_clock(self, clock):
+        self._clock = clock
+        super().use_clock(clock)
+
+    def use_settings(self, settings):
+        settings = dict(settings)
+        self._sorting_preset = check_settings(settings.pop("sorting", {}))
+        super().use_settings(settings)
+
+    def current_settings(self):
+        mission = super().current_settings()
+        return dict(mission, sorting=dict(self._sorting)) if mission and self._sorting else mission
+
+    def describe(self):
+        found = super().describe()
+        meta = getattr(self._classifier, "meta", None) or {}
+        found["item_class"] = {"model": meta.get("backbone"), "weights_sha256": (meta.get("weights_sha256") or "")[:12],
+                               "torch": meta.get("torch")}
+        return found
+
+    def prepare(self, profile, folder):
+        super().prepare(profile, folder)
+        self._rotate = profile["rotate"]
+        path = Path(folder) / SETTINGS_NAME
+        self._sorting = self._sorting_preset or check_settings(
+            json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {})
+        if self._classifier is None:
+            from PIL import Image
+            from src.robot.item_class import ItemClassifier
+            self._classifier = ItemClassifier()
+            # One picture through the model now, so the first real one is not slowed by setup.
+            self._classifier.probabilities(Image.new("RGB", (64, 64)))
+
+    def reset(self):
+        """Called at every arm: the item may have changed, so it is named again."""
+        super().reset()
+        self._chosen = None        # (class, marker) once agreed
+        self._votes = []
+        self._naming_since = None
+        self._gave_up = False
+        self._last = None          # (frame seq, decision), so one picture counts once
+        if self._settings and len(self._legs) > 1:
+            self._legs[1]._settings = self._settings
+
+    def __call__(self, frame):
+        if self._leg == 0 and self._legs[0].finished and self._chosen is None:
+            return self._name(frame)
+        decision = super().__call__(frame)
+        if self._chosen is None:
+            return decision
+        observed = dict(decision.observed or {}, item_class=self._chosen[0])
+        return Decision(decision.command, decision.reason, speed=decision.speed, observed=observed)
+
+    def _name(self, frame):
+        if self._last and self._last[0] == frame.seq:
+            return self._last[1]
+        now = self._clock()
+        if self._naming_since is None:
+            self._naming_since = now
+        if self._gave_up:
+            decision = Decision("S", "item not named within %g s: stopped until the next arm [naming]"
+                                % self._sorting["identify_s"])
+            self._last = (frame.seq, decision)
+            return decision
+        picture = turn_upright(frame.jpeg, self._rotate)
+        width, height = picture.size
+        box = self._sorting["item_box"]
+        crop = picture.crop((round(box[0] * width), round(box[1] * height),
+                             round(box[2] * width), round(box[3] * height)))
+        probabilities = self._classifier.probabilities(crop)
+        best = max(probabilities, key=probabilities.get)
+        confidence = probabilities[best]
+        self._votes = (self._votes + [best if confidence >= self._sorting["min_confidence"] else None])[
+            -self._sorting["agree_frames"]:]
+        agreeing = len(self._votes) if len(set(self._votes)) == 1 and self._votes[0] else 0
+        observed = {
+            "boxes": [{"label": "item: %s" % best, "confidence": round(confidence, 3), "box": list(box)}],
+            "item": {"class": best, "confidence": round(confidence, 3), "agreeing": agreeing,
+                     "probabilities": {k: round(v, 3) for k, v in probabilities.items()}},
+        }
+        if agreeing >= self._sorting["agree_frames"]:
+            marker = self._sorting["markers"][best]
+            self._chosen = (best, marker)
+            self._legs[1]._settings = dict(self._settings, marker_id=marker)
+            decision = Decision("S", "item named %s (%.2f): container is sign %d [naming]"
+                                % (best, confidence, marker), observed=observed)
+        elif now - self._naming_since >= self._sorting["identify_s"]:
+            self._gave_up = True
+            decision = Decision("S", "item not named within %g s: stopped until the next arm [naming]"
+                                % self._sorting["identify_s"], observed=observed)
+        else:
+            decision = Decision("S", "naming the item: %s %.2f, %d of %d pictures agree [naming]"
+                                % (best, confidence, agreeing, self._sorting["agree_frames"]), observed=observed)
+        self._last = (frame.seq, decision)
+        return decision
+
+
+# What `--policy src.robot.sort_mission:policy` loads. run.py calls its prepare() once before the loop.
+policy = SortingMission()
