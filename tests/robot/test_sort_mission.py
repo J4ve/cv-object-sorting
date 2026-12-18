@@ -135,7 +135,9 @@ class Sorting(unittest.TestCase):
         self.assertEqual(toward.observed["item_class"], "Tools")
         self.assertEqual(len(rig.namer.sizes), asked)
 
-    def test_the_model_sees_the_item_area_of_the_upright_picture(self):
+    def test_the_model_sees_only_the_scooper_of_the_upright_picture(self):
+        # The captain's ask, Dec 18 ("we need to fix that the arduiono isnt a tool"): on a recorded
+        # watch run the area above the scooper made the model name an Arduino in the scooper Tools.
         rig = Rig([("Tools", 0.9)])
         rig.mission._rotate = 90
         rig.mission._legs[0].finished = True
@@ -144,8 +146,8 @@ class Sorting(unittest.TestCase):
         with Image.open(io.BytesIO(scene.loaded)) as picture:
             picture.transpose(Image.Transpose.ROTATE_90).save(sideways, "JPEG")  # 640 x 480, as the phone sends
         rig.look(sideways.getvalue())
-        # Item area [0.10, 0.55, 0.77, 1.0] of the upright 480 x 640 picture: x 48 to 370, y 352 to 640.
-        self.assertEqual(rig.namer.sizes, [(322, 288)])
+        # Scooper [0.10, 0.845, 0.77, 0.995] of the upright 480 x 640 picture: x 48 to 370, y 541 to 637.
+        self.assertEqual(rig.namer.sizes, [(322, 96)])
 
     def test_the_carried_items_box_stays_while_it_is_named_then_carries_its_class(self):
         # The mission's later ask (test_mission): from loading until unloading the item in the

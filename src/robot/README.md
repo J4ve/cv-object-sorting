@@ -505,7 +505,7 @@ before the container leg starts:
 
 <table>
   <tr><th>Step</th><th>What happens</th></tr>
-  <tr><td>1. Cut out</td><td>Each new upright picture's <code>item_box</code> (the scooper and the part above it) is cut out. A picture the loop hands over twice counts once.</td></tr>
+  <tr><td>1. Cut out</td><td>Each new upright picture's <code>item_box</code> (the scooper alone) is cut out. A picture the loop hands over twice counts once.</td></tr>
   <tr><td>2. Name</td><td>The five-class model (<code>item_class.py</code>, files in <code>models/five_class/</code>) gives a probability for Boards, Power, Tools, Devices and Cables. A class below <code>min_confidence</code> counts as no answer.</td></tr>
   <tr><td>3. Agree</td><td><code>agree_frames</code> pictures in a row with the same class choose it. Until then the robot is sent stop.</td></tr>
   <tr><td>4. Go</td><td>The container leg drives to the chosen class's sign (<code>markers</code>), in the go-to-sign steps, and beeps there until the item is taken out.</td></tr>
@@ -520,7 +520,7 @@ Copy the keys to change into `sorting.json` beside the profile (git ignores it).
 <table>
   <tr><th>Key</th><th>Default</th><th>Why</th></tr>
   <tr><td><code>markers</code></td><td>Boards 20, Power 21, Tools 22, Devices 23, Cables 24</td><td>The marker printed on each station sign</td></tr>
-  <tr><td><code>item_box</code></td><td>[0.10, 0.55, 0.77, 1.0]</td><td>The scooper's width, from the scooper's bottom up to a little over half the picture's height, so a tall item is in view. Not measured on the robot yet</td></tr>
+  <tr><td><code>item_box</code></td><td>[0.10, 0.845, 0.77, 0.995]</td><td>The scooper alone, as the go-to-sign steps' <code>scooper_box</code>. On a recorded watch run with an Arduino in the scooper, the area up to 0.55 named it Tools (0.70), because the floor above the scooper reads as Tools even with the scooper empty; the scooper alone named it Boards (0.84). An item standing taller than the scooper is cut</td></tr>
   <tr><td><code>min_confidence</code></td><td>0.6</td><td>Not tuned: a class must be clearly ahead of the other four</td></tr>
   <tr><td><code>agree_frames</code></td><td>3</td><td>As the go-to-item policy, so one odd picture cannot choose the sign</td></tr>
   <tr><td><code>identify_s</code></td><td>10 s</td><td>Not tuned: time to name the item before giving up</td></tr>

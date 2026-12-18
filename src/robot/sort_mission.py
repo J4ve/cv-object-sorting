@@ -29,10 +29,11 @@ CLASSES = ("Boards", "Power", "Tools", "Devices", "Cables")
 DEFAULT_SETTINGS = {
     # The printed station signs: the sign generator's categories.json gives these marker IDs.
     "markers": {"Boards": 20, "Power": 21, "Tools": 22, "Devices": 23, "Cables": 24},
-    # Left, top, right, bottom of the upright picture: the scooper (goto_sign's scooper_box,
-    # 0.845 to 0.995 high) and the part above it, where a taller item shows. Not measured on
-    # the robot yet.
-    "item_box": [0.10, 0.55, 0.77, 1.0],
+    # Left, top, right, bottom of the upright picture: the scooper alone, as goto_sign's
+    # scooper_box. The floor above the scooper reads as Tools to the model even with the scooper
+    # empty: with the area reaching up to 0.55, a recorded watch run named an Arduino Tools,
+    # while the scooper alone names it Boards. An item standing taller than the scooper is cut.
+    "item_box": [0.10, 0.845, 0.77, 0.995],
     "min_confidence": 0.6,
     "agree_frames": 3,
     "identify_s": 10,
