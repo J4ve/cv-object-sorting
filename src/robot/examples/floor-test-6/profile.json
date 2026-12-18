@@ -1,0 +1,13 @@
+{
+  "camera_url": "http://10.131.59.191:4747/video",
+  "robot_address": "10.131.59.242",
+  "robot_port": 80,
+  "speed": 160,
+  "stale_ms": 1000,
+  "freeze_ms": 1000,
+  "command_timeout_ms": 200,
+  "tick_ms": 100,
+  "rotate": 90,
+  "dashboard_port": 8765,
+  "firmware": "eb2d136"
+}
