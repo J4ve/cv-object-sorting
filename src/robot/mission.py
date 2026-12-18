@@ -37,7 +37,8 @@ import numpy
 
 from src.robot.controller import Decision
 from src.robot.goto_item import TIE_RATIO, WEIGHTS, YoloDetector, turn_upright
-from src.robot.goto_sign import ArucoSigns, GoToSign, check_settings as check_sign_settings
+from src.robot.goto_sign import ArucoSigns, GoToSign, check_settings as check_sign_settings, check_speeds, \
+    of_the_robot
 
 SETTINGS_NAME = "mission.json"
 ITEM_DEFAULTS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5,
@@ -93,10 +94,8 @@ class GoToItemSteps(GoToSign):
         # Any class: in floor test 5's camera-only check (watch-20261219-floor5-part1) the detector
         # boxed the scooper itself as a bowl or a sink and a backpack at the top of the room. An item
         # on the floor in front reaches below the middle of the picture, and the scooper is no item.
-        left, top, right, bottom = self._settings["scooper_box"]
-        inside = (max(0.0, min(right, box.right) - max(left, box.left))
-                  * max(0.0, min(bottom, box.bottom) - max(top, box.top)))
-        return box.bottom > 0.5 and inside < 0.5 * box.area
+        return box.bottom > 0.5 and not of_the_robot((box.left, box.top, box.right, box.bottom),
+                                                     self._settings["scooper_box"])
 
     def _look(self, picture):
         boxes = self._detector(picture)
@@ -155,6 +154,7 @@ class Mission:
         path = Path(folder) / SETTINGS_NAME
         self._give(self._preset or check_settings(
             json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}))
+        check_speeds(self._settings, profile)
         item, container = self._legs
         item._rotate = container._rotate = profile["rotate"]
         if item._detector is None:

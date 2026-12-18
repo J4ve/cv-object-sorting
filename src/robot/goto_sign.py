@@ -52,9 +52,6 @@ DEFAULT_SETTINGS = {
 # floor ahead; the wall and the signs end higher up) and overlaps PATH, the middle of the picture
 # the robot drives into. Around one, the robot turns away in turn steps, at most AVOID_TURNS, then
 # takes PASS_STEPS forward steps with the path clear before it looks for the sign again.
-# The scooper hides the floor below its top edge, so a box reaching past the scooper's middle is the
-# scooper, its load or something at the camera. The share-inside test alone missed it: a live run's
-# log (live-20261218-091919) holds the scooper boxed as a sink with only 43% of the box inside.
 FLOOR_LINE = 0.5
 PATH = (0.3, 0.7)
 AVOID_TURNS = 6
@@ -91,6 +88,28 @@ def check_settings(given):
         raise ValueError("%s scooper_box must be [left, top, right, bottom], fractions from 0 to 1"
                          % SETTINGS_NAME)
     return settings
+
+
+def of_the_robot(box, scooper):
+    """Whether a box (left, top, right, bottom) is the scooper, its load or something at the camera,
+    never an object on the floor ahead: half of it or more lies in the scooper, or it reaches past the
+    scooper's middle. The scooper hides the floor below its top edge, so a floor object ends above
+    that. The share test alone missed the scooper boxed as a sink across the whole width: 43% inside
+    in a live run's log (live-20261218-091919), and 49.97% in floor test 6's camera-only check
+    (watch-20261219-floor6-part1c), where the robot took it for the item."""
+    x0, y0, x1, y1 = box
+    left, top, right, bottom = scooper
+    inside = max(0.0, min(right, x1) - max(left, x0)) * max(0.0, min(bottom, y1) - max(top, y0))
+    return inside >= 0.5 * (x1 - x0) * (y1 - y0) or y1 > (top + bottom) / 2
+
+
+def check_speeds(settings, profile):
+    """ValueError when a step's speed is above the profile's speed, which caps every move: the
+    controller would refuse the first such step as an invalid decision and fault mid-run."""
+    for key in ("turn_speed", "forward_speed"):
+        if settings[key] > profile["speed"]:
+            raise ValueError("%s %d is above the profile's speed %d, which caps every move: raise speed in "
+                             "the profile or lower %s" % (key, settings[key], profile["speed"], key))
 
 
 def load_settings(folder):
@@ -159,6 +178,7 @@ class GoToSign:
         self._rotate = profile["rotate"]
         self._tick_s = profile["tick_ms"] / 1000
         self._settings = self._preset or load_settings(folder)
+        check_speeds(self._settings, profile)
         if self._detector is None:
             self._detector = ArucoSigns()
 
@@ -238,13 +258,11 @@ class GoToSign:
         if not self._settings["avoid"] or self.obstacles is None:
             return None
         self.seen = self.obstacles(picture)
-        left, top, right, bottom = self._settings["scooper_box"]
         blocking = []
         for box in self.seen:
             x0, y0, x1, y1 = box["box"]
-            in_scooper = max(0.0, min(right, x1) - max(left, x0)) * max(0.0, min(bottom, y1) - max(top, y0))
-            if (y1 <= FLOOR_LINE or x1 <= PATH[0] or x0 >= PATH[1] or in_scooper >= 0.5 * (x1 - x0) * (y1 - y0)
-                    or y1 > (top + bottom) / 2
+            if (y1 <= FLOOR_LINE or x1 <= PATH[0] or x0 >= PATH[1]
+                    or of_the_robot(box["box"], self._settings["scooper_box"])
                     or (target and x0 < target["box"][2] and x1 > target["box"][0]
                         and y0 < target["box"][3] and y1 > target["box"][1])):
                 continue
