@@ -68,8 +68,6 @@ def write_profile(dest: Path, camera_url: str, robot_address: str, rotate: int, 
     for key, value in (("firmware", firmware), ("code_version", code)):
         if value:
             profile[key] = value
-    if not force and target.exists() and not (firmware or code):
-        return
     target.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {target}")
 

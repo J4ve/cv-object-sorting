@@ -38,7 +38,8 @@ folder named after the log with `-frames` added.
 
 The control step puts the frame on a bounded queue and returns. A thread of the recorder's own writes.
 When the queue is full the frame is dropped and counted; a command never waits. Recording stops
-after 20 minutes a run, or when the disk has under 2 GB free, and the run goes on. Nothing is deleted.
+after 20 minutes of frames a run (12,000 at the 100 ms tick; disarmed and faulted time does not count),
+or when the disk has under 2 GB free, and the run goes on. Nothing is deleted.
 The log's `recording` line says how many frames were written, dropped and why recording stopped.
 Measured on the development computer (Jave, Windows 11, AMD64, 600 frames of 51 KB mean, written as
 fast as a thread allows), the hand-over cost the control step a median of 59 microseconds a frame.
@@ -47,7 +48,8 @@ It has not been timed on LAPTOP-H9J5Q64A.
 `run.py replay <frames folder>` runs the folder again as a SIMULATION. The log name, the session line
 and the console all say so, and nothing is sent to a robot. Policy, profile and settings come from
 `run.json` unless `--policy` or `--profile` is given. The replay stops and arms again at each segment,
-so the policy forgets as it did live. It writes `<replay log>-compare.csv`: for every frame, the move
+so the policy forgets as it did live, and decides every recorded frame once, at the time it was recorded
+(a fixed tick grid would merge two frames that fall between ticks). It writes `<replay log>-compare.csv`: for every frame, the move
 recorded and the move replayed, and `after_first_change` for the rows of a segment after its first
 difference. A replay drives nothing, so once its moves differ the camera no longer follows the path
 the robot took; later rows are shown but should not be judged as closed-loop results (Dauner et al.,

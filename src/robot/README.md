@@ -40,7 +40,8 @@ column. Replaying it is a SIMULATION: the log is named `replay-<time>-SIMULATION
 line says `"label": "SIMULATION"` with the source run and both sets of versions, and the console says
 so. The profile, policy and policy settings come from `run.json`; `--profile` replaces the profile
 and the settings, and `--policy` replaces the policy. The replay stops and arms again at each
-segment, so the policy forgets as it did live, and writes `<replay log>-compare.csv`: for each
+segment, so the policy forgets as it did live, decides each recorded frame once at its own time (no
+tick grid, so two frames closer than a tick are both decided), and writes `<replay log>-compare.csv`: for each
 frame, the recorded move and the replayed move, `same`, and `after_first_change` (`yes` for the rows
 of a segment after its first difference, once the replay is no longer on the path the robot took).
 The compare file needs the recorded run's log beside the frames folder.
@@ -53,8 +54,8 @@ Both modes save each frame a command was decided from, byte for byte as the came
 without `camera_url` and `robot_address`, the policy name and settings, versions, and how recording
 ended). A frame decided from on several ticks is saved once. The control step only queues the frame:
 when the queue (64 frames) is full the frame is dropped and counted in the log's `recording` line, and
-no command waits. Recording stops, and the run goes on, after 20 minutes or when the disk has under
-2 GB free. Nothing is deleted. About 10 to 40 MB a minute (estimate). `--no-record` turns it off.
+no command waits. Recording stops, and the run goes on, after 20 minutes of frames (12,000 at the
+default 100 ms tick; time spent disarmed or faulted does not count) or when the disk has under 2 GB free. Nothing is deleted. About 10 to 40 MB a minute (estimate). `--no-record` turns it off.
 The frames never leave the laptop: `tools/robot-loop/copy_runs.py` does not copy them. See
 `docs/decisions/ADR-run-recording.md`.
 

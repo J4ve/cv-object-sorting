@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("install", ROOT / "tools" / "robot-loop" / "install.py")
@@ -34,14 +35,14 @@ class Profile(unittest.TestCase):
         self.assertEqual(self.saved()["camera_url"], "http://10.0.0.5:4747/video")
         self.assertEqual((self.saved()["firmware"], self.saved()["code_version"]), ("9d6999d", "abc1234"))
 
-    def test_a_reinstall_with_neither_leaves_the_profile_as_it_was(self):
-        install.write_profile(self.dest, "http://10.0.0.5:4747/video", "10.0.0.6", 90, False, "9d6999d", None)
-        before = self.target.read_bytes()
-        install.write_profile(self.dest, "http://other:1/video", "other", 0, False)
-        self.assertEqual(self.target.read_bytes(), before)
-
-    def test_the_code_version_is_a_short_commit(self):
-        self.assertRegex(install.code_version(), r"^[0-9a-f]{7,12}\+?$")
+    def test_the_code_version_is_a_short_commit_marked_when_the_working_copy_has_edits(self):
+        def git(clean):
+            return lambda command, **kwargs: mock.Mock(stdout="" if clean and "status" in command else
+                                                       "abc1234\n" if "rev-parse" in command else " M src/robot/run.py\n")
+        with mock.patch.object(install.subprocess, "run", git(True)):
+            self.assertEqual(install.code_version(), "abc1234")
+        with mock.patch.object(install.subprocess, "run", git(False)):
+            self.assertEqual(install.code_version(), "abc1234+")
 
 
 if __name__ == "__main__":
