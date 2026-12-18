@@ -165,14 +165,14 @@ class Profile(unittest.TestCase):
             path.write_text(json.dumps(values), encoding="utf-8")
             return run.load_profile(path, True)
 
-    def test_refuses_settings_that_would_outlast_the_watchdog_or_lack_an_address(self):
+    def test_refuses_out_of_range_settings_or_a_missing_address(self):
         good = {"camera_url": "http://127.0.0.1:4747/video", "robot_address": "127.0.0.1"}
         self.assertEqual(self.load(**good)["speed"], 150)
         example = json.loads((run.HERE / "profile.example.json").read_text(encoding="utf-8"))
         self.assertEqual(self.load(**good)["command_timeout_ms"], 200)
-        # One missed reply plus the next command must fit in the firmware's 600 ms stop timer.
-        self.load(**dict(good, tick_ms=100, command_timeout_ms=249))
-        for bad in (dict(good, tick_ms=300, command_timeout_ms=300), dict(good, tick_ms=100, command_timeout_ms=250), dict(good, speed=256),
+        # A long wait for a reply is allowed: a late reply never faults, and the watchdog is the backup.
+        self.load(**dict(good, tick_ms=300, command_timeout_ms=500))
+        for bad in (dict(good, speed=256),
                     dict(good, stale_ms="500"), {"robot_address": "127.0.0.1"}, example):
             with self.assertRaises(ValueError, msg=bad):
                 self.load(**bad)

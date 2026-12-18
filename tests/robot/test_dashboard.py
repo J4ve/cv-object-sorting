@@ -20,7 +20,7 @@ from src.robot import run
 from src.robot.camera import LatestFrame
 from src.robot.controller import Controller, Decision
 from src.robot.dashboard import Dashboard
-from src.robot.drive import NoMotionDrive
+from src.robot.drive import NoMotionDrive, NoReply
 from src.robot.events import EventLog
 
 
@@ -283,6 +283,31 @@ class Loop(unittest.TestCase):
         time.sleep(0.4)
         self.assertEqual(self.state()["state"], "disarmed")
         self.assertTrue(all(path.startswith("/cmd?") for path in self.robot.paths()), self.robot.paths())
+
+
+class RobotLink(unittest.TestCase):
+    def test_the_page_counts_late_replies_in_a_row_while_the_loop_stays_armed(self):
+        rig = Rig()
+        self.addCleanup(rig.close)
+        rig.camera.put(marked_jpeg(), time.monotonic())
+        self.assertEqual(rig.controller.arm(), (True, "armed"))
+        late = [True]
+
+        def send(command, speed):
+            if late[0] and command != "S":
+                raise NoReply("no reply from the robot (TimeoutError)")
+
+        rig.drive.send = send
+        for _ in range(3):
+            rig.camera.put(marked_jpeg(), time.monotonic())
+            rig.controller.step()
+        state = lambda: json.loads(ask(rig.page.port, "GET", "/state.json")[1])
+        wait_for(lambda: state()["reply_misses"] == 3)
+        self.assertEqual((state()["state"], state()["fault_reason"]), ("armed", None))
+        late[0] = False
+        rig.camera.put(marked_jpeg(), time.monotonic())
+        rig.controller.step()
+        wait_for(lambda: state()["reply_misses"] == 0)
 
 
 if __name__ == "__main__":

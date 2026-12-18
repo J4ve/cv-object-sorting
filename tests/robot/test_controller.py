@@ -213,17 +213,42 @@ class CatchUp(unittest.TestCase):
         self.assertEqual(sent, ["L", "R"])
         self.assertEqual([e["command"] for e in rig.events() if e["event"] == "command"], ["R"])
 
-    def test_two_late_replies_in_a_row_fault_stop_and_latch(self):
+    def test_many_late_replies_in_a_row_never_fault_and_each_send_the_newest_decision(self):
+        # The captain's ask: long delays are fine as long as camera and movement stay together.
+        # The rerun that faulted twice had two late replies in a row.
         rig = Rig().armed()
-        sent = self.late(rig, [True, True])
+        sent = self.late(rig, [True] * 12 + [False])
+        commands = ["F", "L", "R", "F"] * 3 + ["B"]
+        for command in commands:
+            rig.policy = lambda frame, c=command: Decision(c, "newest")
+            self.tick(rig)
+        self.assertEqual((rig.controller.state, rig.controller.fault_reason), ("armed", None))
+        self.assertEqual(sent, commands)
+        self.assertNotIn("S", sent)
+        misses = [e["misses"] for e in rig.events() if e["event"] == "reply_missed"]
+        self.assertEqual(misses, list(range(1, 13)))
+        self.assertEqual([e["event"] for e in rig.events() if e["event"] in ("fault", "reply_back")], ["reply_back"])
+        self.assertEqual(rig.controller.reply_misses, 0)
+
+    def test_stop_and_a_new_arm_still_work_in_the_middle_of_an_outage(self):
+        rig = Rig().armed()
+        sent = self.late(rig, [True] * 5)
+        for _ in range(5):
+            self.tick(rig)
+        self.assertEqual(rig.controller.reply_misses, 5)
+        self.assertTrue(rig.controller.stop("operator"))
+        self.assertEqual((rig.controller.state, rig.controller.reply_misses), ("disarmed", 0))
+        self.assertEqual(sent[-1], "S")
+        rig.see()
+        self.assertEqual(rig.controller.arm(), (True, "armed"))
+
+    def test_a_late_reply_does_not_hide_a_stale_camera(self):
+        rig = Rig().armed()
+        self.late(rig, [True] * 3)
         self.tick(rig)
-        self.tick(rig)
-        self.assertEqual(rig.controller.state, "fault")
-        self.assertEqual(rig.controller.fault_reason, "no reply from the robot (TimeoutError)")
-        self.assertEqual(sent, ["F", "F", "S"])
-        self.tick(rig)
-        self.assertEqual(sent, ["F", "F", "S"])
-        self.assertEqual(rig.controller.arm(), (False, "fault: stop first"))
+        rig.now += 0.6
+        rig.controller.step()
+        self.assertEqual((rig.controller.state, rig.controller.fault_reason), ("fault", "video stale"))
 
     def test_a_good_reply_between_two_late_ones_resets_the_count(self):
         rig = Rig().armed()

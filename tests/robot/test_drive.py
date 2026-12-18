@@ -25,7 +25,7 @@ class Cmd(unittest.TestCase):
             self.robot.mode = mode
             self.robot.requests.clear()
             start = time.monotonic()
-            # Only a missed deadline is a late reply the controller may ride out once.
+            # Only a missed deadline is a late reply the controller rides out; a wrong reply faults.
             with self.assertRaises(DriveError, msg=mode) as raised:
                 self.drive.send("F", 150)
             self.assertEqual(isinstance(raised.exception, NoReply), mode != "wrong", mode)
