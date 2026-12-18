@@ -443,7 +443,7 @@ All on the laptop that drives HarveyRobot, with the robot's wheels not moving un
   <tr><td>Scooper boxed as a sink at bottom 1.00 (the same check, before the scooper rule for the item)</td><td>The item leg had taken it for the Arduino; replayed with the rule, the leg kept looking for the item</td></tr>
 </table>
 
-The settings floor tests 5 and 6 ran with are kept in `src/robot/examples/floor-test-6/`: its
+The settings floor test 6 ran with are kept in `src/robot/examples/floor-test-6/`: its
 `profile.json` (speed 160, `stale_ms` 1000, and the camera and robot addresses the phone hotspot gave
 on the test day) and `mission.json` (any object named arduino, confidence 0.25, stop line 0.70, sign
 20, `avoid` on). Run with `--profile src/robot/examples/floor-test-6/profile.json`, which reads the
