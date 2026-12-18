@@ -35,6 +35,15 @@ WebServer server(80);
 unsigned long lastCmdTime = 0;
 const unsigned long WATCHDOG_MS = 600;
 
+// A press on the drive page (/cmd with manual=1) takes over from any other sender, such
+// as the laptop's loop, while it is held: the page repeats a held press every 180 ms and
+// sends a stop on release, and every other /cmd is answered OK but ignored until
+// MANUAL_HOLD_MS after the page's last command. Ignored requests do not feed the
+// watchdog, so a page that goes quiet mid-press is still stopped after WATCHDOG_MS.
+const unsigned long MANUAL_HOLD_MS = 1000;
+bool manualSeen = false;          // false until the first press, so a fresh boot holds nothing
+unsigned long lastManualMs = 0;
+
 bool isMoving = false;
 StartBoost boost;
 bool watchdogTripped = false;
@@ -130,7 +139,8 @@ window.addEventListener('keydown', e => {
   else if (e.code === 'KeyH' && !e.repeat) { testBuzzer(); }
 });
 window.addEventListener('keyup', e => { if (keys[e.code] === keyDir) keyDir = 'S'; });
-window.addEventListener('blur', () => { btn = 'S'; keyDir = 'S'; sendCmd('S', true); });
+// Only a press is released: a stop from an idle page would pause the laptop's loop.
+window.addEventListener('blur', () => { btn = 'S'; keyDir = 'S'; if (lastDir !== 'S') sendCmd('S', true); });
 
 function toggleBlue() {
   fetch('/blue')
@@ -158,7 +168,8 @@ function sendCmd(dir, force) {
   if (!force && dir === lastDir && (dir === 'S' || now - lastSent < 180)) return;
   lastDir = dir; lastSent = now; busy = true;
   document.getElementById('cmdOut').textContent = ({F:'FORWARD',B:'BACKWARD',L:'LEFT',R:'RIGHT',S:'STOP'})[dir];
-  fetch('/cmd?d=' + dir + '&s=' + document.getElementById('spd').value, { signal: AbortSignal.timeout(400) })
+  // manual=1 makes the robot ignore the laptop's loop until 1 s after this page's last command.
+  fetch('/cmd?d=' + dir + '&s=' + document.getElementById('spd').value + '&manual=1', { signal: AbortSignal.timeout(400) })
     .catch(() => {})
     .finally(() => { busy = false; });
 }
@@ -503,6 +514,15 @@ void setup() {
   server.on("/cmd", []() {
     String d = server.hasArg("d") ? server.arg("d") : "S";
     int spd = server.hasArg("s") ? server.arg("s").toInt() : 220;
+    bool manual = server.hasArg("manual") && server.arg("manual").charAt(0) == '1';
+    if (manual) {
+      manualSeen = true;
+      lastManualMs = millis();
+    } else if (manualSeen && millis() - lastManualMs < MANUAL_HOLD_MS) {
+      // Same reply as an obeyed command, so the laptop's loop neither faults nor stops.
+      server.send(200, "text/plain", "OK");
+      return;
+    }
     lastCmdTime = millis();
     driveRobot(d.charAt(0), spd);
     server.send(200, "text/plain", "OK");

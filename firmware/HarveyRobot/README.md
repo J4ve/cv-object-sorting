@@ -3,7 +3,7 @@
 Wi-Fi web controller for the robot's 4WD motor driver. It belongs to the robot work
 planned for the Final project and is not part of the Midterm deliverable.
 
-- `HarveyRobot.ino` serves the control page, `/cmd` with a 600 ms watchdog, `/blue`, `/beep`, `/health` and, on the hotspot only, the `/wifi` setup page.
+- `HarveyRobot.ino` serves the control page, `/cmd` with a 600 ms watchdog and the page's takeover, `/blue`, `/beep`, `/health` and, on the hotspot only, the `/wifi` setup page.
 - `StartBoost.h` drives full power for `BOOST_MS` when a motor starts from rest or changes
   direction, then the requested speed. The values are untested on the robot.
 - `RobotNet.h` reads USB serial lines and checks the values to be saved.
@@ -29,6 +29,23 @@ A 2-pin buzzer on GPIO23 (D23) with a 220 ohm resistor in series, wired as in th
 then the pin held HIGH for 180 ms, so a passive and an active buzzer both sound. It is not a drive
 command and leaves the motors and the 600 ms watchdog alone. The page's BUZZER TEST (HORN)
 button, the H key and gamepad Button 2 call it. Untested on the robot.
+
+## The drive page takes over from the laptop's loop
+
+The drive page adds `manual=1` to each `/cmd` it sends. The robot obeys such a press at once, from
+a button, a key or the gamepad. Every other `/cmd`, such as the laptop's control loop, is answered
+`OK` but ignored until 1 s after the page's last command. The page repeats a held press every
+180 ms and sends one stop when it is let go, so a press takes over the wheels while held and the
+loop drives again about 1 s after release.
+
+- STOP and Space are presses too: they stop the wheels at once, and the loop drives again 1 s later.
+  To end the loop's run, use its own Stop or type `stop` in its console.
+- Ignored requests do not feed the 600 ms watchdog. If the page goes quiet in the middle of a press,
+  the motors still stop 600 ms after its last command.
+- An open page that nobody presses sends nothing, so it never pauses the loop.
+
+Untested on the robot: checked with the host tests and in a browser against this sketch compiled
+for a PC.
 
 ## Change the network from a phone
 

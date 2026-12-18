@@ -6,9 +6,10 @@ set "PY=%ROOT%\.venv-detector\Scripts\python.exe"
 echo ==========================================================================
 echo  WARNING: THE LIVE LOOP CAN MOVE HARVEYROBOT'S MOTORS.
 echo  The robot may be on the ground and connected to this laptop by cable.
-echo  Keep a hand on the motor battery switch. Close the robot's own control
-echo  page on every device before you type arm. Nothing moves until you type
-echo  arm. Type stop, or press Enter, to stop.
+echo  Keep a hand on the motor battery switch. A press on the robot's own
+echo  control page takes over the wheels while held; the loop drives again
+echo  about 1 s after release. The loop moves nothing until you type arm.
+echo  Type stop, or press Enter, to stop.
 echo ==========================================================================
 echo.
 if not exist "%PY%" (
