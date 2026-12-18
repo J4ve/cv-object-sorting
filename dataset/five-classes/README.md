@@ -8,49 +8,62 @@ license and credit line. Paths in the manifest are relative to `data/five-classe
 
 ## Counts
 
-Counts cover the Commons and Open Images files in this manifest (time of collection: 18 Dec 2026).
-The E-Tadweer archive is a separate, larger source kept on another computer (see below).
+Counts cover every row of the manifest (time of collection: 18 Dec 2026). The manifest has
+286 Wikimedia Commons and Open Images rows and 5,057 E-Tadweer Image Dataset v1 rows. Each
+E-Tadweer folder is mapped to one of the five classes as described below.
 
 <table>
   <thead>
-    <tr><th>Class</th><th>Files in manifest</th><th>Sources</th><th>Licenses</th><th>E-Tadweer (not in manifest)</th></tr>
+    <tr><th>Class</th><th>Files in manifest</th><th>Sources</th><th>Licenses</th></tr>
   </thead>
   <tbody>
-    <tr><td>Boards</td><td>25</td><td>Wikimedia Commons</td><td>CC0, CC BY, CC BY-SA, public domain</td><td>PCB 1,201</td></tr>
-    <tr><td>Power</td><td>30</td><td>Wikimedia Commons</td><td>CC BY, CC BY-SA, CC0</td><td>Battery 1,452</td></tr>
-    <tr><td>Tools</td><td>33</td><td>Wikimedia Commons, Open Images</td><td>CC BY, CC BY-SA, CC0, public domain</td><td>none</td></tr>
-    <tr><td>Devices</td><td>138</td><td>Wikimedia Commons, Open Images</td><td>CC BY, CC BY-SA, CC0, public domain</td><td>Mobile 1,123; Mouse 1,098</td></tr>
-    <tr><td>Cables</td><td>60</td><td>Wikimedia Commons</td><td>CC BY, CC BY-SA, CC0, public domain</td><td>Cable 183</td></tr>
+    <tr><td>Boards</td><td>1,226 (PCB 1,201 from E-Tadweer; 25 from Commons)</td><td>E-Tadweer, Wikimedia Commons</td><td>CC BY 4.0, CC0, CC BY, CC BY-SA, public domain</td></tr>
+    <tr><td>Power</td><td>1,482 (Battery 1,452 from E-Tadweer; 30 from Commons)</td><td>E-Tadweer, Wikimedia Commons</td><td>CC BY 4.0, CC BY, CC BY-SA, CC0</td></tr>
+    <tr><td>Tools</td><td>33</td><td>Wikimedia Commons, Open Images</td><td>CC BY, CC BY-SA, CC0, public domain</td></tr>
+    <tr><td>Devices</td><td>2,359 (Mobile 1,123 and Mouse 1,098 from E-Tadweer; 138 from Commons and Open Images)</td><td>E-Tadweer, Wikimedia Commons, Open Images</td><td>CC BY 4.0, CC BY, CC BY-SA, CC0, public domain</td></tr>
+    <tr><td>Cables</td><td>243 (Cable 183 from E-Tadweer; 60 from Commons)</td><td>E-Tadweer, Wikimedia Commons</td><td>CC BY 4.0, CC BY, CC BY-SA, CC0, public domain</td></tr>
   </tbody>
 </table>
+
+Total in manifest: 5,343 files (286 from Commons and Open Images, 5,057 from E-Tadweer).
 
 ## Course minimums
 
 The Midterm asks for 3 to 5 classes and at least 100 images per class (the minimum the group's
-report uses). The Final asks for 150+ per class. Against these:
+report uses). The Final asks for 150+ per class. Against these counts from the manifest:
 
 <ul>
-  <li>Tools (33) is short of 100 and of 150.</li>
-  <li>Boards (25) is short of 100 from free sources. With E-Tadweer's PCB images (1,201) it passes, but those images are not in the manifest.</li>
-  <li>Power (30) is short of 100 from free sources. With E-Tadweer's battery images it passes.</li>
-  <li>Cables (60) is short of 100 from free sources. With E-Tadweer's cable images (183) it passes.</li>
-  <li>Devices (138) passes 100 from free sources, but is short of 150 for the Final unless the E-Tadweer images are counted.</li>
+  <li>Tools (33) is short of 100 and of 150. It has no E-Tadweer images.</li>
+  <li>Boards (1,226), Power (1,482), Devices (2,359) and Cables (243) pass 100 and 150.</li>
 </ul>
 
-## E-Tadweer Image Dataset v1 (not in the manifest)
+These counts are file counts, not checked images. The E-Tadweer labels come from folder names
+and have not been reviewed by hand (see the unverified items below).
+
+## E-Tadweer Image Dataset v1 (in the manifest)
 
 - Source: E-Tadweer Image Dataset v1, Mendeley Data, [doi page](https://data.mendeley.com/datasets/bndsgcspbx/1).
-- License: CC BY 4.0, stated in the dataset's structured license field on that page.
-- Size: about 2.14 GB archive. It is kept on a laptop, not in this repository, and not copied to the robot computer.
+- License: CC BY 4.0. The dataset page states "CC BY 4.0" and links to the CC BY 4.0 license.
+- Archive: `ETID.zip`, 2.14 GB, SHA-256 `518d1f20407f23ae4a09b7cd9da30877799e815907fc602c43ba25c214bc9b63`.
+  The archive is kept outside the repository. It is not copied off the laptop that runs the robot.
+- Extracted files: `data/five-classes/<Class>/ETID/<source folder>/`, with the source folder kept
+  so the origin of each file is clear.
+- Folder mapping: `Battery` to Power, `PCB` to Boards, `Mobile` and `Mouse` to Devices, `Cable` to Cables.
+  `Keyboard` (684 images) and `Laptop` (528 images) are not mapped, not extracted and not in the manifest.
+  The archive's `__MACOSX` folder, `.DS_Store` files and non-image files are skipped.
 - Labels: image-level only (one class per image), no bounding boxes.
-- Image counts per class as the captain reported them: Battery 1,452; PCB 1,201; Mobile 1,123; Mouse 1,098; Keyboard 684; Laptop 528; Cable 183.
-- Credit line: E-Tadweer Image Dataset v1, Mendeley Data, dataset bndsgcspbx, version 1, licensed CC BY 4.0.
-- Unverified: the archive's file list and whether "Battery" includes battery holders or power banks.
+- Image counts per source folder in the archive, as extracted: Battery 1,452; PCB 1,201; Mobile 1,123;
+  Mouse 1,098; Cable 183.
+- Credit line: Aya Sayed et al., E-Tadweer Image Dataset v1, Mendeley Data, dataset bndsgcspbx, version 1, licensed CC BY 4.0.
+- Unverified: whether "Battery" includes battery holders or power banks, whether "Cable" includes chargers,
+  and whether any image holds mixed or unlabeled objects. The labels are the archive's folder names,
+  not checked by hand. The training-sample notes ask for review of photos before use with YOLO.
 
 ## Rules followed
 
 - Only CC BY, CC BY-SA, CC0 or public domain. CC BY-NC and CC BY-ND were excluded.
-- Each file keeps its own author and license from its source page, not a summary.
+- Each file keeps its own author and license from its source page, not a summary. E-Tadweer files use
+  the dataset-level license and credit.
 - Wikimedia Commons files are matched to a search term. Labels come from that term and have not been checked by hand.
 - Open Images rows use only validation-split images with a verified positive label for the class.
 
