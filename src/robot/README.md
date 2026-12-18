@@ -17,6 +17,7 @@ stop.
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
+  <tr><td><code>recorder.py</code></td><td>Saves each frame a <code>live</code> or <code>watch</code> run decided from, as the camera's own JPEG, so the run can be replayed</td></tr>
   <tr><td><code>pictures.py</code></td><td>Saves about one picture a second, and one on each change of move, of a <code>live</code> or <code>watch</code> run: the frame each move was decided from, with its boxes and move</td></tr>
 </table>
 
@@ -33,6 +34,42 @@ python src/robot/run.py replay path/to/frames
 The folder holds `.jpg` frames. An optional `frames.csv` with columns `file,t_s` gives each
 frame's time, so a real gap in the recording is replayed as a gap. Without it, frames play at
 `--fps` (10). A video can be split into frames with `ffmpeg -i clip.mp4 -r 10 frames/%05d.jpg`.
+
+A folder a `live` or `watch` run recorded (next section) also holds `run.json` and a `segment`
+column. Replaying it is a SIMULATION: the log is named `replay-<time>-SIMULATION.jsonl`, its session
+line says `"label": "SIMULATION"` with the source run and both sets of versions, and the console says
+so. The profile, policy and policy settings come from `run.json`; `--profile` replaces the profile
+and the settings, and `--policy` replaces the policy. The replay stops and arms again at each
+segment, so the policy forgets as it did live, decides each recorded frame once at its own time (no
+tick grid, so two frames closer than a tick are both decided), and writes `<replay log>-compare.csv`: for each
+frame, the recorded move and the replayed move, `same`, and `after_first_change` (`yes` for the rows
+of a segment after its first difference, once the replay is no longer on the path the robot took).
+The compare file needs the recorded run's log beside the frames folder.
+
+## Recorded frames (live and watch)
+
+Both modes save each frame a command was decided from, byte for byte as the camera sent it, in
+`<log stem>-frames/` beside the log: one `.jpg` named by the command's log line (`n`), `frames.csv`
+(`file, t_s, frame_id, n, segment`; the segment goes up at each arm) and `run.json` (the profile
+without `camera_url` and `robot_address`, the policy name and settings, versions, and how recording
+ended). A frame decided from on several ticks is saved once. The control step only queues the frame:
+when the queue (64 frames) is full the frame is dropped and counted in the log's `recording` line, and
+no command waits. Recording stops, and the run goes on, after 20 minutes of frames (12,000 at the
+default 100 ms tick; time spent disarmed or faulted does not count) or when the disk has under 2 GB free. Nothing is deleted. About 10 to 40 MB a minute (estimate). `--no-record` turns it off.
+The frames never leave the laptop: `tools/robot-loop/copy_runs.py` does not copy them. See
+`docs/decisions/ADR-run-recording.md`.
+
+## Session and outcome lines
+
+The log's session line carries `test_id` (`--test-id`, or the launchers' answer; letters, digits,
+`-`, `_`, `.`) and `versions`: `model` (the policy's `describe()`: weights name, a 12-character
+SHA-256 prefix, Ultralytics and PyTorch versions; none for Figure-8), `firmware` (`declared`, from
+the profile's `firmware`, which `install.py --firmware` writes; in `live`, also `reported`, the `fw=`
+token of the robot's `GET /health`, or `null`; `watch` never contacts the robot) and `code` (the
+profile's `code_version`, written by `install.py --code-version`). After `quit` an interactive
+console asks for an outcome (pass, fail or aborted) and a note; Enter skips each. The `outcome` line
+logs both with the counts of arms, operator stops, faults by reason, whether the policy reported
+`arrived`, and frames recorded.
 
 ## Live run
 

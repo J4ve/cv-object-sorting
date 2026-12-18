@@ -45,15 +45,29 @@ def copy_loop(dest: Path) -> None:
         shutil.copy2(path, dest / "src" / "robot" / path.name)
 
 
-def write_profile(dest: Path, camera_url: str, robot_address: str, rotate: int, force: bool) -> None:
+def code_version() -> str:
+    """The commit this copy of the loop is installed from, with a + when the working copy has edits."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
+    return git("rev-parse", "--short", "HEAD") + ("+" if git("status", "--porcelain", "--", "src", "tools") else "")
+
+
+def write_profile(dest: Path, camera_url: str, robot_address: str, rotate: int, force: bool,
+                  firmware: str = None, code: str = None) -> None:
+    """firmware and code go into the profile on every install, even one that keeps the rest of it:
+    they describe what was just installed, and each run's log carries them."""
     target = dest / "src" / "robot" / "profile.json"
     if target.exists() and not force:
+        profile = json.loads(target.read_text(encoding="utf-8-sig"))
         print(f"Keeping the existing {target} (pass --force-profile to rewrite it)")
-        return
-    profile = json.loads((ROOT / "src" / "robot" / "profile.example.json").read_text(encoding="utf-8"))
-    profile["camera_url"] = camera_url
-    profile["robot_address"] = robot_address
-    profile["rotate"] = rotate
+    else:
+        profile = json.loads((ROOT / "src" / "robot" / "profile.example.json").read_text(encoding="utf-8"))
+        profile["camera_url"] = camera_url
+        profile["robot_address"] = robot_address
+        profile["rotate"] = rotate
+    for key, value in (("firmware", firmware), ("code_version", code)):
+        if value:
+            profile[key] = value
     target.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {target}")
 
@@ -84,6 +98,8 @@ def main(argv=None) -> int:
     parser.add_argument("--rotate", type=int, default=DEFAULT_ROTATE, choices=[0, 90, 180, 270])
     parser.add_argument("--runs-remote", default=DEFAULT_RUNS_REMOTE, help="git repository that receives each run")
     parser.add_argument("--runs-branch", default=DEFAULT_RUNS_BRANCH, help="branch of --runs-remote for the runs")
+    parser.add_argument("--firmware", help="the robot's firmware version (commit) as flashed, written to the profile and each run's log")
+    parser.add_argument("--code-version", action="store_true", help="write the commit this install is made from to the profile and each run's log")
     parser.add_argument("--force-profile", action="store_true", help="rewrite profile.json and runs.json if they exist")
     parser.add_argument("--skip-weights", action="store_true", help="do not download YOLO26n now")
     args = parser.parse_args(argv)
@@ -107,7 +123,8 @@ def main(argv=None) -> int:
                  "YOLO(sys.argv[1]); print('YOLO26n loads from', sys.argv[1])")
         run([py, "-c", check, weights], cwd=dest)
 
-    write_profile(dest, args.camera_url, args.robot_address, args.rotate, args.force_profile)
+    write_profile(dest, args.camera_url, args.robot_address, args.rotate, args.force_profile,
+                  args.firmware, code_version() if args.code_version else None)
     write_runs_settings(dest, args.runs_remote, args.runs_branch, args.force_profile)
     if args.launchers:
         write_launchers(dest, args.launchers.resolve())

@@ -54,13 +54,17 @@ _FORK_CLOSE = 0.5                      # a fork the robot must not drive into
 
 
 def load_settings(path=CONFIG):
+    given = json.loads(Path(path).read_text(encoding="utf-8-sig")) if Path(path).exists() else {}
+    return check_settings(given)
+
+
+def check_settings(given):
+    """The defaults with `given` laid over them, or ValueError."""
     settings = dict(DEFAULTS)
-    if Path(path).exists():
-        given = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-        unknown = sorted(set(given) - set(DEFAULTS))
-        if unknown:
-            raise ValueError("unknown Figure-8 setting: %s" % ", ".join(unknown))
-        settings.update(given)
+    unknown = sorted(set(given) - set(DEFAULTS))
+    if unknown:
+        raise ValueError("unknown Figure-8 setting: %s" % ", ".join(unknown))
+    settings.update(given)
     if settings["line"] not in ("white", "black"):
         raise ValueError('Figure-8 line must be "white" or "black"')
     for key, (low, high) in _LIMITS.items():
@@ -267,6 +271,13 @@ class Figure8Policy:
     def __init__(self, settings=None):
         self.settings = settings or load_settings()
         self.reset()
+
+    def use_settings(self, settings):
+        """Settings a recorded run saved."""
+        self.settings = check_settings(settings)
+
+    def current_settings(self):
+        return dict(self.settings)
 
     def reset(self):
         self._seq = None

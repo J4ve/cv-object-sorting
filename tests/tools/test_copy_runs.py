@@ -92,6 +92,22 @@ class CopyRuns(unittest.TestCase):
                          (FRAMES / "frame-3.jpg").read_bytes())
         self.assertEqual(rig.blob("runs/watch-20261217-150000-000001.jsonl"), log_of(5).encode("utf-8"))
 
+    def test_a_runs_recorded_frames_never_leave_the_laptop(self):
+        # Later ask (run recording): raw frames, frames.csv and run.json stay where the run was made.
+        rig = Rig(self.folder)
+        rig.add_run("watch-20261217-160000-000002")
+        frames = rig.logs / "watch-20261217-160000-000002-frames"
+        frames.mkdir()
+        (frames / "000005.jpg").write_bytes((FRAMES / "frame-1.jpg").read_bytes())
+        (frames / "frames.csv").write_text("file,t_s,frame_id,n,segment\n000005.jpg,12.5,40,5,1\n", encoding="utf-8")
+        (frames / "run.json").write_text('{"profile": {"rotate": 90}}', encoding="utf-8")
+        (rig.logs / "replay-20261217-160500-000003-SIMULATION-compare.csv").write_text("segment\n", encoding="utf-8")
+        copy_runs.copy_runs(rig.root)
+        self.assertEqual(sorted(rig.on_remote()), [
+            "runs/watch-20261217-160000-000002-pictures/000005-S.jpg",
+            "runs/watch-20261217-160000-000002-pictures/000006-S.jpg",
+            "runs/watch-20261217-160000-000002.jsonl"])
+
     def test_a_run_made_offline_is_pushed_by_the_next_run(self):
         rig = Rig(self.folder, remote_exists=False)
         rig.add_run("live-20261217-150000-000001")

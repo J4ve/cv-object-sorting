@@ -63,7 +63,8 @@ class _RobotHandler(BaseHTTPRequestHandler):
                 return
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", "2")
+            body = robot.health.encode() if self.path == "/health" and robot.health else b"OK"
+            self.send_header("Content-Length", str(len(body)))
             if mode == "trickle":
                 # A header line every 0.15 s: each read beats the socket timeout, the
                 # whole reply takes 1.5 s, so only a total deadline cuts it short.
@@ -72,7 +73,7 @@ class _RobotHandler(BaseHTTPRequestHandler):
                     time.sleep(0.15)
                     self.send_header("X-Slow", str(i))
             self.end_headers()
-            self.wfile.write(b"OK")
+            self.wfile.write(body)
         except OSError:
             pass  # the client gave up, which these modes exist to provoke
 
@@ -87,6 +88,7 @@ class RobotStandIn(_Server):
         self.stall_request = None  # the number of one request to answer 2 s late
         self.connection_headers = []
         self.mode = "ok"
+        self.health = None  # the body of GET /health; None answers "OK" like any other path
         super().__init__(_RobotHandler)
 
     def paths(self):

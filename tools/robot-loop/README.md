@@ -21,6 +21,9 @@ the profile values (defaults: `http://10.131.59.191:4747/video`, `10.131.59.242`
 and `--runs-branch` to change where runs are copied (defaults: the private repository
 `https://github.com/J4ve/harveyrobot-runs.git`, branch `main`). An existing profile or `runs.json` is
 kept unless `--force-profile` is passed. `--skip-weights` leaves the weights for the first run.
+`--firmware <commit>` writes the firmware version the robot was flashed with to the profile, and
+`--code-version` writes the commit this install is made from (with `+` if `src` or `tools` have
+uncommitted edits); both go to every run's log, and a reinstall that keeps the profile still refreshes them.
 
 ## Launchers
 
@@ -31,14 +34,18 @@ kept unless `--force-profile` is passed. `--skip-weights` leaves the weights for
 </table>
 
 The page is at `http://127.0.0.1:8765/` while either runs. Type `stop`, or press Enter, in the console
-to stop. Either run saves about one picture a second of what it decided next to its log in
+to stop. Each launcher first asks for a test id (letters, digits, `-`, `_`, `.`; Enter skips), and after `quit` the
+console asks for the run's outcome (pass, fail or aborted) and a note. Either run also records every frame
+it decided from in `<log>-frames` (turn that off by adding `--no-record` to the launcher's `run.py` line).
+Either run saves about one picture a second of what it decided next to its log in
 `src/robot/logs` (see `src/robot/README.md`).
 
 ## Copying runs off this computer
 
 When a run ends, either launcher runs `copy_runs.py`, which pushes every run's log (`.jsonl`) and its
 pictures (`.jpg`) to the git repository named in `src/robot/runs.json`, under `runs/`. Only those two
-kinds of file are copied, so nothing else in the folder (the profile, a firmware file, a password) can
+kinds of file are copied, so the recorded frames (`-frames` folders, which can reach hundreds of
+megabytes) stay on the laptop, and nothing else in the folder (the profile, a firmware file, a password) can
 leave this computer. It keeps its clone in `runs-repo` in the loop's folder and deletes nothing from
 `src/robot/logs`.
 
