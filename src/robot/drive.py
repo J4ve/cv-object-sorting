@@ -3,6 +3,8 @@
 The request and reply are those of firmware/HarveyRobot: GET /cmd?d=F|B|L|R|S&s=0..255,
 answered 200 "OK". The firmware takes an unknown d as stop and stops by itself after
 600 ms without a command, which stays the backup when this computer or the link fails.
+While a press on the robot's own drive page holds the wheels, and for 1 s after it, the
+firmware still answers "OK" but does not act on these commands.
 """
 import http.client
 import socket

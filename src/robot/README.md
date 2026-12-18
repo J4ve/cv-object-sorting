@@ -73,8 +73,9 @@ logs both with the counts of arms, operator stops, faults by reason, whether the
 
 ## Live run
 
-<mark>A live run can move the motors.</mark> Keep a hand on the motor battery switch, and close
-the robot's own control page on every device before arming.
+<mark>A live run can move the motors.</mark> Keep a hand on the motor battery switch. A press on the
+robot's own control page takes over the wheels while held, and the loop drives again about 1 s
+after release (see Safety rules).
 
 1. Copy `profile.example.json` to `profile.json` (git ignores it).
 2. Set `camera_url` to the phone app's video stream and `robot_address` to the robot's name or
@@ -265,13 +266,14 @@ can in a dark frame where a hand held it. A drink can is untested.
   <tr><td>Robot link</td><td>One request at a time. A late or missing reply is never a fault, however many come in a row: the loop logs a <code>reply_missed</code> event (with the count in a row), sends the newest decision on the next tick, never the missed command, and logs <code>reply_back</code> when a reply arrives. The dashboard shows the count as "Robot link". Only a wrong reply (not HTTP 200 OK) is a fault. Nothing is retried or queued. There is no limit on a long outage: the firmware's stop timer is the safety net.</td></tr>
   <tr><td>Fault</td><td>One stop is sent and the state latches. A fault from lost or stale video clears to disarmed once a fresh picture is back. Any other fault, a frozen picture included, needs <code>stop</code>. Either way no move is sent until the next <code>arm</code>.</td></tr>
   <tr><td>Firmware watchdog</td><td>The ESP32 stops the motors after 600 ms without a command, whatever this computer does.</td></tr>
-  <tr><td>Manual recovery</td><td>While disarmed or faulted, the robot's own control page drives it as before.</td></tr>
+  <tr><td>Drive page</td><td>While disarmed or faulted, the robot's own control page drives it as before. While armed, a press on it (a button, a key or the gamepad) takes over the wheels while held: the firmware answers the loop's commands <code>OK</code> but ignores them until 1 s after the page's last command, so the loop drives again about 1 s after release. Meanwhile the loop keeps deciding and logs its commands as sent. The page's STOP stops the wheels the same way, and the loop drives again 1 s later. A <code>stop</code> on this computer while a press is held disarms the loop at once, and the wheels stop when the press is let go.</td></tr>
 </table>
 
 Two limits this software cannot remove:
 
-- The firmware accepts commands from any device on its network. The laptop cannot lock out the
-  control page, so closing it is the operator's step.
+- The firmware accepts commands from any device on its network. A request carrying `manual=1`
+  takes over as a press on the control page does, from any device; every other one counts as the
+  loop's.
 - The video stream carries no capture time. A steady delay inside the phone or network is not
   detected; only gaps and frozen pictures are.
 
