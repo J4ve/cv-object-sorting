@@ -1,0 +1,163 @@
+"""Go-to-sign policy: turn toward one printed station sign and drive up to it, in short steps.
+
+    python src/robot/run.py live --policy src.robot.goto_sign:policy
+
+A station sign carries an ArUco marker (4x4, dictionary DICT_4X4_50). Each frame is turned by
+the profile's `rotate` and searched for the marker named by `marker_id`. The policy moves in
+steps: one short move, a stop, then a look at a picture taken after the robot came to rest.
+
+On HarveyRobot one 0.25 s pivot at speed 105 turned the camera's view by about half its width
+(floor test, Dec 18), and the detector of the go-to-item policy took 0.5 to 1.3 s a frame on the
+laptop that drives it. A turn held until the target looks centered would overshoot by the time
+the picture caught up, so each move is short and is judged only from a picture taken after it.
+"""
+import time
+from pathlib import Path
+import json
+
+from src.robot.controller import Decision
+from src.robot.goto_item import turn_upright
+
+SETTINGS_NAME = "goto_sign.json"
+# The numbers come from the floor pulses, not from an approach: none is tuned on a drive yet.
+DEFAULT_SETTINGS = {
+    "marker_id": 20,        # the sign to drive to; the printed signs carry 20 to 24
+    "turn_speed": 105,
+    "turn_s": 0.1,          # one turn step; the firmware's 0.15 s full-power start covers all of it
+    "forward_speed": 130,
+    "forward_s": 0.3,       # one forward step
+    "settle_s": 0.5,        # after a stop, pictures that arrived sooner are not judged
+    "center": 0.10,         # sign center farther than this from the middle (of the width) turns
+    "arrive_width": 0.36,   # sign at least this wide (of the picture's width): arrived
+    "scan": "none",         # with the sign out of view: "none" waits, "L" or "R" turns a step that way
+}
+
+
+def check_settings(given):
+    settings = dict(DEFAULT_SETTINGS)
+    if not isinstance(given, dict) or set(given) - set(settings):
+        raise ValueError("%s may only set %s" % (SETTINGS_NAME, ", ".join(settings)))
+    settings.update(given)
+    for key, low, high in (("marker_id", 0, 49), ("turn_speed", 1, 255), ("forward_speed", 1, 255)):
+        if type(settings[key]) is not int or not low <= settings[key] <= high:
+            raise ValueError("%s %s must be a whole number from %d to %d" % (SETTINGS_NAME, key, low, high))
+    # Each step stays under the firmware's 600 ms watchdog only because the loop resends it every
+    # tick; the cap keeps one mistaken step short.
+    for key, low, high in (("turn_s", 0.05, 0.5), ("forward_s", 0.05, 0.5), ("settle_s", 0.1, 3.0),
+                           ("center", 0.01, 0.45), ("arrive_width", 0.05, 1.0)):
+        value = settings[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError("%s %s must be a number from %s to %s" % (SETTINGS_NAME, key, low, high))
+    if settings["scan"] not in ("none", "L", "R"):
+        raise ValueError("%s scan must be none, L or R" % SETTINGS_NAME)
+    return settings
+
+
+def load_settings(folder):
+    path = Path(folder) / SETTINGS_NAME
+    return check_settings(json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {})
+
+
+class ArucoSigns:
+    """Finds 4x4 ArUco markers; returns (id, left, top, right, bottom) in fractions of the picture."""
+
+    def __init__(self):
+        import cv2
+        import numpy
+        self._cv2, self._np = cv2, numpy
+        self._detector = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50))
+
+    def __call__(self, picture):
+        gray = self._cv2.cvtColor(self._np.asarray(picture), self._cv2.COLOR_RGB2GRAY)
+        corners, ids, _ = self._detector.detectMarkers(gray)
+        height, width = gray.shape
+        found = []
+        for points, marker in zip(corners if ids is not None else [], ids.flatten() if ids is not None else []):
+            xs, ys = points[0][:, 0], points[0][:, 1]
+            found.append((int(marker), float(xs.min()) / width, float(ys.min()) / height,
+                          float(xs.max()) / width, float(ys.max()) / height))
+        return found
+
+
+class GoToSign:
+    def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic):
+        self._detector = detector
+        self._settings = settings
+        self._rotate = rotate
+        self._clock = clock  # the live loop's clock, which also stamps each frame's arrival
+        self._preset = None
+        self.reset()
+
+    def use_settings(self, settings):
+        self._preset = check_settings(settings)
+
+    def current_settings(self):
+        return dict(self._settings) if self._settings else None
+
+    def describe(self):
+        import cv2
+        return {"detector": "ArUco DICT_4X4_50", "opencv": cv2.__version__}
+
+    def prepare(self, profile, folder):
+        self._rotate = profile["rotate"]
+        self._settings = self._preset or load_settings(folder)
+        if self._detector is None:
+            self._detector = ArucoSigns()
+
+    def reset(self):
+        """Called at every arm: the robot may have been moved, so the step in progress is dropped."""
+        self._step = None       # (command, speed, until, why, observed) while a move runs
+        self._settled_at = None  # pictures that arrived before this time are not judged
+        self._arrived = False
+
+    def __call__(self, frame):
+        now = self._clock()
+        if self._step:
+            command, speed, until, why, observed = self._step
+            if now < until:
+                return Decision(command, why, speed=speed, observed=observed)
+            self._step = None
+            self._settled_at = now + self._settings["settle_s"]
+        if self._settled_at is not None and (now < self._settled_at or frame.t < self._settled_at):
+            return Decision("S", "settling: waiting for a picture taken after the stop")
+        if self._arrived:
+            return Decision("S", "arrived: holding until the next arm")
+        return self._decide(frame, now)
+
+    def _decide(self, frame, now):
+        settings = self._settings
+        signs = self._detector(turn_upright(frame.jpeg, self._rotate))
+        boxes = [{"label": "sign %d" % marker, "confidence": 1.0,
+                  "box": [round(v, 4) for v in (left, top, right, bottom)]}
+                 for marker, left, top, right, bottom in signs]
+        wanted = [s for s in signs if s[0] == settings["marker_id"]]
+        observed = {"boxes": boxes, "target": None, "offset": None, "width": None}
+        if len(wanted) != 1:
+            why = "sign %d not in view" % settings["marker_id"] if not wanted else "sign seen twice"
+            if not wanted and settings["scan"] != "none":
+                return self._start(settings["scan"], settings["turn_speed"], settings["turn_s"], now,
+                                   why + ": scanning", observed)
+            return Decision("S", why, observed=observed)
+        marker, left, top, right, bottom = wanted[0]
+        offset, width = (left + right) / 2 - 0.5, right - left
+        observed.update(target=boxes[signs.index(wanted[0])], offset=round(offset, 4), width=round(width, 4))
+        # Rounded, so a value exactly on a line does not tip over on binary floating point.
+        if round(width, 6) >= settings["arrive_width"]:
+            self._arrived = True
+            return Decision("S", "arrived: sign %d is %.2f of the width wide" % (marker, width), observed=observed)
+        if round(abs(offset), 6) > settings["center"]:
+            command = "L" if offset < 0 else "R"
+            return self._start(command, settings["turn_speed"], settings["turn_s"], now,
+                               "sign %s of the middle by %.2f" % ("left" if offset < 0 else "right", abs(offset)),
+                               observed)
+        return self._start("F", settings["forward_speed"], settings["forward_s"], now,
+                           "sign centered, %.2f of the width wide" % width, observed)
+
+    def _start(self, command, speed, seconds, now, why, observed):
+        why = "%s: %s step of %.2f s" % (why, command, seconds)
+        self._step = (command, speed, now + seconds, why, observed)
+        return Decision(command, why, speed=speed, observed=observed)
+
+
+# What `--policy src.robot.goto_sign:policy` loads. run.py calls its prepare() once before the loop.
+policy = GoToSign()

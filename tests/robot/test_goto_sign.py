@@ -1,0 +1,98 @@
+"""Intent (the task's goal: approach a printed station sign, then stop at it): the go-to-sign
+policy finds the sign's ArUco marker in a real picture, turns toward it and drives up to it in
+short steps, judges only pictures taken after a step's stop (floor test, Dec 18: one 0.25 s
+pivot turned about half the view, so a held turn overshoots), and holds once the sign is wide
+enough. Pictures are a real sample photo with the printed signs' marker drawn onto it."""
+import io
+import unittest
+
+import cv2
+import numpy
+from PIL import Image
+
+from standins import PHOTOS
+
+from src.robot.camera import Frame
+from src.robot.goto_sign import GoToSign, check_settings
+
+SETTINGS = check_settings({"marker_id": 20, "turn_speed": 105, "turn_s": 0.1, "forward_speed": 130,
+                           "forward_s": 0.3, "settle_s": 0.5, "center": 0.10, "arrive_width": 0.36})
+
+
+def picture_with_sign(center_x, width, marker_id=20):
+    """A real photo, 480 x 640, with a marker `width` of the picture wide centered at `center_x`."""
+    with Image.open(io.BytesIO(PHOTOS[0])) as photo:
+        canvas = numpy.array(photo.convert("RGB").resize((480, 640)))
+    side = int(width * 480)
+    marker = cv2.aruco.generateImageMarker(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50),
+                                           marker_id, side, borderBits=1)
+    quiet = side // 6  # the white border a printed sign has around its marker
+    sign = numpy.full((side + 2 * quiet, side + 2 * quiet), 255, numpy.uint8)
+    sign[quiet:quiet + side, quiet:quiet + side] = marker
+    left, top = int(center_x * 480) - side // 2 - quiet, 200
+    canvas[top:top + sign.shape[0], left:left + sign.shape[1]] = sign[:, :, None]
+    out = io.BytesIO()
+    Image.fromarray(canvas).save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+class Rig:
+    def __init__(self):
+        self.now = 100.0
+        self.policy = GoToSign(settings=SETTINGS, rotate=0, clock=lambda: self.now)
+        self.policy.prepare({"rotate": 0}, folder=".")
+        self.policy._settings = SETTINGS
+        self.seq = 0
+
+    def look(self, jpeg, arrived_at=None):
+        self.seq += 1
+        return self.policy(Frame(self.seq, self.now if arrived_at is None else arrived_at, jpeg, 0.0))
+
+
+class Steps(unittest.TestCase):
+    def test_a_sign_left_of_the_middle_gives_one_short_left_step_then_a_stop(self):
+        rig = Rig()
+        jpeg = picture_with_sign(0.25, 0.15)
+        first = rig.look(jpeg)
+        self.assertEqual((first.command, first.speed), ("L", 105))
+        self.assertAlmostEqual(first.observed["offset"], -0.25, delta=0.02)
+        rig.now += 0.05
+        self.assertEqual(rig.look(jpeg).command, "L")
+        rig.now += 0.06
+        self.assertEqual(rig.look(jpeg).command, "S")
+
+    def test_no_picture_that_arrived_before_the_settle_ended_is_judged(self):
+        rig = Rig()
+        jpeg = picture_with_sign(0.25, 0.15)
+        rig.look(jpeg)
+        rig.now += 0.11                       # the step ends: stop, settle until now + 0.5
+        rig.look(jpeg)
+        rig.now += 0.6                        # past the settle, but the newest picture is old
+        stale = rig.look(jpeg, arrived_at=rig.now - 0.2)
+        self.assertEqual(stale.command, "S")
+        self.assertTrue(stale.reason.startswith("settling"), stale.reason)
+        self.assertEqual(rig.look(jpeg).command, "L")   # a picture from after the settle
+
+    def test_a_centered_sign_far_away_gives_a_forward_step_at_the_forward_speed(self):
+        decision = Rig().look(picture_with_sign(0.52, 0.15))
+        self.assertEqual((decision.command, decision.speed), ("F", 130))
+        self.assertAlmostEqual(decision.observed["width"], 0.15, delta=0.02)
+
+    def test_a_sign_wide_enough_stops_and_holds_until_the_next_arm(self):
+        rig = Rig()
+        arrived = rig.look(picture_with_sign(0.5, 0.40))
+        self.assertEqual(arrived.command, "S")
+        self.assertTrue(arrived.reason.startswith("arrived"), arrived.reason)
+        rig.now += 1
+        self.assertEqual(rig.look(picture_with_sign(0.2, 0.15)).command, "S")
+        rig.policy.reset()
+        self.assertEqual(rig.look(picture_with_sign(0.2, 0.15)).command, "L")
+
+    def test_another_sign_alone_does_not_move_the_robot(self):
+        decision = Rig().look(picture_with_sign(0.25, 0.15, marker_id=22))
+        self.assertEqual(decision.command, "S")
+        self.assertEqual(decision.observed["boxes"][0]["label"], "sign 22")
+
+
+if __name__ == "__main__":
+    unittest.main()
