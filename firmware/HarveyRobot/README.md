@@ -86,7 +86,7 @@ drive command: it leaves the watchdog and the motors alone.
 <table>
   <tr><th>Part</th><th>Must have</th></tr>
   <tr><td>Network to join</td><td>2.4 GHz (the ESP32 has no 5 GHz radio), WPA2-Personal with a password and no sign-in page, gives out addresses, lets its devices reach each other, stays on without Internet, and has room for the robot, the computer and the camera. WPA3-only networks are untested.</td></tr>
-  <tr><td>Robot board</td><td>A classic ESP32 that builds with core 4.0.0 as "ESP32 Dev Module" (<code>esp32:esp32:esp32</code>), wired to pins 13, 26, 27, 32, 33 and 25 for the motors 18, 19, 21 and 22 for the LEDs and 23 for the buzzer. ESP32-S2, S3, C3 and C6 need another build target and a pin check.</td></tr>
+  <tr><td>Robot board</td><td>A classic ESP32 that builds with core 4.0.0 as "ESP32 Dev Module" (<code>esp32:esp32:esp32</code>), wired to pins 13, 26, 27, 32, 33 and 25 for the motors, 18, 19, 21 and 22 for the LEDs and 23 for the buzzer. ESP32-S2, S3, C3 and C6 need another build target and a pin check.</td></tr>
 </table>
 
 Host tests (need only a C++17 compiler, no robot): `sh tests/firmware/run.sh`.
