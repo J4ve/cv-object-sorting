@@ -398,7 +398,9 @@ Rules that come from floor test 5's camera-only checks:
 With `"avoid": true`, before each forward step to the sign the mission runs the item detector on the
 picture. A box is in the way when its bottom edge reaches below the middle of the picture (an object
 standing on the floor ahead; the wall and the signs end higher up), it overlaps the middle 0.3 to 0.7
-of the width, less than half of it lies in the scooper, and it does not overlap the sign.
+of the width, less than half of it lies in the scooper, its bottom edge does not reach past the
+scooper's middle (the scooper hides the floor below its top edge, so such a box is the scooper, its
+load or something at the camera), and it does not overlap the sign.
 
 <table>
   <tr><th>What it sees</th><th>Command</th></tr>

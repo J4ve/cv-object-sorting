@@ -52,6 +52,9 @@ DEFAULT_SETTINGS = {
 # floor ahead; the wall and the signs end higher up) and overlaps PATH, the middle of the picture
 # the robot drives into. Around one, the robot turns away in turn steps, at most AVOID_TURNS, then
 # takes PASS_STEPS forward steps with the path clear before it looks for the sign again.
+# The scooper hides the floor below its top edge, so a box reaching past the scooper's middle is the
+# scooper, its load or something at the camera. The share-inside test alone missed it: a live run's
+# log (live-20261218-091919) holds the scooper boxed as a sink with only 43% of the box inside.
 FLOOR_LINE = 0.5
 PATH = (0.3, 0.7)
 AVOID_TURNS = 6
@@ -241,6 +244,7 @@ class GoToSign:
             x0, y0, x1, y1 = box["box"]
             in_scooper = max(0.0, min(right, x1) - max(left, x0)) * max(0.0, min(bottom, y1) - max(top, y0))
             if (y1 <= FLOOR_LINE or x1 <= PATH[0] or x0 >= PATH[1] or in_scooper >= 0.5 * (x1 - x0) * (y1 - y0)
+                    or y1 > (top + bottom) / 2
                     or (target and x0 < target["box"][2] and x1 > target["box"][0]
                         and y0 < target["box"][3] and y1 > target["box"][1])):
                 continue
