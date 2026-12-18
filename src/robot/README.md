@@ -14,6 +14,7 @@ stop.
   <tr><td><code>events.py</code></td><td>The timestamped decision and event log</td></tr>
   <tr><td><code>run.py</code></td><td>The <code>replay</code>, <code>live</code> and <code>watch</code> commands</td></tr>
   <tr><td><code>dashboard.py</code></td><td>The page on this computer that shows the loop's camera, boxes, move and state, with a Stop button</td></tr>
+  <tr><td><code>phones.py</code></td><td>The page's Swap a phone actions: find, check and save the robot's and the camera phone's addresses</td></tr>
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
@@ -105,7 +106,8 @@ default 90), the policy's boxes with label and confidence, the move with its rea
 state (and the fault reason), frames per second, the frame's age now and at the decision, the
 policy time per frame, and the robot's reply time. It redraws at most 10 times a second in its own
 thread, so it never delays a control step. Its Stop button stops the robot. There is no arm button:
-arm stays typed in the console. It sends the robot nothing but that stop, and no LED request.
+arm stays typed in the console. It sends the robot nothing but that stop, and no LED request,
+apart from the `GET /health` of the Swap a phone page below.
 
 A policy shows boxes by putting `{"boxes": [{"label": "cup", "confidence": 0.77, "box": [left, top,
 right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the picture as turned by
@@ -116,6 +118,25 @@ right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the pict
   <tr><td><code>rotate</code></td><td>Degrees clockwise the page turns the frame (default 90)</td></tr>
   <tr><td><code>dashboard_port</code></td><td>Port of the page on 127.0.0.1 (default 8765, 0 picks a free one)</td></tr>
 </table>
+
+### Swap a phone
+
+The page's Swap a phone link opens `/phones`, with numbered steps to replace the hotspot phone (the
+Wi-Fi the robot, this computer and the camera phone all join) or the camera phone, and three buttons
+for each address:
+
+<table>
+  <tr><th>Button</th><th>What it does</th></tr>
+  <tr><td>Find robot</td><td>Sends <code>GET /health</code> to every address of this computer's private /24 networks at once (about 6 s; at most 4 networks) and fills in the one whose reply is the robot's joined status line</td></tr>
+  <tr><td>Test (robot)</td><td>Sends <code>GET /health</code> to the typed address and shows whether the robot has joined, its signal and its time on</td></tr>
+  <tr><td>Test (camera)</td><td>Reads the typed DroidCam address (an IP address alone gets port 4747 and <code>/video</code>) and shows its first picture, or says it is busy or not answering. An address naming the robot's <code>/cmd</code> route or its hotspot address <code>192.168.4.1</code> is refused unsent</td></tr>
+  <tr><td>Save</td><td>Writes <code>camera_url</code> or <code>robot_address</code> into the profile file the loop started with, and nothing else. The running loop keeps its addresses: restart it to use the saved ones</td></tr>
+</table>
+
+The new hotspot's name and password go into the robot's own setup page
+(`firmware/HarveyRobot/README.md`, Change the network from a phone), which the steps link to. This
+page never asks for, shows or saves a password. Nothing it sends moves a motor. Find was checked on
+a phone hotspot against the robot; Test (camera) was checked only against a stand-in camera.
 
 The command log lines also carry `policy_ms`, the policy's time for that frame.
 
