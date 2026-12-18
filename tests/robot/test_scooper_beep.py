@@ -127,13 +127,17 @@ class Beeper(unittest.TestCase):
         self.addCleanup(self.camera.close)
         self.addCleanup(self.robot.close)
 
-    def watch_with_beep(self, policy, seconds):
+    def watch_with_beep(self, policy, seconds, stop_after=None):
         profile = dict(run.load_profile(None, False), camera_url=self.camera.url, dashboard_port=0,
                        robot_address="127.0.0.1", robot_port=self.robot.port)
         stream = io.StringIO()
 
         def typed():
-            time.sleep(seconds)
+            if stop_after is not None:
+                time.sleep(stop_after)
+                self.at_stop = len(self.robot.paths())
+                yield "stop"
+            time.sleep(seconds - (stop_after or 0))
             yield "quit"
 
         run.watch(profile, policy, stream, typed(), io.StringIO(), None, None, beep=True)
@@ -153,6 +157,11 @@ class Beeper(unittest.TestCase):
 
         self.watch_with_beep(until_1_s, 3.0)
         self.assertIn(len(self.robot.paths()), (1, 2))
+
+    def test_beeping_ends_once_the_loop_is_stopped_even_while_the_policy_still_asks(self):
+        self.watch_with_beep(lambda frame: Decision("S", "arrived", observed={"beep": True}), 3.5, stop_after=1.5)
+        self.assertGreaterEqual(self.at_stop, 1)
+        self.assertLessEqual(len(self.robot.paths()) - self.at_stop, 1)  # at most one already on its way
 
 
 if __name__ == "__main__":
