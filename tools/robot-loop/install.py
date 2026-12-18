@@ -116,17 +116,21 @@ def main(argv=None) -> int:
     parser.add_argument("--code-version", action="store_true", help="write the commit this install is made from to the profile and each run's log")
     parser.add_argument("--force-profile", action="store_true", help="rewrite profile.json and runs.json if they exist")
     parser.add_argument("--skip-weights", action="store_true", help="do not download YOLO26n now")
+    parser.add_argument("--into-this-python", action="store_true",
+                        help="install the packages into the Python running this script, with no .venv-detector "
+                             "(the portable zip: a venv records its folder, so it stops working when moved)")
     args = parser.parse_args(argv)
 
     dest = args.dest.resolve()
     copy_loop(dest)
 
-    py = dest / ".venv-detector" / "Scripts" / "python.exe"
+    py = Path(sys.executable) if args.into_this_python else dest / ".venv-detector" / "Scripts" / "python.exe"
     if not py.exists():
         print("Creating the Python environment")
         run([sys.executable, "-m", "venv", dest / ".venv-detector"])
     print("Installing the pinned CPU PyTorch, torchvision and Ultralytics")
-    run([py, "-m", "pip", "install", "--disable-pip-version-check",
+    # A portable build ships no .pyc: pip would compile them with this computer's folder names inside.
+    run([py, "-m", "pip", "install", "--disable-pip-version-check", *(["--no-compile"] if args.into_this_python else []),
          "--index-url", "https://download.pytorch.org/whl/cpu", "--extra-index-url", "https://pypi.org/simple",
          "-r", dest / PINNED])
 
