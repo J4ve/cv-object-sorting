@@ -8,7 +8,8 @@ away. The robot then holds still and names the item: it cuts `item_box` out of e
 picture and runs the five-class model (item_class.py). Once `agree_frames` pictures in a row give
 the same class at `min_confidence` or more, the container leg goes to that class's sign
 (`markers`). If no class is agreed within `identify_s` seconds, the robot stays stopped until the
-next arm, so an item the model cannot name never goes to a guessed sign.
+next arm, so an item the model cannot name never goes to a guessed sign. The mission's box for the
+item in the scooper stays on the page while it is named, and from then on reads "<class> in scooper".
 
 Settings: `sorting.json` beside the profile may set the keys of DEFAULT_SETTINGS. The legs still
 read `mission.json`; its `marker_id` is replaced by the sign of the item's class.
@@ -70,9 +71,9 @@ class SortingMission(Mission):
         self._rotate = 90
         super().__init__(clock=clock, **mission)
 
-    def use_clock(self, clock):
+    def use_clock(self, clock, sleep=None):
         self._clock = clock
-        super().use_clock(clock)
+        super().use_clock(clock, sleep)
 
     def use_settings(self, settings):
         settings = dict(settings)
@@ -129,7 +130,7 @@ class SortingMission(Mission):
             self._naming_since = now
         if self._gave_up:
             decision = Decision("S", "item not named within %g s: stopped until the next arm [naming]"
-                                % self._sorting["identify_s"])
+                                % self._sorting["identify_s"], observed={"boxes": self._carried([])})
             self._last = (frame.seq, decision)
             return decision
         picture = turn_upright(frame.jpeg, self._rotate)
@@ -144,7 +145,8 @@ class SortingMission(Mission):
             -self._sorting["agree_frames"]:]
         agreeing = len(self._votes) if len(set(self._votes)) == 1 and self._votes[0] else 0
         observed = {
-            "boxes": [{"label": "item: %s" % best, "confidence": round(confidence, 3), "box": list(box)}],
+            "boxes": self._carried([{"label": "item: %s" % best, "confidence": round(confidence, 3),
+                                     "box": list(box)}]),
             "item": {"class": best, "confidence": round(confidence, 3), "agreeing": agreeing,
                      "probabilities": {k: round(v, 3) for k, v in probabilities.items()}},
         }
@@ -152,6 +154,8 @@ class SortingMission(Mission):
             marker = self._sorting["markers"][best]
             self._chosen = (best, marker)
             self._legs[1]._settings = dict(self._settings, marker_id=marker)
+            if self._held:
+                self._held = dict(self._held, label="%s in scooper" % best)
             decision = Decision("S", "item named %s (%.2f): container is sign %d [naming]"
                                 % (best, confidence, marker), observed=observed)
         elif now - self._naming_since >= self._sorting["identify_s"]:
@@ -163,6 +167,11 @@ class SortingMission(Mission):
                                 % (best, confidence, agreeing, self._sorting["agree_frames"]), observed=observed)
         self._last = (frame.seq, decision)
         return decision
+
+    def _carried(self, boxes):
+        """The boxes with the mission's box for the item in the scooper, which the page keeps
+        drawing from loading until unloading."""
+        return boxes + [self._held] if self._held else boxes
 
 
 # What `--policy src.robot.sort_mission:policy` loads. run.py calls its prepare() once before the loop.
