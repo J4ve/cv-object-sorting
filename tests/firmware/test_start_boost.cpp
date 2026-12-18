@@ -174,8 +174,26 @@ static void turnsDriveOnlyTheOppositePairForward() {
   CHECK(stopped());
 }
 
+// Intent (captain: right wheels never run backward): Reverse must put the right
+// pair's direction pins at IN1 low, IN2 (GPIO25) high with its enable on, and hold
+// that through boost expiry and resends. A fault here would be a code cause; the
+// robot's behavior at GPIO25 itself is a wiring or board matter this cannot see.
+static void reverseHoldsRightIn2HighThroughBoostAndResends() {
+  rest();
+  board.duty[RIGHT_IN2] = 0;
+  cmd('B', 150);
+  for (int i = 0; i < 40; i++) {
+    run(10);
+    CHECK(board.level[RIGHT_IN1] == LOW && board.level[RIGHT_IN2] == HIGH);
+    CHECK(right() == (i < 14 ? BOOST_PWM : 150) && left() == right());
+    if (i % 18 == 17) cmd('B', 150);
+  }
+  CHECK(RIGHT_IN2 == 25 && board.duty[RIGHT_IN2] == 0);  // GPIO25 is only ever a digital level
+}
+
 int main() {
   setup();
+  reverseHoldsRightIn2HighThroughBoostAndResends();
   turnsDriveOnlyTheOppositePairForward();
   coldStartBoostsThenDropsToRequestedSpeed();
   repeatedSameDirectionNeverRestartsBoost();
