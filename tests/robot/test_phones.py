@@ -1,7 +1,9 @@
 """Intent (the captain's ask): the phone that hosts the hotspot, and with it the camera phone, can be
 replaced easily from the dashboard, which has the option and the instructions. Constraints of the
 same ask: the page sends no motor command, never handles a Wi-Fi password, and saves only the
-camera and robot addresses, which the loop uses from its next start."""
+camera and robot addresses, which the loop uses from its next start. Later ask: the main dashboard
+keeps the device form of the earlier links page (camera address and port, robot address and port,
+and the picture's clockwise rotation), saved together for the next start and never sent to the robot."""
 import base64
 import http.client
 import io
@@ -12,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 from standins import PHOTOS, CameraStandIn, RobotStandIn
@@ -19,10 +22,10 @@ from standins import PHOTOS, CameraStandIn, RobotStandIn
 from src.robot import run
 from src.robot.camera import LatestFrame
 from src.robot.controller import Controller, hold_still
-from src.robot.dashboard import Dashboard
+from src.robot.dashboard import HUB_PAGE, Dashboard
 from src.robot.drive import NoMotionDrive
 from src.robot.events import EventLog
-from src.robot.phones import PhoneSwap, camera_url, networks_to_search, read_status
+from src.robot.phones import PhoneSwap, camera_url, networks_to_search, read_status, save_settings
 
 # Real /health replies: the first read from HarveyRobot on the group's phone hotspot, the second
 # the hotspot-mode example of firmware/HarveyRobot/README.md.
@@ -44,6 +47,26 @@ def press(port, action, address=""):
     status, body = ask(port, "POST", "/phones/" + action, {"address": address})
     assert status == 200, (status, body)
     return json.loads(body)
+
+
+class DeviceForm(HTMLParser):
+    """The names of the fields of the main dashboard's device form, in page order."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.names, self._inside = [], False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        if tag == "form":
+            self._inside = attributes.get("id") == "devices"
+        elif self._inside and tag in ("input", "select") and attributes.get("name"):
+            self.names.append(attributes["name"])
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self._inside = False
 
 
 class Page(unittest.TestCase):
@@ -108,9 +131,11 @@ class Page(unittest.TestCase):
                          ("http://10.131.59.57:4747/video", "10.131.59.130"))
         state = json.loads(ask(self.port, "GET", "/phones/state.json")[1])
         self.assertEqual(state["running"], {"camera_url": "http://10.131.59.191:4747/video",
-                                            "robot_address": "10.131.59.242"})
+                                            "robot_address": "10.131.59.242", "robot_port": self.robot.port,
+                                            "rotate": 90})
         self.assertEqual(state["saved"], {"camera_url": "http://10.131.59.57:4747/video",
-                                          "robot_address": "10.131.59.130"})
+                                          "robot_address": "10.131.59.130", "robot_port": self.robot.port,
+                                          "rotate": 90})
 
     def test_find_robot_finds_the_joined_robot_by_its_status_only(self):
         self.robot.health = JOINED
@@ -130,7 +155,7 @@ class Page(unittest.TestCase):
         self.assertEqual((own["ok"], own["status"]["mode"]), (False, "ap"))
         self.assertEqual(self.robot.paths(), ["/health", "/health"])
 
-    def test_only_the_two_addresses_can_be_saved_and_only_from_this_computer(self):
+    def test_only_the_device_settings_can_be_saved_and_only_from_this_computer(self):
         refused = [ask(self.port, "POST", "/phones/save-speed", {"address": "255"})[0],
                    ask(self.port, "POST", "/phones/save-camera", {"address": "10.131.59.57"},
                        {"Origin": "http://evil.example"})[0],
@@ -139,8 +164,48 @@ class Page(unittest.TestCase):
         self.assertEqual(refused, [404, 403, 403])
         with self.assertRaises(ValueError):
             self.page.phones.save("speed", "255")
+        with self.assertRaises(ValueError):
+            save_settings(self.path, {"camera_url": "http://10.131.59.57:4747/video", "dashboard_port": 80})
         self.assertEqual(self.saved(), self.before)
 
+
+    def form(self, **typed):
+        """What the main dashboard's device form sends, under the field names its page gives them."""
+        names = DeviceForm(HUB_PAGE).names
+        values = dict({"camera": "10.131.59.57", "camera_port": "4747", "robot": "10.131.59.130",
+                       "robot_port": "80", "rotate": "90"}, **typed)
+        self.assertEqual(set(names), set(values))
+        status, body = ask(self.port, "POST", "/phones/save-devices", {name: values[name] for name in names})
+        self.assertEqual(status, 200, body)
+        return json.loads(body)
+
+    def test_the_device_form_saves_camera_robot_port_and_rotation_together_for_the_next_start(self):
+        answer = self.form(camera_port="4848", robot_port="8080", rotate="180")
+        self.assertTrue(answer["ok"], answer)
+        expected = dict(self.before, camera_url="http://10.131.59.57:4848/video", robot_address="10.131.59.130",
+                        robot_port=8080, rotate=180)
+        self.assertEqual(self.saved(), expected)
+        loaded = run.load_profile(self.path, True)
+        self.assertEqual((loaded["camera_url"], loaded["robot_address"], loaded["robot_port"], loaded["rotate"]),
+                         ("http://10.131.59.57:4848/video", "10.131.59.130", 8080, 180))
+        state = json.loads(ask(self.port, "GET", "/phones/state.json")[1])
+        self.assertEqual(state["running"], {"camera_url": "http://10.131.59.191:4747/video",
+                                            "robot_address": "10.131.59.242", "robot_port": self.robot.port,
+                                            "rotate": 90})
+        self.assertEqual(state["saved"], {"camera_url": "http://10.131.59.57:4848/video",
+                                          "robot_address": "10.131.59.130", "robot_port": 8080, "rotate": 180})
+        self.assertEqual(self.robot.lines, [])
+
+    def test_a_device_form_with_one_wrong_field_saves_nothing(self):
+        for wrong in ({"camera": "192.168.4.1"}, {"camera": ""}, {"robot": ""}, {"robot_port": "0"},
+                      {"robot_port": "65536"}, {"robot_port": "http"}, {"rotate": "45"}, {"rotate": "-90"}):
+            answer = self.form(**wrong)
+            self.assertFalse(answer["ok"], wrong)
+            self.assertEqual(self.saved(), self.before, wrong)
+        status = ask(self.port, "POST", "/phones/save-devices", {"camera": "10.131.59.57"},
+                     {"Origin": "http://evil.example"})[0]
+        self.assertEqual(status, 403)
+        self.assertEqual((self.saved(), self.robot.lines), (self.before, []))
 
 class TypedAddresses(unittest.TestCase):
     def test_what_droidcam_shows_becomes_its_stream_address(self):

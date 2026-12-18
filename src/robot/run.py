@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.robot.camera import LatestFrame, MjpegReader, load_recording  # noqa: E402
 from src.robot.controller import CAMERA_LOST, FAULT, Controller, hold_still  # noqa: E402
-from src.robot.dashboard import ROTATIONS, Dashboard  # noqa: E402
+from src.robot.dashboard import NAMED_HOST, ROTATIONS, Dashboard  # noqa: E402
 from src.robot.drive import DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
 from src.robot.phones import PhoneSwap  # noqa: E402
@@ -397,6 +397,7 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
         uptime.read("start")
     page.start()
     print("Page: http://127.0.0.1:%d/" % page.port, file=out, flush=True)
+    print("Main dashboard: http://%s:%d/ (links to every page)" % (NAMED_HOST, page.port), file=out, flush=True)
     if saver:
         saver.start()
         print("Pictures: about one a second and one on each change of move (at most 5 a second) while armed,"

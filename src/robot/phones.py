@@ -1,13 +1,14 @@
-"""What the dashboard's Swap a phone page does: check and save the camera phone's address and the
-robot's address after a phone is replaced.
+"""What the dashboard's Swap a phone page and the main dashboard's device form do: check and save
+the camera phone's address and the robot's address after a phone is replaced.
 
-It writes two profile settings, `camera_url` and `robot_address`, and nothing else. It never asks
-for, shows or saves a Wi-Fi password: the new hotspot's password is typed into the robot's own
-setup page. A press sends one of three things: a GET of the typed camera address (never the
-robot's `/cmd` route or its hotspot address), a GET /health to a typed robot address, or a
-GET /health to every address of this computer's private networks (Find). /health moves no motor
-and leaves the firmware's watchdog alone. The running loop keeps the addresses it started with;
-a saved address is used from the loop's next start.
+The Swap a phone page writes two profile settings, `camera_url` and `robot_address`; the main
+dashboard's device form writes those two with `robot_port` and `rotate`, all at once. Nothing else
+is ever written. It never asks for, shows or saves a Wi-Fi password: the new hotspot's password
+is typed into the robot's own setup page. A press sends one of three things: a GET of the typed
+camera address (never the robot's `/cmd` route or its hotspot address), a GET /health to a typed
+robot address, or a GET /health to every address of this computer's private networks (Find).
+/health moves no motor and leaves the firmware's watchdog alone. The running loop keeps the
+settings it started with; a saved one is used from the loop's next start.
 """
 import http.client
 import ipaddress
@@ -26,7 +27,9 @@ from src.robot.camera import JpegSplitter
 DROIDCAM_PORT = 4747
 DROIDCAM_PATH = "/video"
 ROBOT_HOTSPOT = "192.168.4.1"  # the robot board on its own HarveyRobot Wi-Fi
-SAVED_KEYS = ("camera_url", "robot_address")
+SAVED_KEYS = ("camera_url", "robot_address")  # what Swap a phone saves, one at a time
+DEVICE_KEYS = SAVED_KEYS + ("robot_port", "rotate")  # what the main dashboard's device form saves together
+ROTATIONS = (0, 90, 180, 270)
 CAMERA_TIMEOUT_S = 5.0
 # The robot's GET /health on a phone hotspot took 0.3 to 3.3 s from the laptop, and once timed
 # out at 3 s while every address of the network was asked at once.
@@ -186,13 +189,29 @@ def find_robots(port, addresses, timeout=HEALTH_TIMEOUT_S):
             if status and status["mode"] == "client" and status["joined"]]
 
 
-def save_setting(path, key, value):
-    """Writes one of SAVED_KEYS into the profile file, keeping every other setting as it was."""
-    if key not in SAVED_KEYS:
-        raise ValueError("only %s can be saved from the page" % " and ".join(SAVED_KEYS))
+def robot_port(typed):
+    """The robot's HTTP port as a whole number from 1 to 65535."""
+    text = str(typed if typed is not None else "").strip()
+    if not text.isdigit() or not 1 <= int(text) <= 65535:
+        raise ValueError("The robot's HTTP port is a whole number from 1 to 65535, such as 80.")
+    return int(text)
+
+
+def rotation(typed):
+    """A clockwise turn of the picture: 0, 90, 180 or 270."""
+    text = str(typed if typed is not None else "").strip()
+    if not text.isdigit() or int(text) not in ROTATIONS:
+        raise ValueError("The clockwise rotation is one of %s." % ", ".join(map(str, ROTATIONS)))
+    return int(text)
+
+
+def save_settings(path, values):
+    """Writes DEVICE_KEYS settings into the profile file, keeping every other setting as it was."""
+    if not values or not set(values) <= set(DEVICE_KEYS):
+        raise ValueError("only %s can be saved from the page" % ", ".join(DEVICE_KEYS))
     path = Path(path)
     profile = json.loads(path.read_text(encoding="utf-8-sig"))
-    profile[key] = value
+    profile.update(values)
     # Written beside it and renamed over it, so a failed write never leaves half a profile.
     handle, temporary = tempfile.mkstemp(prefix=path.name, suffix=".tmp", dir=path.parent)
     try:
@@ -205,10 +224,11 @@ def save_setting(path, key, value):
 
 
 class PhoneSwap:
-    """The page's five actions. `search` gives the addresses Find asks (default: this computer's networks)."""
+    """What the Swap a phone page and the device form do. `search` gives the addresses Find asks
+    (default: this computer's networks)."""
 
     def __init__(self, profile, path, search=None):
-        self._running = {key: profile.get(key) for key in SAVED_KEYS}
+        self._running = {key: profile.get(key) for key in DEVICE_KEYS}
         self._port = profile["robot_port"]
         self._path = Path(path).resolve() if path else None
         self._search = search
@@ -220,7 +240,7 @@ class PhoneSwap:
         else:
             try:
                 profile = json.loads(self._path.read_text(encoding="utf-8-sig"))
-                saved = {key: profile.get(key) for key in SAVED_KEYS}
+                saved = {key: profile.get(key) for key in DEVICE_KEYS}
             except (OSError, ValueError) as error:
                 problem = "The profile could not be read (%s)." % type(error).__name__
         return {"running": self._running, "saved": saved, "profile": str(self._path) if self._path else None,
@@ -280,9 +300,34 @@ class PhoneSwap:
         if self._path is None:
             return {"ok": False, "message": self.state()["problem"]}
         try:
-            save_setting(self._path, key, value)
+            save_settings(self._path, {key: value})
         except (OSError, ValueError) as error:
             return {"ok": False, "message": "Not saved: %s (%s)." % (self._path, type(error).__name__)}
         return {"ok": True, "value": value, "message": (
             "Saved %s in %s. This loop still uses %s. To use the new one, restart the loop (last section)."
             % (value, self._path.name, self._running[key] or "nothing"))}
+
+    def save_devices(self, fields):
+        """The main dashboard's device form, saved whole or not at all. `fields` holds what was typed:
+        camera (its IPv4, or an address with its port), camera_port, robot, robot_port and rotate."""
+        try:
+            camera = str(fields.get("camera") or "").strip()
+            port = str(fields.get("camera_port") or "").strip()
+            values = {"camera_url": camera_url("%s:%s" % (camera, port) if camera and port and ":" not in camera
+                                               else camera),
+                      "robot_address": robot_address(fields.get("robot")),
+                      "robot_port": robot_port(fields.get("robot_port")),
+                      "rotate": rotation(fields.get("rotate"))}
+        except ValueError as error:
+            return {"ok": False, "message": str(error)}
+        if self._path is None:
+            return {"ok": False, "message": self.state()["problem"]}
+        try:
+            save_settings(self._path, values)
+        except (OSError, ValueError) as error:
+            return {"ok": False, "message": "Not saved: %s (%s)." % (self._path, type(error).__name__)}
+        return {"ok": True, "saved": values, "message": (
+            "Saved in %s for the loop's next start: camera %s, robot %s port %d, turned %d degrees clockwise. "
+            "This loop keeps what it started with until you restart it." % (
+                self._path.name, values["camera_url"], values["robot_address"], values["robot_port"],
+                values["rotate"]))}
