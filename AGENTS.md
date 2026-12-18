@@ -67,6 +67,11 @@ or parentheses instead. US English spelling.
   the commit into `tools/robot-loop/code-version.txt`, since a ZIP has no `.git`.
 - In a `.cmd`, never expand a path inside a parenthesized block: a folder such as
   `cv-object-sorting-main (1)` ends the block early. Use `if ... goto label` instead.
+- A venv cannot move: `pyvenv.cfg` records its base Python by absolute path (a relative `home` is
+  refused). So the portable zip (`tools/laptop-setup/build_portable.py`) installs the packages into
+  its bundled Python with `install.py --into-this-python`, and its top-level launchers pass that
+  Python to the loop launchers in `HARVEYROBOT_PY`. It ships no `.pyc` and no `python\Scripts`,
+  which would carry the building computer's folder names.
 
 ## Report docx and PDF (docs/Midterm - Computer Vision Project Report.*)
 

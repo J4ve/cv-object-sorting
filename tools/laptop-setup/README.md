@@ -7,6 +7,16 @@ Midterm deliverable.
 
 It sends nothing to the robot, flashes nothing and asks for no password.
 
+There are two ways to get it onto a laptop:
+
+<table>
+  <tr><th></th><th>Installer (this page)</th><th>Portable zip (<a href="#portable-zip-no-internet-on-the-laptop">below</a>)</th></tr>
+  <tr><td>What to download</td><td>The repository's ZIP from GitHub, 46 MB</td><td><code>HarveyRobotLoop-portable-&lt;commit&gt;.zip</code>, 240 MB</td></tr>
+  <tr><td>Internet on the laptop</td><td>Needed during setup: it downloads about 250 MB more</td><td>Not needed</td></tr>
+  <tr><td>Where it ends up</td><td><code>C:\Users\&lt;you&gt;\HarveyRobotLoop</code>, launchers on the Desktop</td><td>Any folder you extract it to</td></tr>
+  <tr><td>After a code change</td><td>Download the ZIP again and rerun the setup</td><td>Rebuild the zip with <code>build_portable.py</code></td></tr>
+</table>
+
 <table>
   <tr>
     <td align="center"><b>1. Download</b><br>the repository as a ZIP<br>and extract it</td>
@@ -90,6 +100,57 @@ and the Python already there. To remove it, delete the folder and the two launch
 folder, pip keeps its download cache in `%LOCALAPPDATA%\pip` and Ultralytics its settings in
 `%APPDATA%\Ultralytics`.
 
+## Portable zip (no Internet on the laptop)
+
+The portable zip holds everything the installer would download: Python 3.12.10, CPU PyTorch,
+Ultralytics, YOLO26n and the loop. The zip of one commit was 240 MB and
+unpacked to 835 MB in 18,694 files. It holds the loop only: the camera guess tool, the test tool v2
+and firmware tools are not in it.
+
+<table>
+  <tr>
+    <td align="center"><b>1. Copy</b><br>the zip to the laptop<br>(USB stick or download)</td>
+    <td align="center">&rarr;</td>
+    <td align="center"><b>2. Extract All</b><br>into any folder</td>
+    <td align="center">&rarr;</td>
+    <td align="center"><b>3. Double-click</b><br><code>HarveyRobot-watch.cmd</code><br>in the extracted <code>HarveyRobotLoop</code></td>
+  </tr>
+</table>
+
+Try it:
+
+1. Copy `HarveyRobotLoop-portable-<commit>.zip` to the laptop, for example into Downloads.
+2. Right-click it, choose **Extract All**, then **Extract**. Extracting 18,694 files takes a few
+   minutes. A "path too long" or "file name too long" message means the folder you extract into
+   has a long path: extract into a folder whose path is under 85 characters, such as
+   `C:\HarveyRobot`. The deepest file sits 171 characters below that folder, and Windows limits a
+   full path to 260 characters.
+3. Open the extracted folder, then `HarveyRobotLoop`, and double-click `HarveyRobot-watch.cmd`.
+   - A blue "Windows protected your PC" box can appear, as for the installer: press **More info**,
+     then **Run anyway**.
+   - The first start takes longer because Python prepares the packages once. On the busy test
+     desktop the first decision came 37 seconds after the double-click; loading the packages took
+     14 seconds the first time and 7.5 seconds after that.
+4. Open `http://127.0.0.1:8765/` and check the camera picture, as in step 5 of the installer.
+
+The folder can be moved or renamed afterwards: its launchers find its Python next to them, and it
+has no Desktop launchers. `README.txt` in the folder repeats these steps. To remove it, delete the
+folder.
+
+To make the zip after a code change, commit, then run this from the repository root on a 64-bit
+Windows computer with Git and the Internet (any Python 3.10 or newer):
+
+```
+python tools/laptop-setup/build_portable.py --out <folder>
+```
+
+It builds from the commit (`--ref` names another one), so uncommitted and git-ignored files never
+reach the zip, and writes the zip and its SHA-256 next to it. Before zipping, it checks the folder
+for the robot's `secrets.h`, `.env` files, firmware `.bin` images, `lsdata`, run logs, camera frames,
+AI instruction files such as `AGENTS.md` and the building computer's folder names (which hold its
+user name), and makes no zip if one is there. One build took
+25 minutes on a Windows 11 desktop that was busy with other work.
+
 ## What it leaves out
 
 <table>
@@ -104,7 +165,7 @@ folder, pip keeps its download cache in `%LOCALAPPDATA%\pip` and Ultralytics its
 ## Test
 
 ```
-python -m unittest tests.tools.test_laptop_setup
+python -m unittest tests.tools.test_laptop_setup tests.tools.test_portable_zip
 ```
 
 Two tests serve a stand-in download on this computer and check that a file other than the pinned
@@ -114,3 +175,10 @@ gives) into a fresh folder with a scratch user profile and only Windows' own fol
 then runs the Desktop watch launcher against a stand-in camera and reads the page on port 8765. It
 downloads about 250 MB and takes about 20 minutes. It has been run on a Windows 11 desktop;
 the setup has not yet been run on a second laptop.
+
+For the portable zip, two tests check that the build's content check lets the loop and its packages
+through and stops on each file that must not be shared. With `HARVEYROBOT_PORTABLE_E2E=1` a third
+test builds the zip (or takes the one `HARVEYROBOT_PORTABLE_ZIP` names), unzips it into a fresh
+folder named like a second download (`... (1)`), refuses every network call of the zip's Python to
+anything but this computer, and runs the zip's own watch launcher against a stand-in camera. That is
+offline as far as Python can tell; the zip has not yet been tried on a laptop with no network at all.

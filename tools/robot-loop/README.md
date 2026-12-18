@@ -44,6 +44,9 @@ laptop, the installer says so: runs then stay on the laptop.
   <tr><td><code>HarveyRobot-live.cmd</code></td><td>Prints the motor warning, waits for a key, then runs <code>live</code> with the sort-by-class mission. Nothing moves until you type <code>arm</code>.</td><td>Yes.</td></tr>
 </table>
 
+The portable zip (see [`tools/laptop-setup`](../laptop-setup/README.md)) has no `.venv-detector`: its
+own launchers call these two with `HARVEYROBOT_PY` naming the Python inside the zip.
+
 The mission reads `src/robot/mission.json` and `src/robot/sorting.json` in the loop's folder when they
 exist, and its defaults otherwise (see the sort-by-class mission in `src/robot/README.md`). The install
 writes neither.
