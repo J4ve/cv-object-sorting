@@ -20,7 +20,10 @@ and writes two launchers to the Desktop. Pass `--camera-url`, `--robot-address` 
 the profile values (defaults: `http://10.131.59.191:4747/video`, `10.131.59.242`, 90), and `--runs-remote`
 and `--runs-branch` to change where runs are copied (defaults: the private repository
 `https://github.com/J4ve/harveyrobot-runs.git`, branch `main`). An existing profile or `runs.json` is
-kept unless `--force-profile` is passed. `--skip-weights` leaves the weights for the first run.
+kept unless `--force-profile` is passed. A new profile takes `speed` 160 and `stale_ms` 1000 from
+`src/robot/profile.example.json`, the values floor test 6 ran with. A profile from an earlier install
+keeps its own (150 and 500 before them) until a reinstall with `--force-profile`; a mission whose
+forward step is 160 refuses to start under a speed of 150. `--skip-weights` leaves the weights for the first run.
 `--firmware <commit>` writes the firmware version the robot was flashed with to the profile, and
 `--code-version` writes the commit this install is made from (with `+` if `src` or `tools` have
 uncommitted edits); both go to every run's log, and a reinstall that keeps the profile still refreshes them.

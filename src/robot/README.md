@@ -462,6 +462,8 @@ saves them into the profile the loop was started with.
 
 Floor test 5 ran its profiles with `stale_ms` at 1000: at 500, a watch on the laptop faulted on stale
 video five times in 44 s while the phone's frame rate varied between 7 and 30 a second.
+`profile.example.json`, which a new install starts from, carries both floor-tested values: `speed`
+160 and `stale_ms` 1000.
 
 ## Safety rules
 
