@@ -1,10 +1,11 @@
 # Robot control loop (camera in, guarded drive out)
 
 This is shared software for the robot work planned for the Final project. It is not part of
-the Midterm deliverable. It has been run on folders of still photos and against local stand-ins
-only, never with HarveyRobot driving. It holds a go-to-item policy and a Figure-8 line-following policy that has not
-seen the course track, and no sorting behavior yet. Without `--policy` it only ever commands
-stop.
+the Midterm deliverable. It holds a go-to-sign policy, which has driven HarveyRobot on the floor
+once (to a printed sign in 11 short steps, Dec 18), a go-to-item policy and a Figure-8
+line-following policy that has not seen the course track. The last two have been run on folders
+of still photos and against local stand-ins only. There is no sorting behavior yet. Without
+`--policy` it only ever commands stop.
 
 <table>
   <tr><th>File</th><th>Holds</th></tr>
@@ -270,9 +271,10 @@ frame, the detector and the rule). The budget is 100 ms a frame: the firmware's 
 watchdog minus the 100 ms tick and one 200 ms command allowance. A decision or reply slower than that lets the robot's own stop timer run out first, which only stops the motors until the next command lands. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
 over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),
 the detector alone a median of 37 ms and at slowest 67 ms. On the laptop that drives HarveyRobot
-(AMD Ryzen 5 PRO 5650U, CPU only), replaying 5 frames while another camera watch shared the
-processor, it took 563 to 1257 ms a frame, past the 500 ms stale limit; the go-to-sign policy
-below steps instead.
+(AMD Ryzen 5 PRO 5650U, CPU only), the detector alone took a median of 111 ms and at slowest
+165 ms over 30 frames from a floor run, with nothing else running. With another camera watch
+running YOLO26n on the same processor, it took 563 to 1257 ms a frame, past the 500 ms stale
+limit, so close other watches before a live run.
 
 What it has and has not seen: tests replay five real phone-camera frames of paper and cardboard
 (`tests/robot/frames/items/`) with no robot. None holds a cup, bottle or ball, so no test checks
@@ -317,7 +319,29 @@ from floor test 1c, measured from the Boards sign about 1.5 m ahead (log
   <tr><td><code>center</code></td><td>0.10</td><td>Half a turn step, so a sign just past it lands inside after one step</td></tr>
   <tr><td><code>arrive_width</code></td><td>0.36</td><td>Not measured on the floor: an estimate of about 40 cm from a printed sign</td></tr>
   <tr><td><code>scan</code></td><td><code>none</code></td><td>Waits rather than turning blind</td></tr>
+  <tr><td><code>beep_max_s</code></td><td>60 s</td><td>After arriving, beep at most this long; 0 beeps until the item is out</td></tr>
+  <tr><td><code>scooper_box</code></td><td>[0.10, 0.845, 0.77, 0.995]</td><td>Where the scooper sits in the upright picture (left, top, right, bottom). Not yet measured: taken from an earlier sorting preview</td></tr>
 </table>
+
+### Beep until the item is out of the scooper
+
+Once it arrives, the robot holds still and the policy asks for a beep (`observed` `"beep": true`)
+until the camera shows the item gone, or for `beep_max_s`. It learns how the scooper looks from the
+5 pictures after arriving. The item counts as out once at least 14% of the scooper's pixels differ
+from that by more than 35 levels and the scooper has held still (a mean change under 6 levels from
+picture to picture) for 1 s, so the hand that took it is away. A hand that leaves the item behind
+brings the picture back, and the beeping goes on.
+
+`run.py`'s beeper turns those requests into one `/beep` about every second, in `live` always and in
+`watch` only with `--beep`, which sends nothing else to the robot:
+
+```bash
+python src/robot/run.py watch --beep --policy src.robot.goto_sign:policy
+```
+
+Known limits: any lasting change ends the beeping, so an item put into an empty scooper after
+arriving ends it too. The thresholds come from an earlier sorting preview and one motors-off check
+with the robot at the sign, not yet from a recording of items going in and out.
 
 A step's size is not proportional to its time: the firmware's 0.15 s full-power start does most of a
 short move. Each command's `observed` carries every marker seen as a box, the target, its `offset`

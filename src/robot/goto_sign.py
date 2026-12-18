@@ -10,8 +10,7 @@ run.py's beeper sends) until the camera shows the item is out of the scooper, or
 has passed.
 
 On HarveyRobot one 0.25 s pivot at speed 105 turned the camera's view by about half its width
-(floor test, Dec 18), and the detector of the go-to-item policy took 0.5 to 1.3 s a frame on the
-laptop that drives it. A turn held until the target looks centered would overshoot by the time
+(floor test, Dec 18), and the camera's picture arrives late. A turn held until the target looks centered would overshoot by the time
 the picture caught up, so each move is short and is judged only from a picture taken after it.
 """
 import json
