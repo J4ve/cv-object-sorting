@@ -13,6 +13,8 @@ Two legs, each in the go-to-sign policy's short steps (a move, a stop, a look):
 From loading until unloading, every decision's boxes also hold the item in the scooper, with
 "kind": "held", which the page draws in a color of its own. It is where the scooper changed when
 the item went in, measured once: the scooper rides with the camera, so a carried item stays put.
+If on the way to the sign the scooper looks empty again for a second, the item is gone: the box
+clears and the mission starts again from the item.
 
 Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by both legs; the
 container is `marker_id`) and `classes`, `confidence`, `arrive_bottom` and `name` for the item.
@@ -23,8 +25,10 @@ import json
 import time
 from pathlib import Path
 
+import numpy
+
 from src.robot.controller import Decision
-from src.robot.goto_item import TIE_RATIO, WEIGHTS, YoloDetector
+from src.robot.goto_item import TIE_RATIO, WEIGHTS, YoloDetector, turn_upright
 from src.robot.goto_sign import ArucoSigns, GoToSign, check_settings as check_sign_settings
 
 SETTINGS_NAME = "mission.json"
@@ -37,6 +41,11 @@ LOAD_WORDS = {"waiting": "beeping until an item is in the scooper", "done": "an 
 # scooper's end held still enough for 1 s and was taken for the item, 2 s before the item went in,
 # and the robot would have driven off with the hand still there. Loading waits for 3 s of stillness.
 LOAD_STILL_S = 3.0
+# The camera-only check of floor test 5: the captain took the item back out before any sign, and
+# its box stayed, because only the sign's own check could end the carry. On the way, a scooper this
+# close to its empty look (share of its pixels still changed) for this long has lost the item.
+EMPTY_SHARE = 0.05
+EMPTY_S = 1.0
 
 
 def check_settings(given):
@@ -140,12 +149,29 @@ class Mission:
         """Called at every arm: the mission starts again from the item."""
         self._leg = 0
         self._held = None
+        self._empty_since = None  # the time of the first picture of an empty-looking scooper in a row
         for leg in self._legs:
             leg.reset()
+
+    def _lost_on_the_way(self, frame):
+        """Whether the scooper has looked empty, as learned before loading, for EMPTY_S by now."""
+        item, container = self._legs
+        if self._leg != 1 or container.arrived_label is not None:
+            return False
+        seen = item.scooper_look(numpy.asarray(turn_upright(frame.jpeg, item._rotate)), frame.t)
+        if seen["changed"] > EMPTY_SHARE:
+            self._empty_since = None
+            return False
+        if self._empty_since is None:
+            self._empty_since = frame.t
+        return frame.t - self._empty_since >= EMPTY_S
 
     def __call__(self, frame):
         if self._leg == 0 and self._legs[0].finished:
             self._leg = 1
+        if self._held and self._lost_on_the_way(frame):
+            self.reset()
+            return Decision("S", "the scooper is empty again: looking for the item [item]")
         leg = self._legs[self._leg]
         decision = leg(frame)
         if self._leg == 1 and leg.finished:
