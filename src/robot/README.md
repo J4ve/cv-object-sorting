@@ -436,6 +436,27 @@ again after each camera pause) keeps the carry and starts only the way to the si
 green boxes keep the detector's own class names. Once the item is out at the sign, an arm starts
 again from the item.
 
+A start with the item already in the scooper skips the item. On the first picture of a fresh start
+that shows the scooper, the mission measures how much detail the scooper strip (`scooper_box`) shows:
+the share of its pixels that lie on an edge. At 0.03 or more the scooper holds something, so the
+mission goes straight to the sign, where with `avoid` every object in the path is an obstacle, never
+the item. The orange box then covers the whole scooper strip and is labeled with `name` (or "item").
+On the way, a strip under 0.015 for 1 s has lost the item, and the mission starts again from the
+item. A strip with a mean gray under 40 is too dark to show the scooper and counts as neither loaded
+nor empty, and a start holds still until a picture shows the scooper. The camera's first picture in
+both runs of test 1 was that dark, and in the second run the detector still boxed an object in it,
+which the item search turned toward.
+
+<table>
+  <tr><th>Scooper strip</th><th>Share of edge pixels</th><th>Recorded in</th></tr>
+  <tr><td>Empty</td><td>0.006 to 0.010 (up to 0.015 on 27 pictures of floor test 6)</td><td>Floor tests 5 and 6</td></tr>
+  <tr><td>The Arduino in it</td><td>0.04 to 0.08</td><td>Floor test 6 and both runs of test 1</td></tr>
+  <tr><td>Dark picture (mean gray under 30; all others are over 45)</td><td>0 to 0.012</td><td>33 pictures in floor tests 5 and 6 and test 1</td></tr>
+</table>
+
+Known limit: the two limits come from the Arduino only. An item that shows little detail, such as a
+plain box, may read as an empty scooper; the mission then looks for an item on the floor as before.
+
 ### Steering around objects (`avoid`)
 
 With `"avoid": true`, before each forward step to the sign the mission runs the item detector on the
