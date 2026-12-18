@@ -22,9 +22,12 @@ template overrides this: sections marked "Final Project only" in the template (2
 6.6, 6.7, 7.4, 7.5) are removed from the Midterm report entirely, not filled in and not
 described as planned. The robot is named Harvs Rover in the report (the code calls it
 HarveyRobot) and appears only in 1.1, 1.4 (its "Robot work for the Final project" list), 1.5,
-2.3 (Table 2's last two rows) and 9.2, each claim traced to the code, the dataset manifest or a
-robot run log, with anything not yet run on the robot worded as planned or untried. That text
-lives in step 14b of `scripts/restyle_report.py`.
+2.3 (Table 2's last two rows), 9.2 and Appendix G, each claim traced to the code, the dataset
+manifest or a robot run log, with anything not yet run on the robot worded as planned or
+untried. That text lives in step 14b of `scripts/restyle_report.py`; Appendix G's table is
+built in step 18 from `dataset/five-classes/kinds_top5.csv`. The report frames the project as
+plain object sorting: step 14c rewords the waste and landfill wording around the RealWaste
+classifier, and RealWaste's landfill origin is stated once, in 3.1.
 
 ## Writing style
 
