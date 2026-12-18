@@ -77,7 +77,12 @@ def draw(jpeg, line, rotate):
     pen = ImageDraw.Draw(canvas)
     for index, text in enumerate(rows):
         pen.text((6, 4 + step * index), text, fill=(255, 255, 255), font=font)
-    for boxes, color, thickness, tag in ((clean_boxes(seen), BOX, 2, ""), (target, TARGET, 4, "target ")):
+    boxes = clean_boxes(seen)
+    # Logs written before the mission dropped an obstacle's own green box hold both; the green label
+    # would cover the red one.
+    marked = [box["box"] for box in boxes if box.get("kind") == "obstacle"]
+    boxes = [box for box in boxes if box.get("kind") or box["box"] not in marked]
+    for boxes, color, thickness, tag in ((boxes, BOX, 2, ""), (target, TARGET, 4, "target ")):
         for item in boxes:
             kind = item.get("kind")
             box_color, ink = KINDS.get(kind, (color, (0, 0, 0)))
