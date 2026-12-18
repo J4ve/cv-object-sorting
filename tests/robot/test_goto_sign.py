@@ -88,6 +88,19 @@ class Steps(unittest.TestCase):
         rig.policy.reset()
         self.assertEqual(rig.look(picture_with_sign(0.2, 0.15)).command, "L")
 
+    def test_with_scan_set_a_missing_sign_gives_one_turn_step_that_way_then_a_look(self):
+        # The search the next floor tests try: start turned away, step until the sign is in view.
+        rig = Rig()
+        rig.policy._settings = dict(SETTINGS, scan="L")
+        no_sign = picture_with_sign(0.5, 0.15, marker_id=22)
+        first = rig.look(no_sign)
+        self.assertEqual((first.command, first.speed), ("L", 105))
+        self.assertTrue(first.reason.startswith("sign 20 not in view: scanning"), first.reason)
+        rig.now += 0.11
+        self.assertEqual(rig.look(no_sign).command, "S")
+        rig.now += 0.6
+        self.assertEqual(rig.look(picture_with_sign(0.52, 0.15)).command, "F")
+
     def test_another_sign_alone_does_not_move_the_robot(self):
         decision = Rig().look(picture_with_sign(0.25, 0.15, marker_id=22))
         self.assertEqual(decision.command, "S")
