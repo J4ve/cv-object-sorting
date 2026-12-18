@@ -30,6 +30,9 @@ pushd "%ROOT%"
 echo.
 echo Copying the run's log and pictures off this computer (its recorded frames stay here)...
 "%PY%" tools\robot-loop\copy_runs.py
+echo.
+echo Making the run's video and key-moment pictures in "HarveyRobot test photos" on the desktop (they stay here)...
+"%PY%" tools\robot-loop\make_photos.py --latest
 popd
 :end
 echo.
