@@ -2,7 +2,8 @@
 watch moves nothing, the page's Stop reaches the robot, the shown frame is turned
 clockwise, and drawing never delays a control step. Later ask: after a camera drop the
 watch page shows live video and decisions again, with no fault left behind. Later ask: the item
-the robot carries in its scooper has a box of a look of its own."""
+the robot carries in its scooper has a box of a look of its own, and so does an object it steers
+around."""
 import http.client
 import io
 import json
@@ -114,9 +115,11 @@ class Boxes(unittest.TestCase):
         boxes = clean_boxes({"boxes": [
             {"label": "sign 20", "confidence": 1.0, "box": [0.4, 0.2, 0.6, 0.4]},
             {"label": "cup in scooper", "confidence": 1.0, "box": [0.27, 0.86, 0.6, 0.98], "kind": "held"},
+            {"label": "bottle in the way", "confidence": 0.7, "box": [0.35, 0.55, 0.45, 0.75], "kind": "obstacle"},
             {"label": "cup", "confidence": 0.8, "box": [0.4, 0.5, 0.55, 0.7], "kind": "<b>loud</b>"}]})
         self.assertEqual([(b["label"], b.get("kind")) for b in boxes],
-                         [("sign 20", None), ("cup in scooper", "held"), ("cup", None)])
+                         [("sign 20", None), ("cup in scooper", "held"), ("bottle in the way", "obstacle"),
+                          ("cup", None)])
 
 
 class Drawing(unittest.TestCase):
