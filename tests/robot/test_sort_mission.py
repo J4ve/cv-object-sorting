@@ -6,14 +6,16 @@ agreement goes to no sign. Pictures are real sample photos (see test_mission); t
 model is a stand-in that names the class a test sets, since the exported model's accuracy is
 measured on held-out pictures (results/five_class)."""
 import io
+import json
 import unittest
 
 from PIL import Image
 
 from test_goto_sign import picture_with_sign
-from test_mission import cup
+from test_mission import cup, held
 from test_scooper_beep import Scene
 
+from src.robot import run
 from src.robot.camera import Frame
 from src.robot.goto_sign import ArucoSigns
 from src.robot.mission import GoToItemSteps, check_settings
@@ -129,6 +131,51 @@ class Sorting(unittest.TestCase):
         rig.look(sideways.getvalue())
         # Item area [0.10, 0.55, 0.77, 1.0] of the upright 480 x 640 picture: x 48 to 370, y 352 to 640.
         self.assertEqual(rig.namer.sizes, [(322, 288)])
+
+    def test_the_carried_items_box_stays_while_it_is_named_then_carries_its_class(self):
+        # The mission's later ask (test_mission): from loading until unloading the item in the
+        # scooper has a box of its own on the page.
+        rig = Rig([("Tools", 0.9)])
+        after = rig.load()
+        naming = [d for d in after if d.reason.endswith("[naming]")]
+        self.assertEqual(len(naming), 3, [d.reason for d in after])
+        box = held(naming[0])
+        self.assertEqual(box["label"], "cup in scooper")
+        self.assertEqual([held(d) for d in naming], [box] * 3)
+        toward = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Tools"]))
+        self.assertEqual(held(toward), dict(box, label="Tools in scooper"))
+
+
+def unique(jpeg, n):
+    """The picture with one corner pixel set by n: a live camera never sends the same bytes for
+    long, and the loop stops on a picture that stays the same (video frozen)."""
+    with Image.open(io.BytesIO(jpeg)) as picture:
+        picture = picture.convert("RGB")
+    picture.putpixel((0, 0), (n % 256, 0, 0))
+    out = io.BytesIO()
+    picture.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+class InTheLoop(unittest.TestCase):
+    def test_a_replay_through_the_loop_names_the_item_and_heads_for_its_sign(self):
+        # The task's goal: the change is wired into the laptop loop (run.py), which hands the
+        # policy its own clock and sleep. A replay sends nothing to the robot.
+        rig = Rig([("Cables", 0.9)])
+        scene = Scene(marker_id=30)
+        sign = picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Cables"])
+        pictures = [scene.empty] * 11 + [scene.loaded] * 20 + [sign] * 5
+        recording = [(round(i * 0.1, 1), unique(jpeg, i)) for i, jpeg in enumerate(pictures)]
+        stream = io.StringIO()
+        # The profile's speed cap must allow the sign steps' own speeds (forward 160 by default).
+        run.replay(recording, rig.mission, stream, dict(run.load_profile(None, False), rotate=0, speed=255))
+        lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+        reasons = [line.get("reason", "") for line in lines]
+        named = next(i for i, r in enumerate(reasons + ["item named"]) if r.startswith("item named"))
+        self.assertEqual(reasons[named:named + 1], ["item named Cables (0.90): container is sign 24 [naming]"],
+                         reasons)
+        self.assertIn(("F", "[container]"), [(line.get("command"), line.get("reason", "")[-11:])
+                                             for line in lines[named:]])
 
 
 if __name__ == "__main__":
