@@ -108,7 +108,7 @@ class Sorting(unittest.TestCase):
         rig.look(loaded)
         self.assertIn("container is sign 23", rig.look(loaded).reason)
 
-    def test_an_item_not_named_in_time_stays_stopped_until_the_next_arm(self):
+    def test_an_item_not_named_in_time_stays_stopped_until_the_next_arm_names_it_again(self):
         rig = Rig([("Boards", 0.4)], sorting={"identify_s": 2})
         after = rig.load() + rig.hold(Scene(marker_id=30).loaded, 2.0)
         self.assertTrue(after[-1].reason.startswith("item not named within 2 s"), after[-1].reason)
@@ -117,9 +117,23 @@ class Sorting(unittest.TestCase):
         self.assertTrue(all(d.command == "S" and d.reason.startswith("item not named") for d in later),
                         [d.reason for d in later])
         rig.mission.reset()
-        rig.namer.answers = [("Boards", 0.9)]
-        again = rig.load()
-        self.assertTrue(any("container is sign 20" in d.reason for d in again), [d.reason for d in again])
+        # The item is still carried (the mission keeps it through an arm), so it is named again.
+        again = rig.hold(Scene(marker_id=30).loaded, 0.3)
+        self.assertEqual([d.reason.split(":")[0] for d in again],
+                         ["naming the item", "naming the item", "item named Boards (0.90)"])
+
+    def test_an_arm_while_the_named_item_is_carried_keeps_its_class_and_sign(self):
+        # The mission's later ask (test_mission): while the scooper is loaded, an arm keeps the carry.
+        rig = Rig([("Tools", 0.9)])
+        rig.load()
+        asked = len(rig.namer.sizes)
+        rig.mission.reset()
+        rig.namer.answers = [("Boards", 0.9)]   # were it named again, it would go to sign 20
+        toward = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Tools"]))
+        self.assertEqual((toward.command, toward.reason),
+                         ("F", "sign 22 centered, width 0.15: F step of 0.30 s [container]"))
+        self.assertEqual(toward.observed["item_class"], "Tools")
+        self.assertEqual(len(rig.namer.sizes), asked)
 
     def test_the_model_sees_the_item_area_of_the_upright_picture(self):
         rig = Rig([("Tools", 0.9)])

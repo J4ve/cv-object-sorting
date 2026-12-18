@@ -8,8 +8,10 @@ away. The robot then holds still and names the item: it cuts `item_box` out of e
 picture and runs the five-class model (item_class.py). Once `agree_frames` pictures in a row give
 the same class at `min_confidence` or more, the container leg goes to that class's sign
 (`markers`). If no class is agreed within `identify_s` seconds, the robot stays stopped until the
-next arm, so an item the model cannot name never goes to a guessed sign. The mission's box for the
-item in the scooper stays on the page while it is named, and from then on reads "<class> in scooper".
+next arm, which names it again from new pictures, so an item the model cannot name never goes to a
+guessed sign. An arm while the named item is carried keeps its class and sign. The mission's box
+for the item in the scooper stays on the page while it is named, and from then on reads
+"<class> in scooper".
 
 Settings: `sorting.json` beside the profile may set the keys of DEFAULT_SETTINGS. The legs still
 read `mission.json`; its `marker_id` is replaced by the sign of the item's class.
@@ -105,9 +107,18 @@ class SortingMission(Mission):
             self._classifier.probabilities(Image.new("RGB", (64, 64)))
 
     def reset(self):
-        """Called at every arm: the item may have changed, so it is named again."""
+        """Called at every arm. The mission keeps a carried item through an arm, and its class with it;
+        a carried item not named yet is named again from new pictures."""
         super().reset()
+        if getattr(self, "_chosen", None) is None:
+            self._restart_naming()
+
+    def _start_over(self):
+        super()._start_over()
         self._chosen = None        # (class, marker) once agreed
+        self._restart_naming()
+
+    def _restart_naming(self):
         self._votes = []
         self._naming_since = None
         self._gave_up = False
