@@ -76,8 +76,9 @@ class ScooperWatch:
         rows, columns = numpy.nonzero(kept)
         if not len(rows):
             return None
+        rows, columns = rows.tolist(), columns.tolist()
         height, width = kept.shape
         left, top, right, bottom = self._box
         across, down = (right - left) / width, (bottom - top) / height
-        return [round(left + columns.min() * across, 4), round(top + rows.min() * down, 4),
-                round(left + (columns.max() + 1) * across, 4), round(top + (rows.max() + 1) * down, 4)]
+        return [round(left + min(columns) * across, 4), round(top + min(rows) * down, 4),
+                round(left + (max(columns) + 1) * across, 4), round(top + (max(rows) + 1) * down, 4)]
