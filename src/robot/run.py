@@ -181,7 +181,8 @@ class Tally:
 
 class Beeper:
     """Asks the robot to beep about once every `every_s` while the newest command's `observed` has
-    "beep" true. It sends only /beep, never a move, so watch can use it with the motors off."""
+    "beep" true, with the blue light on for as long as the beeping lasts. It sends only /beep and
+    /blue, never a move, so watch can use it with the motors off."""
 
     FRESH_S = 0.5  # a request older than this has lapsed: the loop stopped, or stopped asking
 
@@ -190,6 +191,8 @@ class Beeper:
         self._log, self._clock, self._state, self._every_s = log, clock, state, every_s
         self._asked_at = None
         self._last = None
+        self._blue = False  # whether this beeper turned the blue light on; it never touches it otherwise
+        self._tried = None
         self._quit = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -203,22 +206,44 @@ class Beeper:
     def stop(self):
         self._quit.set()
         self._thread.join(2)
+        if self._blue:
+            self._light(False)
+
+    def _get(self, path):
+        conn = http.client.HTTPConnection(self._address, self._port, timeout=self._timeout_s)
+        try:
+            conn.request("GET", path, headers={"Connection": "close"})
+            reply = conn.getresponse()
+            return reply.status, reply.read(64).decode("ascii", "replace").strip()
+        finally:
+            conn.close()
+
+    def _light(self, on):
+        # The firmware's /blue switches the light and answers its new state, ON or OFF; a light
+        # that was already on before the first switch takes a second one.
+        try:
+            for _ in range(2):
+                status, state = self._get("/blue")
+                if status == 200 and state == ("ON" if on else "OFF"):
+                    self._blue = on
+                    self._log.write("blue", self._state(), light=state)
+                    return
+            self._log.write("blue_missed", self._state(), reason="answered %s %s" % (status, state[:8]))
+        except OSError as error:
+            self._log.write("blue_missed", self._state(), reason=type(error).__name__)
 
     def _run(self):
         while not self._quit.wait(0.05):
             asked, now = self._asked_at, self._clock()
-            if asked is None or now - asked > self.FRESH_S:
-                continue
-            if self._last is not None and now - self._last < self._every_s:
+            beeping = asked is not None and now - asked <= self.FRESH_S
+            if beeping != self._blue and (self._tried is None or now - self._tried >= 0.5):
+                self._tried = now  # a robot that did not answer is asked again, at most twice a second
+                self._light(beeping)
+            if not beeping or (self._last is not None and now - self._last < self._every_s):
                 continue
             self._last = now
             try:
-                conn = http.client.HTTPConnection(self._address, self._port, timeout=self._timeout_s)
-                try:
-                    conn.request("GET", "/beep", headers={"Connection": "close"})
-                    status = conn.getresponse().status
-                finally:
-                    conn.close()
+                status, _ = self._get("/beep")
                 self._log.write("beep", self._state(), status=status, ms=round((self._clock() - now) * 1000))
             except OSError as error:
                 self._log.write("beep_missed", self._state(), reason=type(error).__name__)

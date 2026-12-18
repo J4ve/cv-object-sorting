@@ -127,6 +127,9 @@ class Beeper(unittest.TestCase):
         self.addCleanup(self.camera.close)
         self.addCleanup(self.robot.close)
 
+    def beeps(self):
+        return self.robot.paths().count("/beep")
+
     def watch_with_beep(self, policy, seconds, stop_after=None):
         profile = dict(run.load_profile(None, False), camera_url=self.camera.url, dashboard_port=0,
                        robot_address="127.0.0.1", robot_port=self.robot.port)
@@ -135,34 +138,53 @@ class Beeper(unittest.TestCase):
         def typed():
             if stop_after is not None:
                 time.sleep(stop_after)
-                self.at_stop = len(self.robot.paths())
+                self.at_stop = (self.beeps(), self.robot.blue)
                 yield "stop"
             time.sleep(seconds - (stop_after or 0))
+            self.at_quit = self.robot.blue
             yield "quit"
 
         run.watch(profile, policy, stream, typed(), io.StringIO(), None, None, beep=True)
         return [json.loads(line) for line in stream.getvalue().splitlines()]
 
-    def test_watch_with_beep_sends_one_beep_a_second_while_asked_and_never_a_move(self):
+    def test_watch_with_beep_beeps_once_a_second_with_the_blue_light_on_and_never_moves(self):
         lines = self.watch_with_beep(lambda frame: Decision("F", "arrived", observed={"beep": True}), 3.3)
-        self.assertEqual(set(self.robot.paths()), {"/beep"})
-        self.assertIn(len(self.robot.paths()), (3, 4))
+        self.assertEqual(set(self.robot.paths()), {"/beep", "/blue"})
+        self.assertIn(self.beeps(), (3, 4))
         self.assertEqual({line["status"] for line in lines if line["event"] == "beep"}, {200})
+        self.assertTrue(self.at_quit)                 # on while it beeps
+        self.assertFalse(self.robot.blue)             # off once the run ends
 
-    def test_no_beep_once_the_policy_stops_asking(self):
+    def test_no_beep_and_no_blue_light_once_the_policy_stops_asking(self):
         started = time.monotonic()
 
         def until_1_s(frame):
             return Decision("S", "test", observed={"beep": time.monotonic() - started < 1.0})
 
-        self.watch_with_beep(until_1_s, 3.0)
-        self.assertIn(len(self.robot.paths()), (1, 2))
+        lines = self.watch_with_beep(until_1_s, 3.0)
+        self.assertIn(self.beeps(), (1, 2))
+        self.assertFalse(self.at_quit)
+        self.assertEqual([line["light"] for line in lines if line["event"] == "blue"], ["ON", "OFF"])
 
-    def test_beeping_ends_once_the_loop_is_stopped_even_while_the_policy_still_asks(self):
+    def test_a_blue_light_already_on_is_on_while_it_beeps_and_off_after(self):
+        self.robot.blue = True                        # someone switched it on from the drive page
+        started = time.monotonic()
+
+        def until_1_s(frame):
+            return Decision("S", "test", observed={"beep": time.monotonic() - started < 1.0})
+
+        lines = self.watch_with_beep(until_1_s, 2.5)
+        self.assertEqual([line["light"] for line in lines if line["event"] == "blue"], ["ON", "OFF"])
+        self.assertNotIn("blue_missed", [line["event"] for line in lines])  # the robot answered every switch
+        self.assertFalse(self.robot.blue)
+
+    def test_beeping_and_the_light_end_once_the_loop_is_stopped_even_while_the_policy_still_asks(self):
         self.watch_with_beep(lambda frame: Decision("S", "arrived", observed={"beep": True}), 3.5, stop_after=1.5)
-        self.assertGreaterEqual(self.at_stop, 1)
-        self.assertLessEqual(len(self.robot.paths()) - self.at_stop, 1)  # at most one already on its way
-
+        beeps, light = self.at_stop
+        self.assertGreaterEqual(beeps, 1)
+        self.assertTrue(light)
+        self.assertLessEqual(self.beeps() - beeps, 1)  # at most one already on its way
+        self.assertFalse(self.at_quit)
 
 if __name__ == "__main__":
     unittest.main()

@@ -64,6 +64,9 @@ class _RobotHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
             body = robot.health.encode() if self.path == "/health" and robot.health else b"OK"
+            if self.path == "/blue":
+                robot.blue = not robot.blue
+                body = b"ON" if robot.blue else b"OFF"
             self.send_header("Content-Length", str(len(body)))
             if mode == "trickle":
                 # A header line every 0.15 s: each read beats the socket timeout, the
@@ -89,6 +92,7 @@ class RobotStandIn(_Server):
         self.connection_headers = []
         self.mode = "ok"
         self.health = None  # the body of GET /health; None answers "OK" like any other path
+        self.blue = False   # the blue light: GET /blue switches it and answers ON or OFF, as the firmware does
         super().__init__(_RobotHandler)
 
     def paths(self):
