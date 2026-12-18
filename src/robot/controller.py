@@ -10,12 +10,16 @@ import json
 import threading
 from dataclasses import dataclass
 
-from src.robot.drive import COMMANDS, DriveError
+from src.robot.drive import COMMANDS, DriveError, NoReply
 
 DISARMED, ARMED, FAULT = "disarmed", "armed", "fault"
 CAMERA_LOST = "camera lost"
 # The faults a camera drop raises: the stream ends, or no new picture comes for stale_s.
 # "video frozen" is left out: identical pictures keep arriving on a working stream.
+# Late replies in a row that fault. The first is ridden out: the next tick sends the newest
+# decision, never the missed command. run.check_profile keeps the tick plus this many timeouts
+# inside the firmware's stop timer.
+MAX_MISSES = 2
 DROP_FAULTS = ("no video yet", "video stale", CAMERA_LOST)
 
 
@@ -50,6 +54,7 @@ class Controller:
         self._epoch = 0  # a decision made before a stop or fault must not be sent after it
         self.state = DISARMED
         self.fault_reason = None
+        self._misses = 0  # consecutive late replies to a command
 
     def arm(self):
         """(True, "armed") or (False, why not). Needs a fresh picture and a stop the robot answers."""
@@ -68,6 +73,7 @@ class Controller:
                 self._policy.reset()
             self.state = ARMED
             self._epoch += 1
+            self._misses = 0
             self._log.write("arm", self.state)
             return True, "armed"
 
@@ -75,6 +81,7 @@ class Controller:
         """Always allowed: sends a stop and disarms. True if the stop was acknowledged."""
         with self._lock:
             self._epoch += 1
+            self._misses = 0
             self.state = DISARMED
             self.fault_reason = None
             result = self._send_stop()
@@ -86,6 +93,7 @@ class Controller:
             if self.state != ARMED:
                 return
             self._epoch += 1
+            self._misses = 0
             self.state = FAULT
             self.fault_reason = reason
             self._log.write("fault", self.state, reason=reason, result=self._send_stop())
@@ -143,8 +151,16 @@ class Controller:
             began = self._clock()
             try:
                 self._drive.send(command, speed)
+            except NoReply as error:
+                self._misses += 1
+                if self._misses >= MAX_MISSES:
+                    return self.fault(str(error))
+                self._log.write("reply_missed", self.state, reason=str(error), misses=self._misses,
+                                command=command, speed=speed, frame_id=frame.seq)
+                return
             except DriveError as error:
                 return self.fault(str(error))
+            self._misses = 0
             line = self._log.write("command", self.state, command=command, speed=speed, reason=reason,
                                    observed=observed, frame_id=frame.seq, frame_t_s=round(frame.t, 4),
                                    frame_age_ms=round((began - frame.t) * 1000), policy_ms=policy_ms,

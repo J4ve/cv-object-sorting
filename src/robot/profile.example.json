@@ -5,7 +5,7 @@
   "speed": 150,
   "stale_ms": 500,
   "freeze_ms": 1000,
-  "command_timeout_ms": 300,
+  "command_timeout_ms": 200,
   "tick_ms": 100,
   "rotate": 90,
   "dashboard_port": 8765

@@ -1,16 +1,18 @@
 """Intent (the task's goal for the shared controller): start disarmed, gate motion behind one
 authority, never act on stale or frozen video, latch faults, re-arm only on purpose.
 Later ask: ride out short camera drops, clearing their fault when video returns without
-ever arming or sending a move by itself."""
+ever arming or sending a move by itself.
+Later ask (catch-up): one late robot reply no longer faults the loop, which sends the newest
+decision next; two in a row still fault, stop and need arm."""
 import io
 import json
 import unittest
 
-from standins import PHOTOS
+from standins import PHOTOS, RobotStandIn
 
 from src.robot.camera import LatestFrame
 from src.robot.controller import Controller, Decision
-from src.robot.drive import DriveError, NoMotionDrive
+from src.robot.drive import DriveError, Esp32Drive, NoMotionDrive, NoReply
 from src.robot.events import EventLog
 
 
@@ -169,6 +171,101 @@ class Driving(unittest.TestCase):
         self.assertEqual(attempts, ["F", "S"])
         self.assertEqual(rig.controller.state, "fault")
 
+
+
+class CatchUp(unittest.TestCase):
+    def late(self, rig, misses):
+        """Replaces the send: each non-stop command fails late where the next entry is True."""
+        outcomes = list(misses)
+        sent = []
+
+        def send(command, speed):
+            sent.append(command)
+            if command != "S" and outcomes.pop(0):
+                raise NoReply("no reply from the robot (TimeoutError)")
+
+        rig.drive.send = send
+        return sent
+
+    def tick(self, rig):
+        rig.now += 0.1
+        rig.see()
+        rig.controller.step()
+
+    def test_one_late_reply_keeps_the_loop_going_and_logs_the_miss(self):
+        rig = Rig().armed()
+        sent = self.late(rig, [True, False])
+        self.tick(rig)
+        self.assertEqual(rig.controller.state, "armed")
+        miss = [e for e in rig.events() if e["event"] == "reply_missed"]
+        self.assertEqual([(e["misses"], e["command"], e["state"]) for e in miss], [(1, "F", "armed")])
+        self.tick(rig)
+        self.assertEqual(rig.controller.state, "armed")
+        self.assertEqual(sent, ["F", "F"])
+
+    def test_the_next_tick_sends_the_newest_decision_not_the_missed_command(self):
+        rig = Rig().armed()
+        sent = self.late(rig, [True, False])
+        rig.policy = lambda frame: Decision("L", "turn")
+        self.tick(rig)
+        rig.policy = lambda frame: Decision("R", "target moved")
+        self.tick(rig)
+        self.assertEqual(sent, ["L", "R"])
+        self.assertEqual([e["command"] for e in rig.events() if e["event"] == "command"], ["R"])
+
+    def test_two_late_replies_in_a_row_fault_stop_and_latch(self):
+        rig = Rig().armed()
+        sent = self.late(rig, [True, True])
+        self.tick(rig)
+        self.tick(rig)
+        self.assertEqual(rig.controller.state, "fault")
+        self.assertEqual(rig.controller.fault_reason, "no reply from the robot (TimeoutError)")
+        self.assertEqual(sent, ["F", "F", "S"])
+        self.tick(rig)
+        self.assertEqual(sent, ["F", "F", "S"])
+        self.assertEqual(rig.controller.arm(), (False, "fault: stop first"))
+
+    def test_a_good_reply_between_two_late_ones_resets_the_count(self):
+        rig = Rig().armed()
+        sent = self.late(rig, [True, False, True, False])
+        for _ in range(4):
+            self.tick(rig)
+        self.assertEqual(rig.controller.state, "armed")
+        self.assertEqual(sent, ["F"] * 4)
+
+    def test_a_miss_before_a_stop_is_forgotten_by_the_next_arm(self):
+        rig = Rig().armed()
+        self.late(rig, [True])
+        self.tick(rig)
+        rig.controller.stop()
+        rig.see()
+        self.assertEqual(rig.controller.arm(), (True, "armed"))
+        self.late(rig, [True])
+        self.tick(rig)
+        self.assertEqual(rig.controller.state, "armed")
+
+    def test_a_wrong_reply_is_not_a_late_one_and_faults_at_once(self):
+        rig = Rig().armed()
+
+        def send(command, speed):
+            if command != "S":
+                raise DriveError("unexpected reply from the robot (HTTP 404)")
+
+        rig.drive.send = send
+        self.tick(rig)
+        self.assertEqual(rig.controller.state, "fault")
+
+    def test_a_reply_that_the_robot_stand_in_sends_2_s_late_is_ridden_out(self):
+        robot = RobotStandIn()
+        self.addCleanup(robot.close)
+        rig = Rig().armed()
+        rig.controller._drive = Esp32Drive("127.0.0.1", robot.port, 0.2)
+        robot.stall_request = 2
+        for _ in range(3):
+            self.tick(rig)
+        self.assertEqual(rig.controller.state, "armed")
+        self.assertEqual(robot.paths(), ["/cmd?d=F&s=150"] * 3)
+        self.assertEqual([e["event"] for e in rig.events()].count("reply_missed"), 1)
 
 
 class Recovery(unittest.TestCase):
