@@ -243,6 +243,18 @@ class Mission_(unittest.TestCase):
         self.assertEqual((decision.command, decision.reason),
                          ("F", "sign 20 centered, width 0.15: F step of 0.30 s [container]"))
 
+    def test_the_scooper_boxed_as_a_sink_is_not_in_the_way(self):
+        rig = self.loaded_rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        ahead = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)
+        # The detector's box for the scooper in a live run (live-20261218-091919): 43% of it inside
+        # the scooper box, because the box spans the whole width.
+        rig.items = [Box("sink", 0.34, 0.0, 0.763, 0.997, 0.999)]
+        decision = rig.look(ahead)
+        self.assertEqual((decision.command, decision.reason),
+                         ("F", "sign 20 centered, width 0.15: F step of 0.30 s [container]"))
+
     def test_an_arm_starts_the_mission_again_from_the_item(self):
         rig, scene = Rig(), Scene()
         rig.items = [cup(0.5, 0.8)]
