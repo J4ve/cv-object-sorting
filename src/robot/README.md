@@ -531,8 +531,9 @@ in a row agree, and every class's probability) and draws `item_box` on the page 
 class, beside the mission's orange box for the item in the scooper. After the class is chosen,
 `observed["item_class"]` names it on every command and the orange box reads "Tools in scooper"
 (or the chosen class). As for the sorting mission, the profile's `speed` must be at least the
-go-to-sign steps' own speeds (`forward_speed` is 160 by default, the example profile's `speed` 150),
-or the start stops with a message naming both.
+go-to-sign steps' own speeds (`forward_speed` is 160 by default, as is a new install's `speed`; a
+profile from an earlier install keeps 150 until a reinstall with `--force-profile`), or the start stops
+with a message naming both.
 
 On a laptop with an AMD Ryzen 5 PRO 5650U (processor only, 6 threads), the model took a median of
 62 ms per picture and at most 262 ms over 897 test photos (`models/five_class/README.md`). The
