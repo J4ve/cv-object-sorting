@@ -108,8 +108,8 @@ class Run:
         if ms > HEALTH_LIMIT_MS or b"joined=yes" not in body:
             return "robot health %d ms: %s" % (ms, body[:80].decode("ascii", "replace"))
         state, _ = self.watch_state()
-        if state.get("state") != "armed" or not state.get("camera") or \
-                (state.get("frame_age_ms") or 10 ** 6) > FRAME_LIMIT_MS:
+        age = state.get("frame_age_ms")
+        if state.get("state") != "armed" or not state.get("camera") or age is None or age > FRAME_LIMIT_MS:
             return "watch not ready: state=%s camera=%s frame_age_ms=%s" % (
                 state.get("state"), state.get("camera"), state.get("frame_age_ms"))
         self.write("health", health_ms=ms, health=body[:120].decode("ascii", "replace"))
