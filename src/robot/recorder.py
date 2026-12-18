@@ -7,17 +7,17 @@ where the run did. A frame several commands came from is saved once.
 
 The control step only puts the frame on a bounded queue; a thread of the recorder's own writes.
 When the queue is full the frame is dropped and counted, never waited for. Recording stops, and the
-run goes on, after CAP_S seconds or when the disk has under MIN_FREE_BYTES free. Nothing is deleted.
+run goes on, after `cap_frames` frames (20 minutes of control ticks, so time spent disarmed or
+faulted does not use it up) or when the disk has under MIN_FREE_BYTES free. Nothing is deleted.
 """
 import csv
 import json
 import queue
 import shutil
 import threading
-import time
 from pathlib import Path
 
-CAP_S = 20 * 60
+CAP_FRAMES = 20 * 60 * 10  # 20 minutes of ticks at the default 100 ms; run.py scales it to the profile's tick
 MIN_FREE_BYTES = 2 * 1024 ** 3
 QUEUE_SIZE = 64
 CSV_NAME, RUN_JSON = "frames.csv", "run.json"
@@ -33,18 +33,18 @@ def disk_free(folder):
 
 
 class FrameRecorder:
-    def __init__(self, folder, description, clock=time.monotonic, cap_s=CAP_S, min_free=MIN_FREE_BYTES,
+    def __init__(self, folder, description, cap_frames=CAP_FRAMES, min_free=MIN_FREE_BYTES,
                  queue_size=QUEUE_SIZE, free_space=disk_free, write=None):
         """`description` becomes run.json. `write(path, jpeg)` is the slot a test slows or breaks."""
         self.folder = Path(folder)
         self._description = description
-        self._clock, self._cap, self._min_free, self._free_space = clock, cap_s, min_free, free_space
+        self._cap, self._min_free, self._free_space = cap_frames, min_free, free_space
         self._write = write or (lambda path, jpeg: path.write_bytes(jpeg))
         self._queue = queue.Queue(queue_size)
         self._lock = threading.Lock()
         self._segment = 0
         self._last_seq = None
-        self._started = None
+        self._queued = 0  # frames accepted, written or not yet
         self.recorded = 0
         self.dropped = 0
         self.stopped_because = None  # why recording ended before the run did
@@ -53,13 +53,8 @@ class FrameRecorder:
         self._halt = threading.Event()
         self._thread = threading.Thread(target=self._write_forever, daemon=True)
 
-    @property
-    def cap_s(self):
-        return self._cap
-
     def start(self):
         self.folder.mkdir(parents=True, exist_ok=True)
-        self._started = self._clock()
         self._save_description()
         self._thread.start()
 
@@ -80,9 +75,10 @@ class FrameRecorder:
                 if self.stopped_because or frame.seq == self._last_seq:
                     return
                 self._last_seq = frame.seq
-                if self._clock() - self._started >= self._cap:
-                    self.stopped_because = "time cap of %d s reached" % self._cap
+                if self._queued >= self._cap:
+                    self.stopped_because = "frame cap of %d reached" % self._cap
                     return
+                self._queued += 1
                 row = (file_name(line), round(frame.t, 4), frame.seq, line["n"], self._segment)
                 try:
                     self._queue.put_nowait((frame.jpeg, row))

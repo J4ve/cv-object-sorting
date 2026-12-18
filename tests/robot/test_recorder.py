@@ -49,7 +49,7 @@ class Rig:
         self.now = 0.0
         self.camera, self.stream = LatestFrame(), io.StringIO()
         self.log = EventLog(self.stream, lambda: self.now, "laptop_monotonic", lambda line: self.recorder.on_event(line))
-        self.recorder = FrameRecorder(folder, {"schema": 1}, clock=lambda: self.now, **recorder)
+        self.recorder = FrameRecorder(folder, {"schema": 1}, **recorder)
         self.recorder.start()
         # freeze_s is large: the test shows one photo for many steps of its own clock.
         self.controller = Controller(self.camera, NoMotionDrive(), by_photo, self.log, lambda: self.now,
@@ -110,15 +110,26 @@ class Recorder(unittest.TestCase):
         self.assertEqual(len(self.index()), rig.recorder.recorded)
         self.assertEqual(len(list(self.folder.glob("*.jpg"))), rig.recorder.recorded)
 
-    def test_recording_stops_at_the_cap_and_the_run_goes_on(self):
-        rig = Rig(self.folder, cap_s=5)
+    def test_recording_stops_at_the_frame_cap_and_the_run_goes_on(self):
+        rig = Rig(self.folder, cap_frames=50)
         for i in range(80):
             rig.step(i % len(ITEMS))
         rig.recorder.stop()
-        # The clock reads 0.0 to 7.9 s at the steps: the ones before 5.0 s are saved.
         self.assertEqual(rig.recorder.recorded, 50)
-        self.assertEqual(rig.recorder.stopped_because, "time cap of 5 s reached")
+        self.assertEqual(rig.recorder.stopped_because, "frame cap of 50 reached")
         self.assertEqual((rig.controller.state, len(rig.commands())), ("armed", 80))
+
+    def test_time_with_no_frames_decided_does_not_use_up_the_cap(self):
+        # 30 s of the clock pass disarmed, with no command: that time costs the cap nothing.
+        rig = Rig(self.folder, cap_frames=5)
+        rig.controller.stop()
+        rig.now += 30
+        rig.camera.put(ITEMS[0], rig.now)
+        rig.controller.arm()
+        for i in range(5):
+            rig.step(i)
+        rig.recorder.stop()
+        self.assertEqual((rig.recorder.recorded, rig.recorder.stopped_because), (5, None))
 
     def test_recording_stops_under_2_gb_free_and_deletes_nothing(self):
         free = [5 * GB]
@@ -250,10 +261,41 @@ class Outcome(unittest.TestCase):
         self.assertEqual(self.answer("", ""), (None, None))
         self.assertEqual(self.answer("maybe", "aborted", "battery"), ("aborted", "battery"))
 
+    def test_ctrl_c_at_the_prompt_skips_both(self):
+        def interrupted(prompt):
+            raise KeyboardInterrupt
+        self.assertEqual(run.ask_outcome(interrupted, io.StringIO()), (None, None))
+
+    def test_stops_from_the_page_and_the_console_are_both_counted(self):
+        tally = run.Tally()
+        for reason in ("operator stop", "dashboard stop", "leaving", "recording ended"):
+            tally.on_event({"event": "stop", "reason": reason})
+        self.assertEqual(tally.stops, 2)
+
     def test_a_closed_console_skips_both(self):
         def closed(prompt):
             raise EOFError
         self.assertEqual(run.ask_outcome(closed, io.StringIO()), (None, None))
+
+
+class LauncherTestId(unittest.TestCase):
+    def ask(self, env, *typed, console=True):
+        replies = iter(typed)
+        stdin = mock.Mock(isatty=lambda: console)
+        with mock.patch.dict("os.environ", {"HARVEYROBOT_TEST_ID": env}), mock.patch.object(sys, "stdin", stdin):
+            return run.launcher_test_id(lambda prompt: next(replies), io.StringIO())
+
+    def test_a_good_launcher_answer_is_used_and_an_empty_one_skips(self):
+        self.assertEqual(self.ask("T2-cup.03"), "T2-cup.03")
+        self.assertIsNone(self.ask(""))
+
+    def test_a_refused_answer_is_asked_again_on_a_console_not_a_launch_failure(self):
+        self.assertEqual(self.ask("T2 cup 03", "T2-cup-03"), "T2-cup-03")
+        self.assertIsNone(self.ask("T2 cup 03", ""))
+        self.assertIsNone(self.ask("T2 cup 03", "still bad", ""))
+
+    def test_a_refused_answer_with_no_console_skips_the_id_and_the_run_starts(self):
+        self.assertIsNone(self.ask("T2 cup 03", console=False))
 
 
 class Simulation(unittest.TestCase):
@@ -338,8 +380,10 @@ class Simulation(unittest.TestCase):
                           ("2", "F", "F", "yes", "no"), ("2", "L", "F", "no", "no"), ("2", "L", "L", "yes", "yes")])
         self.assertEqual((rows[2]["file"], rows[2]["recorded_n"], rows[2]["recorded_reason"]),
                          ("000012.jpg", "12", "recorded F"))
-        self.assertIn("Segment 1: the replay first differs at 000012.jpg", text)
-        self.assertIn("Segment 2: the replay first differs at 000014.jpg", text)
+        self.assertIn("Segment 1: the replay first differs at 000012.jpg "
+                      "(3 rows up to and including it, 0 after it, 1 differ)", text)
+        self.assertIn("Segment 2: the replay first differs at 000014.jpg "
+                      "(2 rows up to and including it, 1 after it, 1 differ)", text)
 
     def test_a_profile_or_another_policy_given_on_the_command_line_wins(self):
         other = self.folder / "other.json"
@@ -356,6 +400,23 @@ class Simulation(unittest.TestCase):
             code, policy, loaded, _, _ = self.replay()
         loaded.assert_called_once_with(None)
         self.assertEqual((code, policy.profiles[0]["rotate"]), (0, run.DEFAULTS["rotate"]))
+
+    def test_two_recorded_frames_closer_than_a_tick_each_get_their_own_replayed_move(self):
+        # The phone sends a frame every 68 ms; the recorded run's own ticks were about 110 ms apart.
+        rows, log = ["file,t_s,frame_id,n,segment"], []
+        for i, t in enumerate([0.0, 0.068, 0.136, 0.2, 0.204, 0.272]):
+            name = "%06d.jpg" % (20 + i)
+            (self.frames / name).write_bytes(ITEMS[i % len(ITEMS)])
+            rows.append("%s,%s,%d,%d,1" % (name, t, 50 + i, 20 + i))
+            log.append({"event": "command", "n": 20 + i, "command": "FL"[(i % len(ITEMS)) % 2], "reason": "r"})
+        (self.frames / "frames.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        (self.folder / "watch-1.jsonl").write_text("".join(json.dumps(x) + "\n" for x in log), encoding="utf-8")
+        with mock.patch.object(run, "load_policy", return_value=by_photo), contextlib.redirect_stdout(io.StringIO()):
+            run.main(["replay", str(self.frames), "--log", str(self.folder / "close.jsonl")])
+        with open(self.folder / "close-compare.csv", newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(r["recorded_command"], r["replay_command"], r["same"]) for r in rows],
+                         [("F", "F", "yes"), ("L", "L", "yes")] * 2 + [("F", "F", "yes")] * 2)
 
     def test_without_the_recorded_log_there_is_no_compare_file_and_it_says_so(self):
         (self.folder / "watch-1.jsonl").unlink()

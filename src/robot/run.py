@@ -77,6 +77,7 @@ OUTCOMES = ("pass", "fail", "aborted")
 FIRMWARE_TOKEN = re.compile(r"\bfw=([A-Za-z0-9._-]{1,40})")
 HEALTH_TIMEOUT_S = 1.5
 SIMULATION = "SIMULATION"
+CAP_MINUTES = 20  # of frames at the profile's tick: time disarmed or faulted does not use it up
 PRIVATE = ("camera_url", "robot_address")  # kept out of anything a run saves: they name machines on a network
 
 
@@ -129,6 +130,22 @@ def versions_of(policy, profile, contact_robot):
     return found
 
 
+def launcher_test_id(read=input, out=None):
+    """The id a launcher asked for, in HARVEYROBOT_TEST_ID. One with a refused character, such as a
+    space, is asked for again on a console (Enter skips) instead of ending the launch."""
+    out = out or sys.stdout
+    value = os.environ.get("HARVEYROBOT_TEST_ID", "").strip()
+    while value and not TEST_ID.fullmatch(value):
+        print("A test id is 1 to 64 letters, digits, hyphens, underscores or dots.", file=out, flush=True)
+        if not getattr(sys.stdin, "isatty", lambda: False)():
+            return None
+        try:
+            value = read("Test id for this run (Enter skips): ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return None
+    return value or None
+
+
 def ask_outcome(read=input, out=sys.stdout):
     """(outcome, note) typed at the console; Enter skips each. A closed console skips both."""
     try:
@@ -138,7 +155,7 @@ def ask_outcome(read=input, out=sys.stdout):
                 break
             print("Type pass, fail or aborted, or press Enter.", file=out, flush=True)
         note = read("A note about this run (Enter skips): ").strip()
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         return None, None
     return outcome or None, note or None
 
@@ -154,7 +171,7 @@ class Tally:
     def on_event(self, line):
         if line["event"] == "arm":
             self.arms += 1
-        elif line["event"] == "stop" and line.get("reason") == "operator stop":
+        elif line["event"] == "stop" and line.get("reason") in ("operator stop", "dashboard stop"):
             self.stops += 1
         elif line["event"] == "fault":
             self.faults[line["reason"]] = self.faults.get(line["reason"], 0) + 1
@@ -171,8 +188,9 @@ def replay(recording, policy, stream, profile, segments=None, session=None, line
     """Drives the controller through the recording on the recording's own clock.
 
     No connection is opened. `segments` gives each frame's segment: the controller stops and arms
-    again where it changes, as the run did, so the policy forgets as it did live. Without it the
-    whole recording is one segment, armed once, and a fault stays latched to the end.
+    again where it changes, as the run did, so the policy forgets as it did live, and each row is
+    decided at its own time. Without it the recording is one segment on a fixed tick grid, armed
+    once, and a fault stays latched to the end.
     `session` adds fields to the session line; each line written is appended to `lines`.
     Returns the controller and the commands that would have been sent.
     """
@@ -183,25 +201,31 @@ def replay(recording, policy, stream, profile, segments=None, session=None, line
     controller = make_controller(camera, drive, policy, log, clock, profile)
     tick = profile["tick_ms"] / 1000
     log.write("session", controller.state, mode="replay", frames=len(recording), **(session or {}))
-    segments = segments or [0] * len(recording)
-    index = 0
-    while index < len(recording):
-        end = index
-        while end < len(recording) and segments[end] == segments[index]:
-            end += 1
-        base, step, armed = recording[index][0], 0, False
-        now[0] = base
-        while index < end:
-            while index < end and recording[index][0] <= now[0] + 1e-9:
+    if segments:
+        # A recorded run: its frames came from live ticks about 110 ms apart that drift against the
+        # camera's, so a fixed grid would merge two close rows into one decision. One step per row,
+        # at the row's own time, gives every recorded frame its own replayed move.
+        armed = False
+        for index, (t, jpeg) in enumerate(recording):
+            if index and segments[index] != segments[index - 1]:
+                controller.stop("segment ended")
+                armed = False
+            now[0] = t
+            camera.put(jpeg, t)
+            if not armed:
+                armed, _ = controller.arm()
+            controller.step()
+    else:
+        index, step, armed = 0, 0, False
+        while index < len(recording):
+            while index < len(recording) and recording[index][0] <= now[0] + 1e-9:
                 camera.put(recording[index][1], recording[index][0])
                 index += 1
             if not armed:
                 armed, _ = controller.arm()
             controller.step()
             step += 1
-            now[0] = base + step * tick
-        if end < len(recording):
-            controller.stop("segment ended")
+            now[0] = recording[0][0] + step * tick
     if controller.state != FAULT:
         controller.stop("recording ended")
     return controller, drive.sent
@@ -225,7 +249,7 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     versions = versions_of(policy, profile, mode == "live") if info else None
     recorder = None
     if info and info.frames:
-        recorder = FrameRecorder(info.frames, {
+        recorder = FrameRecorder(info.frames, cap_frames=CAP_MINUTES * 60_000 // profile["tick_ms"], description={
             "schema": 1, "mode": mode, "policy": info.policy_name, "log": info.log_name,
             "test_id": info.test_id, "profile": public_profile(profile),
             "settings": policy.current_settings() if hasattr(policy, "current_settings") else None,
@@ -288,8 +312,8 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
               " at most %d, in %s" % (saver.summary()["limit"], pictures), file=out, flush=True)
     if recorder:
         recorder.start()
-        print("Recording: every frame decided from, as the camera sent it, for up to %d minutes, in %s"
-              % (recorder.cap_s // 60, info.frames), file=out, flush=True)
+        print("Recording: every frame decided from, as the camera sent it, for up to %d minutes of frames, in %s"
+              % (CAP_MINUTES, info.frames), file=out, flush=True)
     reader.start()
     worker = threading.Thread(target=loop, daemon=True)
     worker.start()
@@ -367,7 +391,8 @@ def recorded_moves(path):
 
 
 def write_compare(path, rows, moves, lines):
-    """Writes the recorded and the replayed move of every frame, and returns {segment: first row that differs}.
+    """Writes the recorded and the replayed move of every frame. Returns {segment: first file that differs} and
+    {segment: {before, after, differ}}: rows up to and including the first difference, rows after it, rows that differ.
 
     A frame's replayed move is the first command made from it. A frame no command came from counts
     as a difference, so a replay that faulted shows where. Once a segment's first difference has
@@ -379,7 +404,7 @@ def write_compare(path, rows, moves, lines):
     for line in lines:
         if line["event"] == "command":
             replayed.setdefault(line["frame_id"], (line["command"], line["reason"]))
-    first = {}
+    first, counts = {}, {}
     with open(path, "w", newline="", encoding="utf-8") as handle:
         out = csv.writer(handle)
         out.writerow(COMPARE_COLUMNS)
@@ -390,9 +415,12 @@ def write_compare(path, rows, moves, lines):
             after = segment in first
             if same == "no" and not after:
                 first[segment] = row["file"]
+            count = counts.setdefault(segment, {"before": 0, "after": 0, "differ": 0})
+            count["after" if after else "before"] += 1
+            count["differ"] += same == "no"
             out.writerow([segment, row["file"], n, *(then or ("", "")), *(now or ("", "")), same,
                           "yes" if after else "no"])
-    return first
+    return first, counts
 
 
 def source_log(folder, saved):
@@ -455,10 +483,12 @@ def run_replay(args, out=None):
             print("No compare file: the recorded run's log is not beside the frames folder.", file=out)
         else:
             compare = path.with_name(path.stem + "-compare.csv")
-            first = write_compare(compare, rows, recorded_moves(recorded), lines)
-            for segment in sorted({int(row["segment"]) for row in rows}):
-                print("Segment %d: %s" % (segment, "the replay first differs at %s" % first[segment]
-                                          if segment in first else "the replay made the recorded move on every frame"),
+            first, counts = write_compare(compare, rows, recorded_moves(recorded), lines)
+            for segment in sorted(counts):
+                c = counts[segment]
+                print("Segment %d: %s (%d rows up to and including it, %d after it, %d differ)" % (
+                    segment, "the replay first differs at %s" % first[segment] if segment in first
+                    else "the replay made the recorded move on every frame", c["before"], c["after"], c["differ"]),
                       file=out)
             print("Compare: %s" % compare, file=out)
     return 0
@@ -472,7 +502,7 @@ def main(argv=None):
         sub.add_argument("--policy", help="module:function taking a Frame and returning a Decision")
         sub.add_argument("--profile", default=str(HERE / "profile.json") if mode != "replay" else None)
         sub.add_argument("--log", help="event log file (default: a new file in src/robot/logs)")
-        sub.add_argument("--test-id", type=parse_test_id, default=os.environ.get("HARVEYROBOT_TEST_ID") or None,
+        sub.add_argument("--test-id", type=parse_test_id,
                          help="a name for this test, written to the log's session line "
                               "(default: the launchers' answer, in HARVEYROBOT_TEST_ID)")
         if mode != "replay":
@@ -481,6 +511,7 @@ def main(argv=None):
     modes.choices["replay"].add_argument("frames", help="folder of .jpg frames, optionally with frames.csv")
     modes.choices["replay"].add_argument("--fps", type=float, default=10.0, help="frame rate without frames.csv")
     args = parser.parse_args(argv)
+    args.test_id = args.test_id or launcher_test_id()
     try:
         if args.mode == "replay":
             return run_replay(args)
