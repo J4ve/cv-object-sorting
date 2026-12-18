@@ -19,12 +19,16 @@ from src.robot.controller import Decision
 from src.robot.goto_item import turn_upright
 
 SETTINGS_NAME = "goto_sign.json"
-# The numbers come from the floor pulses, not from an approach: none is tuned on a drive yet.
+STEP_SLACK_S = 0.02
+# Measured on the floor (Dec 18, pulses-20261218-223129-floor-1c): a 0.1 s pivot at 105 moved the
+# sign 0.19 to 0.20 of the picture's width, a 0.15 s one 0.42 to 0.44, and 0.3 s forward at 160
+# made a sign about 1.5 m away 8% wider (at 130, 4%). The firmware's 0.15 s full-power start does
+# most of a short move, so a step's size is not proportional to its time.
 DEFAULT_SETTINGS = {
     "marker_id": 20,        # the sign to drive to; the printed signs carry 20 to 24
     "turn_speed": 105,
-    "turn_s": 0.1,          # one turn step; the firmware's 0.15 s full-power start covers all of it
-    "forward_speed": 130,
+    "turn_s": 0.1,          # one turn step: about 0.2 of the width, so it lands inside +-center
+    "forward_speed": 160,
     "forward_s": 0.3,       # one forward step
     "settle_s": 0.5,        # after a stop, pictures that arrived sooner are not judged
     "center": 0.10,         # sign center farther than this from the middle (of the width) turns
@@ -117,7 +121,9 @@ class GoToSign:
         now = self._clock()
         if self._step:
             command, speed, until, why, observed = self._step
-            if now < until:
+            # A tick can come a few ms early; without the slack a 0.1 s step at 100 ms ticks would
+            # often run two ticks, and two ticks turned the view more than twice as far.
+            if now < until - STEP_SLACK_S:
                 return Decision(command, why, speed=speed, observed=observed)
             self._step = None
             self._settled_at = now + self._settings["settle_s"]
@@ -125,9 +131,9 @@ class GoToSign:
             return Decision("S", "settling: waiting for a picture taken after the stop")
         if self._arrived:
             return Decision("S", "arrived: holding until the next arm")
-        return self._decide(frame, now)
+        return self._decide(frame)
 
-    def _decide(self, frame, now):
+    def _decide(self, frame):
         settings = self._settings
         signs = self._detector(turn_upright(frame.jpeg, self._rotate))
         boxes = [{"label": "sign %d" % marker, "confidence": 1.0,
@@ -138,7 +144,7 @@ class GoToSign:
         if len(wanted) != 1:
             why = "sign %d not in view" % settings["marker_id"] if not wanted else "sign seen twice"
             if not wanted and settings["scan"] != "none":
-                return self._start(settings["scan"], settings["turn_speed"], settings["turn_s"], now,
+                return self._start(settings["scan"], settings["turn_speed"], settings["turn_s"],
                                    why + ": scanning", observed)
             return Decision("S", why, observed=observed)
         marker, left, top, right, bottom = wanted[0]
@@ -150,15 +156,17 @@ class GoToSign:
             return Decision("S", "arrived: sign %d is %.2f of the width wide" % (marker, width), observed=observed)
         if round(abs(offset), 6) > settings["center"]:
             command = "L" if offset < 0 else "R"
-            return self._start(command, settings["turn_speed"], settings["turn_s"], now,
+            return self._start(command, settings["turn_speed"], settings["turn_s"],
                                "sign %s of the middle by %.2f" % ("left" if offset < 0 else "right", abs(offset)),
                                observed)
-        return self._start("F", settings["forward_speed"], settings["forward_s"], now,
+        return self._start("F", settings["forward_speed"], settings["forward_s"],
                            "sign centered, %.2f of the width wide" % width, observed)
 
-    def _start(self, command, speed, seconds, now, why, observed):
+    def _start(self, command, speed, seconds, why, observed):
         why = "%s: %s step of %.2f s" % (why, command, seconds)
-        self._step = (command, speed, now + seconds, why, observed)
+        # Timed from after the detection, just before the command goes out: timed from the start
+        # of the call, a slow detection ate into the step, and one step ended at the next tick.
+        self._step = (command, speed, self._clock() + seconds, why, observed)
         return Decision(command, why, speed=speed, observed=observed)
 
 
