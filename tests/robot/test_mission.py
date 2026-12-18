@@ -196,7 +196,9 @@ class Mission_(unittest.TestCase):
             shown = {b["label"]: b["confidence"] for b in decision.observed["boxes"]}
             self.assertEqual((shown.get("cup"), shown.get("chair")), (0.8, 0.6), decision.reason)
 
-    def test_the_detector_never_runs_on_a_tick_that_starts_or_runs_a_move_toward_the_sign(self):
+    def test_the_detector_never_runs_on_a_tick_that_starts_runs_or_ends_a_move_toward_the_sign(self):
+        # Test 1's third floor run (live-20261219-062651-472081): the detector ran on the tick that
+        # stops a step, and the 0.1 s turn steps ran 141 to 235 ms.
         rig = Rig()
         at_item = Scene(marker_id=22)
         calls = []
@@ -208,15 +210,19 @@ class Mission_(unittest.TestCase):
         left, top, right, bottom = BOX
         middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
         carried = with_patch(picture_with_sign(0.2, 0.15), PHOTOS[1], *middle)  # sign 20 far to the left
-        moving = 0
+        moving = stops = 0
+        previous = None
         for _ in range(30):                           # turn steps and stops
             before = len(calls)
             decision = rig.look(carried)
             self.assertTrue(decision.reason.endswith("[container]"), decision.reason)
-            if decision.command != "S":
-                moving += 1
-                self.assertEqual(len(calls), before, decision.reason)
+            if decision.command != "S" or previous not in (None, "S"):
+                moving += decision.command != "S"
+                stops += decision.command == "S"
+                self.assertEqual(len(calls), before, "%s after %s" % (decision.reason, previous))
+            previous = decision.command
         self.assertGreater(moving, 3)
+        self.assertGreater(stops, 3)
         self.assertGreater(len(calls), 3)
 
     def loaded_rig(self):

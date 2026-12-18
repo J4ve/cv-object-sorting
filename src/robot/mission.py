@@ -74,8 +74,10 @@ EMPTY_EDGES = 0.015
 # and a start waits for a picture that does before the search may move.
 DARK_MEAN = 40
 # The detector takes about 0.14 s a picture on the laptop, longer than a 0.1 s tick, so it runs for
-# the scene only while the robot stands still: on a tick that starts or runs a move it would end a
-# short step late. Scene boxes older than SCENE_KEEP_S are not shown.
+# the scene only while the robot stands still: on a tick that starts, runs or ends a move it would end
+# a short step late. Test 1's third floor run (live-20261219-062651-472081) ran it on the tick that
+# stops a step, and its 0.1 s turn steps ran 141 to 235 ms. Scene boxes older than SCENE_KEEP_S are not
+# shown.
 SCENE_EVERY_S = 0.3
 SCENE_KEEP_S = 1.0
 
@@ -260,6 +262,7 @@ class Mission:
             self._start_over()
             return Decision("S", "the scooper is empty again: looking for the item [item]")
         leg = self._legs[self._leg]
+        moving = leg._step is not None  # this tick runs a step or ends it with a stop
         decision = leg(frame)
         if self._leg == 1 and leg.finished:
             return Decision("S", "done: %s" % decision.reason, observed=decision.observed)
@@ -277,7 +280,7 @@ class Mission:
             marked = [box["box"] for box in boxes if box.get("kind") == "obstacle"]
             boxes += [box for box in self._scene if box["box"] not in marked]
         else:
-            if decision.command == "S" and leg._step is None and (
+            if decision.command == "S" and not moving and leg._step is None and (
                     self._scene_t is None or frame.t - self._scene_t >= SCENE_EVERY_S):
                 item = self._legs[0]
                 picture = turn_upright(frame.jpeg, item._rotate)
