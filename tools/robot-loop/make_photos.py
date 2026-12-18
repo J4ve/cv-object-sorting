@@ -61,7 +61,6 @@ MOMENTS = (
     ("item reached", lambda line, leg: leg == "item" and line["reason"].startswith("arrived")),
     ("item in the scooper", lambda line, leg: _kind(line, "held")),
     ("sign found", lambda line, leg: leg == "container" and _target(line)),
-    ("object in the way", lambda line, leg: _kind(line, "obstacle")),
     ("sign reached", lambda line, leg: leg == "container" and line["reason"].startswith("arrived")),
     ("item taken out", lambda line, leg: line["reason"].startswith("done:")),
 )
@@ -69,7 +68,9 @@ MOMENTS = (
 
 def key_moments(lines, policy=None):
     """(name, line) for the first command line of each moment the run reached, in run order. Moments
-    first reached on one line share it, named together, such as an item found already close enough."""
+    first reached on one line share it, named together, such as an item found already close enough.
+    Each object the robot steers around is a moment of its own, named by its red box's label, such as
+    "bottle in the way" or "bottle hiding sign 20"."""
     found = {}
     for line in lines:
         if line.get("event") != "command":
@@ -78,6 +79,9 @@ def key_moments(lines, policy=None):
         for name, test in MOMENTS:
             if name not in found and test(line, leg):
                 found[name] = line
+        for box in (line.get("observed") or {}).get("boxes", []):
+            if box.get("kind") == "obstacle" and str(box.get("label")) not in found:
+                found[str(box.get("label"))] = line
     shared = {}
     for name, line in found.items():
         shared.setdefault(line["n"], (line, []))[1].append(name)

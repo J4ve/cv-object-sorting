@@ -74,7 +74,7 @@ class Photos(unittest.TestCase):
             ("item found + item reached", "1", "01 item found + item reached.jpg"),
             ("item in the scooper", "2", "02 item in the scooper.jpg"),
             ("sign found", "3", "03 sign found.jpg"),
-            ("object in the way", "4", "04 object in the way.jpg"),
+            ("bottle in the way", "4", "04 bottle in the way.jpg"),
         ])
         for _, _, picture in rows:
             self.assertGreater((self.folder / picture).stat().st_size, 10000, picture)
