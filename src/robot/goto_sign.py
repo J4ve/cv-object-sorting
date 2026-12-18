@@ -177,6 +177,10 @@ class GoToSign:
             return self._unload(frame, now)
         return self._decide(frame)
 
+    def scooper_look(self, rgb, t):
+        """The scooper watch's reading of one more upright picture, against the look it learned."""
+        return self._scooper.look(rgb, t)
+
     def _unload(self, frame, now):
         seen = self._scooper.look(numpy.asarray(turn_upright(frame.jpeg, self._rotate)), frame.t)
         limit = self._settings["beep_max_s"]

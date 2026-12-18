@@ -5,7 +5,8 @@ loaded, then steps to the container sign and beeps until the scooper shows it un
 Later ask (Dec 18): once the item is scooped, the box around it in the scooper looks different
 from the other boxes, so the page shows what the robot carries. Bug from the floor (camera-only
 check watch-20261219-floor5-part1b): a hand held still at the scooper's end for a second was
-taken for the item, so the box and the start toward the sign came too early.
+taken for the item, so the box and the start toward the sign came too early. Later ask: when the
+item is taken back out of the scooper before any sign, its box clears.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
@@ -130,6 +131,29 @@ class Mission_(unittest.TestCase):
         # Scene pastes the item over the middle half of the scooper's width.
         self.assertAlmostEqual(held(loaded[first])["box"][0], left + (right - left) * 0.25, delta=0.03)
         self.assertAlmostEqual(held(loaded[first])["box"][2], left + (right - left) * 0.75, delta=0.03)
+
+    def test_an_item_taken_out_on_the_way_clears_its_box_and_the_mission_goes_back_to_the_item(self):
+        rig = Rig()
+        at_item = Scene(marker_id=22)
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        far = picture_with_sign(0.52, 0.15)            # sign 20, the container, far ahead
+        carried = with_patch(far, PHOTOS[1], *middle)  # the same view with the item still in
+        rig.items = [cup(0.5, 0.8)]
+        rig.look(at_item.empty, 0)
+        rig.hold(at_item.empty, 1.0)
+        rig.hold(at_item.loaded, 3.5)
+        on_the_way = rig.hold(carried, 2.0)
+        self.assertTrue(all(held(d) for d in on_the_way))
+        self.assertTrue(all(d.reason.endswith("[container]") for d in on_the_way))
+        self.assertIn("F", [d.command for d in on_the_way])
+        rig.items = []
+        emptied = rig.hold(far, 1.5)
+        cleared = next(i for i, d in enumerate(emptied) if held(d) is None)
+        self.assertGreaterEqual(cleared, 9, "cleared after %.1f s of an empty scooper" % ((cleared + 1) * 0.1))
+        self.assertEqual(emptied[cleared].reason, "the scooper is empty again: looking for the item [item]")
+        self.assertEqual([held(d) for d in emptied[cleared:]], [None] * len(emptied[cleared:]))
+        self.assertTrue(emptied[-1].reason.endswith("[item]"), emptied[-1].reason)
 
     def test_an_arm_starts_the_mission_again_from_the_item(self):
         rig, scene = Rig(), Scene()
