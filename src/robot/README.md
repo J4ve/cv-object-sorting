@@ -443,6 +443,13 @@ All on the laptop that drives HarveyRobot, with the robot's wheels not moving un
   <tr><td>Scooper boxed as a sink at bottom 1.00 (the same check, before the scooper rule for the item)</td><td>The item leg had taken it for the Arduino; replayed with the rule, the leg kept looking for the item</td></tr>
 </table>
 
+The settings floor tests 5 and 6 ran with are kept in `src/robot/examples/floor-test-6/`: its
+`profile.json` (speed 160, `stale_ms` 1000, and the camera and robot addresses the phone hotspot gave
+on the test day) and `mission.json` (any object named arduino, confidence 0.25, stop line 0.70, sign
+20, `avoid` on). Run with `--profile src/robot/examples/floor-test-6/profile.json`, which reads the
+`mission.json` beside it. Check both addresses first: a hotspot can give new ones, and Swap a phone
+saves them into the profile the loop was started with.
+
 Floor test 5 ran its profiles with `stale_ms` at 1000: at 500, a watch on the laptop faulted on stale
 video five times in 44 s while the phone's frame rate varied between 7 and 30 a second.
 
