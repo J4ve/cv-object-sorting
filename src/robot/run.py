@@ -2,12 +2,14 @@
 
     python src/robot/run.py replay FRAMES_FOLDER [--policy module:function] [--profile profile.json]
     python src/robot/run.py live [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record]
-    python src/robot/run.py watch [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record]
+    python src/robot/run.py watch [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record] [--beep]
 
 live and watch serve a page on 127.0.0.1 (profile dashboard_port), save about one picture a
 second of what was decided, and one on each change of move, in a folder beside the log, and record
 each frame decided from as the camera's own JPEG in another (unless --no-record). watch sends
-nothing to the robot. replay runs a recorded folder again as a SIMULATION and sends nothing.
+nothing to the robot, except /beep with --beep. replay runs a recorded folder again as a
+SIMULATION and sends nothing. While a policy's newest command asks for a beep (observed "beep"
+true), live, and watch with --beep, ask the robot to beep about once a second.
 """
 import argparse
 import csv
@@ -177,6 +179,51 @@ class Tally:
             self.arrived = True
 
 
+class Beeper:
+    """Asks the robot to beep about once every `every_s` while the newest command's `observed` has
+    "beep" true. It sends only /beep, never a move, so watch can use it with the motors off."""
+
+    FRESH_S = 0.5  # a request older than this has lapsed: the loop stopped, or stopped asking
+
+    def __init__(self, address, port, timeout_s, log, clock, state, every_s=1.0):
+        self._address, self._port, self._timeout_s = address, port, timeout_s
+        self._log, self._clock, self._state, self._every_s = log, clock, state, every_s
+        self._asked_at = None
+        self._last = None
+        self._quit = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def on_command(self, frame, line):
+        # Runs inside the control step, under the lock a stop waits on: it only notes the request.
+        self._asked_at = self._clock() if (line.get("observed") or {}).get("beep") else None
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._quit.set()
+        self._thread.join(2)
+
+    def _run(self):
+        while not self._quit.wait(0.05):
+            asked, now = self._asked_at, self._clock()
+            if asked is None or now - asked > self.FRESH_S:
+                continue
+            if self._last is not None and now - self._last < self._every_s:
+                continue
+            self._last = now
+            try:
+                conn = http.client.HTTPConnection(self._address, self._port, timeout=self._timeout_s)
+                try:
+                    conn.request("GET", "/beep", headers={"Connection": "close"})
+                    status = conn.getresponse().status
+                finally:
+                    conn.close()
+                self._log.write("beep", self._state(), status=status, ms=round((self._clock() - now) * 1000))
+            except OSError as error:
+                self._log.write("beep_missed", self._state(), reason=type(error).__name__)
+
+
 def make_controller(camera, drive, policy, log, clock, profile, on_command=None):
     # A policy that times its own moves must read the loop's clock: a replay runs on the
     # recording's clock, and a frame's arrival time is stamped by it.
@@ -237,15 +284,18 @@ def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=N
     """`pictures` is the folder for the decided frames; None saves none. `info` is a RunInfo.
     `profile_path` is the file the page's Swap a phone saves addresses to; None saves nothing."""
     drive = Esp32Drive(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000)
-    serve("live", profile, policy, stream, commands, out, drive, pictures, info, profile_path)
+    serve("live", profile, policy, stream, commands, out, drive, pictures, info, profile_path, beep=True)
 
 
-def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None):
-    """The live camera and policy with no robot: decisions are shown and logged, nothing is sent."""
-    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info, profile_path)
+def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None,
+          beep=False):
+    """The live camera and policy with no motors: decisions are shown and logged, no move is sent.
+    With `beep`, the policy's beep requests go to the robot."""
+    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info, profile_path, beep)
 
 
-def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, info=None, profile_path=None):
+def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, info=None, profile_path=None,
+          beep=False):
     clock = time.monotonic
     tally = Tally()
     hooks = [tally.on_event]
@@ -271,6 +321,10 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     camera = LatestFrame()
     saver = PictureSaver(pictures, profile["rotate"]) if pictures else None
     handlers = [h for h in (saver and saver.on_command, recorder and recorder.on_command) if h]
+    beeper = Beeper(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000,
+                    log, clock, lambda: controller.state) if beep else None
+    if beeper:
+        handlers.append(beeper.on_command)
     controller = make_controller(camera, drive, policy, log, clock, profile,
                                  (lambda frame, line: [h(frame, line) for h in handlers]) if handlers else None)
     page = Dashboard(camera, controller, clock, profile["rotate"], profile["dashboard_port"], mode,
@@ -319,10 +373,13 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
         print("Recording: every frame decided from, as the camera sent it, for up to %d minutes of frames, in %s"
               % (CAP_MINUTES, info.frames), file=out, flush=True)
     reader.start()
+    if beeper:
+        beeper.start()
     worker = threading.Thread(target=loop, daemon=True)
     worker.start()
     if mode == "watch":
-        print("Watching: nothing is sent to the robot. Type stop to disarm, arm to start again, quit to leave.",
+        print("Watching: %s Type stop to disarm, arm to start again, quit to leave."
+              % ("only beeps are sent to the robot." if beeper else "nothing is sent to the robot."),
               file=out, flush=True)
     else:
         print("Disarmed. Type arm to start, stop (or just Enter) to stop, quit to leave.", file=out, flush=True)
@@ -343,6 +400,8 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
         quitting.set()
         worker.join()
         controller.stop("leaving")
+        if beeper:
+            beeper.stop()
         reader.stop()
         reader.join(5)
         page.stop()
@@ -512,6 +571,8 @@ def main(argv=None):
         if mode != "replay":
             sub.add_argument("--record", action=argparse.BooleanOptionalAction, default=True,
                              help="save each frame decided from, for replay (default: yes; --no-record turns it off)")
+    modes.choices["watch"].add_argument("--beep", action="store_true",
+                                        help="send the policy's beep requests to the robot (never a move)")
     modes.choices["replay"].add_argument("frames", help="folder of .jpg frames, optionally with frames.csv")
     modes.choices["replay"].add_argument("--fps", type=float, default=10.0, help="frame rate without frames.csv")
     args = parser.parse_args(argv)
@@ -519,7 +580,7 @@ def main(argv=None):
     try:
         if args.mode == "replay":
             return run_replay(args)
-        profile = load_profile(args.profile, {"live": True, "watch": ("camera_url",)}[args.mode])
+        profile = load_profile(args.profile, True if args.mode == "live" or args.beep else ("camera_url",))
         policy = load_policy(args.policy)
         # A policy that loads a model does it here, before any frame is waiting on it.
         if hasattr(policy, "prepare"):
@@ -532,8 +593,11 @@ def main(argv=None):
             ask = ask_outcome if getattr(sys.stdin, "isatty", lambda: False)() else None
             info = RunInfo(args.policy, args.test_id, path.with_name(path.stem + "-frames") if args.record else None,
                            path.name, ask)
-            (live if args.mode == "live" else watch)(profile, policy, stream, sys.stdin, sys.stdout,
-                                                     path.with_name(path.stem + "-pictures"), info, args.profile)
+            pictures = path.with_name(path.stem + "-pictures")
+            if args.mode == "live":
+                live(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile)
+            else:
+                watch(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile, args.beep)
             return 0
     except (OSError, ValueError, KeyError, ImportError, AttributeError, DriveError) as error:
         print("Error: %s" % error, file=sys.stderr)

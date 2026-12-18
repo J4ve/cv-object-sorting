@@ -5,18 +5,24 @@
 A station sign carries an ArUco marker (4x4, dictionary DICT_4X4_50). Each frame is turned by
 the profile's `rotate` and searched for the marker named by `marker_id`. The policy moves in
 steps: one short move, a stop, then a look at a picture taken after the robot came to rest.
+Once it arrives it holds still and asks for a beep about once a second (`observed["beep"]`, which
+run.py's beeper sends) until the camera shows the item is out of the scooper, or `beep_max_s`
+has passed.
 
 On HarveyRobot one 0.25 s pivot at speed 105 turned the camera's view by about half its width
 (floor test, Dec 18), and the detector of the go-to-item policy took 0.5 to 1.3 s a frame on the
 laptop that drives it. A turn held until the target looks centered would overshoot by the time
 the picture caught up, so each move is short and is judged only from a picture taken after it.
 """
+import json
 import time
 from pathlib import Path
-import json
+
+import numpy
 
 from src.robot.controller import Decision
 from src.robot.goto_item import turn_upright
+from src.robot.scooper import ScooperWatch
 
 SETTINGS_NAME = "goto_sign.json"
 STEP_SLACK_S = 0.02
@@ -34,6 +40,8 @@ DEFAULT_SETTINGS = {
     "center": 0.10,         # sign center farther than this from the middle (of the width) turns
     "arrive_width": 0.36,   # sign at least this wide (of the picture's width): arrived
     "scan": "none",         # with the sign out of view: "none" waits, "L" or "R" turns a step that way
+    "beep_max_s": 60,       # after arriving, beep at most this long; 0 beeps until the item is out
+    "scooper_box": [0.10, 0.845, 0.77, 0.995],  # where the scooper sits: left, top, right, bottom
 }
 
 
@@ -54,6 +62,15 @@ def check_settings(given):
             raise ValueError("%s %s must be a number from %s to %s" % (SETTINGS_NAME, key, low, high))
     if settings["scan"] not in ("none", "L", "R"):
         raise ValueError("%s scan must be none, L or R" % SETTINGS_NAME)
+    limit = settings["beep_max_s"]
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not 0 <= limit <= 600:
+        raise ValueError("%s beep_max_s must be a number from 0 to 600" % SETTINGS_NAME)
+    box = settings["scooper_box"]
+    if not (isinstance(box, list) and len(box) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1 for v in box)
+            and box[0] < box[2] and box[1] < box[3]):
+        raise ValueError("%s scooper_box must be [left, top, right, bottom], fractions from 0 to 1"
+                         % SETTINGS_NAME)
     return settings
 
 
@@ -115,7 +132,8 @@ class GoToSign:
         """Called at every arm: the robot may have been moved, so the step in progress is dropped."""
         self._step = None       # (command, speed, until, why, observed) while a move runs
         self._settled_at = None  # pictures that arrived before this time are not judged
-        self._arrived = False
+        self._arrived_at = None  # the loop's time of arrival; the robot then holds until the next arm
+        self._scooper = None
 
     def __call__(self, frame):
         now = self._clock()
@@ -129,9 +147,20 @@ class GoToSign:
             self._settled_at = now + self._settings["settle_s"]
         if self._settled_at is not None and (now < self._settled_at or frame.t < self._settled_at):
             return Decision("S", "settling: waiting for a picture taken after the stop")
-        if self._arrived:
-            return Decision("S", "arrived: holding until the next arm")
+        if self._arrived_at is not None:
+            return self._unload(frame, now)
         return self._decide(frame)
+
+    def _unload(self, frame, now):
+        seen = self._scooper.look(numpy.asarray(turn_upright(frame.jpeg, self._rotate)), frame.t)
+        limit = self._settings["beep_max_s"]
+        if seen["item"] == "out":
+            why, beep = "arrived: the item is out of the scooper", False
+        elif limit and now - self._arrived_at >= limit:
+            why, beep = "arrived: stopped beeping after %g s" % limit, False
+        else:
+            why, beep = "arrived: beeping until the item is out of the scooper", True
+        return Decision("S", why, observed={"scooper": seen, "beep": beep})
 
     def _decide(self, frame):
         settings = self._settings
@@ -152,7 +181,9 @@ class GoToSign:
         observed.update(target=boxes[signs.index(wanted[0])], offset=round(offset, 4), width=round(width, 4))
         # Rounded, so a value exactly on a line does not tip over on binary floating point.
         if round(width, 6) >= settings["arrive_width"]:
-            self._arrived = True
+            self._arrived_at = self._clock()
+            self._scooper = ScooperWatch(settings["scooper_box"])
+            observed["beep"] = True
             return Decision("S", "arrived: sign %d is %.2f of the width wide" % (marker, width), observed=observed)
         if round(abs(offset), 6) > settings["center"]:
             command = "L" if offset < 0 else "R"
