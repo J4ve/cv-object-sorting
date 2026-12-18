@@ -3,13 +3,16 @@ then go to the container", with the captain's later ask that at the container it
 item is out of the scooper. The mission steps up to the item, beeps until the scooper shows it
 loaded, then steps to the container sign and beeps until the scooper shows it unloaded.
 Later ask (Dec 18): once the item is scooped, the box around it in the scooper looks different
-from the other boxes, so the page shows what the robot carries.
+from the other boxes, so the page shows what the robot carries. Bug from the floor (camera-only
+check watch-20261219-floor5-part1b): a hand held still at the scooper's end for a second was
+taken for the item, so the box and the start toward the sign came too early.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
 
 from test_goto_sign import picture_with_sign
-from test_scooper_beep import BOX, Scene
+from standins import PHOTOS
+from test_scooper_beep import BOX, Scene, with_patch
 
 from src.robot.camera import Frame
 from src.robot.goto_item import Box
@@ -69,7 +72,7 @@ class Mission_(unittest.TestCase):
         rig.items = [cup(0.5, 0.8)]
         rig.look(at_item.empty, 0)
         rig.hold(at_item.empty, 1.0)                   # learns the empty scooper
-        loaded = rig.hold(at_item.loaded, 1.5)         # the item goes in and the hand is away
+        loaded = rig.hold(at_item.loaded, 3.5)         # the item goes in and the hand is away
         self.assertTrue(any(d.reason == "arrived: an item is in the scooper [item]" for d in loaded))
         self.assertTrue(loaded[-1].reason.startswith("sign 20 not in view"), loaded[-1].reason)
         self.assertTrue(loaded[-1].reason.endswith("[container]"), loaded[-1].reason)
@@ -90,7 +93,7 @@ class Mission_(unittest.TestCase):
         rig.look(at_item.empty, 0)
         waiting = rig.hold(at_item.empty, 1.0)
         self.assertEqual([held(d) for d in waiting], [None] * len(waiting))
-        loaded = rig.hold(at_item.loaded, 1.5)
+        loaded = rig.hold(at_item.loaded, 3.5)
         first = next(d for d in loaded if held(d))
         self.assertEqual(first.reason, "arrived: an item is in the scooper [item]")
         box = held(first)
@@ -110,12 +113,30 @@ class Mission_(unittest.TestCase):
         self.assertEqual(unloaded[-1].reason.split(":")[0], "done")
         self.assertIsNone(held(unloaded[-1]))
 
+    def test_a_hand_still_at_the_scooper_for_2_s_is_not_the_item_and_the_box_is_where_the_item_lands(self):
+        rig = Rig()
+        at_item = Scene(marker_id=22)
+        left, top, right, bottom = BOX
+        hand = with_patch(at_item.empty, PHOTOS[2], right - 0.15, top - 0.08, right, bottom)
+        rig.items = [cup(0.5, 0.8)]
+        rig.look(at_item.empty, 0)
+        rig.hold(at_item.empty, 1.0)
+        reaching = rig.hold(hand, 2.0)
+        self.assertEqual([held(d) for d in reaching], [None] * len(reaching))
+        self.assertTrue(reaching[-1].reason.endswith("until an item is in the scooper [item]"), reaching[-1].reason)
+        loaded = rig.hold(at_item.loaded, 3.5)
+        first = next(i for i, d in enumerate(loaded) if held(d))
+        self.assertGreaterEqual(first, 29, "loaded after %.1f s of the item in" % ((first + 1) * 0.1))
+        # Scene pastes the item over the middle half of the scooper's width.
+        self.assertAlmostEqual(held(loaded[first])["box"][0], left + (right - left) * 0.25, delta=0.03)
+        self.assertAlmostEqual(held(loaded[first])["box"][2], left + (right - left) * 0.75, delta=0.03)
+
     def test_an_arm_starts_the_mission_again_from_the_item(self):
         rig, scene = Rig(), Scene()
         rig.items = [cup(0.5, 0.8)]
         rig.look(scene.empty, 0)
         rig.hold(scene.empty, 1.0)
-        rig.hold(scene.loaded, 1.5)
+        rig.hold(scene.loaded, 3.5)
         rig.mission.reset()
         rig.items = [cup(0.5, 0.5)]
         again = rig.look(scene.loaded)

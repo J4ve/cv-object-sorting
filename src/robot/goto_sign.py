@@ -111,7 +111,7 @@ UNLOAD_WORDS = {"waiting": "beeping until the item is out of the scooper",
 
 class GoToSign:
     def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic, words=UNLOAD_WORDS,
-                 sleep=time.sleep):
+                 sleep=time.sleep, still_s=1.0):
         self._detector = detector
         self._settings = settings
         self._rotate = rotate
@@ -120,6 +120,7 @@ class GoToSign:
         self._tick_s = 0.1   # the loop's tick, from the profile
         self._preset = None
         self._words = words
+        self._still_s = still_s  # how long the changed scooper holds still before the leg ends
         self.reset()
 
     def use_clock(self, clock, sleep=None):
@@ -233,7 +234,7 @@ class GoToSign:
         if close:
             self._arrived_at = self._clock()
             self.arrived_label = name
-            self._scooper = ScooperWatch(settings["scooper_box"])
+            self._scooper = ScooperWatch(settings["scooper_box"], still_s=self._still_s)
             observed["beep"] = True
             return Decision("S", "arrived: %s %s %.2f" % (name, measure, size), observed=observed)
         if round(abs(offset), 6) > settings["center"]:

@@ -15,7 +15,9 @@ From loading until unloading, every decision's boxes also hold the item in the s
 the item went in, measured once: the scooper rides with the camera, so a carried item stays put.
 
 Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by both legs; the
-container is `marker_id`) and `classes`, `confidence` and `arrive_bottom` for the item.
+container is `marker_id`) and `classes`, `confidence`, `arrive_bottom` and `name` for the item.
+`classes` ["any"] takes a box of any class as the item, and `name` is what the page calls it: an
+item the detector has no class for, such as a circuit board, is then shown by its own name.
 """
 import json
 import time
@@ -27,8 +29,14 @@ from src.robot.goto_sign import ArucoSigns, GoToSign, check_settings as check_si
 
 SETTINGS_NAME = "mission.json"
 ITEM_DEFAULTS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5,
-                 "arrive_bottom": 0.75}  # the go-to-item policy's stop line; not yet tuned on a drive
+                 "arrive_bottom": 0.75,  # the go-to-item policy's stop line; not yet tuned on a drive
+                 "name": None}
+ANY = ["any"]
 LOAD_WORDS = {"waiting": "beeping until an item is in the scooper", "done": "an item is in the scooper"}
+# Floor test 5's camera-only check (watch-20261219-floor5-part1b): a hand reaching in slowly at the
+# scooper's end held still enough for 1 s and was taken for the item, 2 s before the item went in,
+# and the robot would have driven off with the hand still there. Loading waits for 3 s of stillness.
+LOAD_STILL_S = 3.0
 
 
 def check_settings(given):
@@ -40,6 +48,9 @@ def check_settings(given):
     classes = item["classes"]
     if not isinstance(classes, list) or not classes or not all(isinstance(c, str) and c for c in classes):
         raise ValueError("%s classes must be a list of class names" % SETTINGS_NAME)
+    name = item["name"]
+    if name is not None and (not isinstance(name, str) or not 0 < len(name) <= 40):
+        raise ValueError("%s name must be a word or two, at most 40 characters" % SETTINGS_NAME)
     for key, low, high in (("confidence", 0.25, 1.0), ("arrive_bottom", 0.3, 1.0)):
         value = item[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
@@ -52,18 +63,31 @@ class GoToItemSteps(GoToSign):
     """The go-to-sign steps with an item from the detector as the target."""
 
     def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic):
-        super().__init__(detector, settings, rotate, clock, words=LOAD_WORDS)
+        super().__init__(detector, settings, rotate, clock, words=LOAD_WORDS, still_s=LOAD_STILL_S)
+
+    def _counts(self, box):
+        if self._settings["classes"] != ANY:
+            return box.label in self._settings["classes"]
+        # Any class: in floor test 5's camera-only check (watch-20261219-floor5-part1) the detector
+        # boxed the scooper itself as a bowl or a sink and a backpack at the top of the room. An item
+        # on the floor in front reaches below the middle of the picture, and the scooper is no item.
+        left, top, right, bottom = self._settings["scooper_box"]
+        inside = (max(0.0, min(right, box.right) - max(left, box.left))
+                  * max(0.0, min(bottom, box.bottom) - max(top, box.top)))
+        return box.bottom > 0.5 and inside < 0.5 * box.area
 
     def _look(self, picture):
         boxes = self._detector(picture)
         shown = [box.as_json() for box in boxes]
-        wanted = sorted((pair for pair in zip(boxes, shown) if pair[0].label in self._settings["classes"]
+        wanted = sorted((pair for pair in zip(boxes, shown) if self._counts(pair[0])
                          and pair[0].confidence >= self._settings["confidence"]), key=lambda pair: -pair[0].area)
         if not wanted:
             return shown, None, "item not in view"
         # Rounded like the other thresholds, so an exactly 10% difference is a tie on any float error.
         if len(wanted) > 1 and round(wanted[1][0].area, 6) >= round(TIE_RATIO * wanted[0][0].area, 6):
             return shown, None, "two items tie"
+        if self._settings["name"]:
+            wanted[0][1]["label"] = self._settings["name"]
         return shown, wanted[0][1], None
 
     def _closeness(self, target):
