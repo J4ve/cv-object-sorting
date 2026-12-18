@@ -198,7 +198,7 @@ class Mission_(unittest.TestCase):
 
     def test_the_detector_never_runs_on_a_tick_that_starts_runs_or_ends_a_move_toward_the_sign(self):
         # Test 1's third floor run (live-20261219-062651-472081): the detector ran on the tick that
-        # stops a step, and the 0.1 s turn steps ran 141 to 235 ms.
+        # stops a step, and five 0.1 s turn steps ran at least 125 ms.
         rig = Rig()
         at_item = Scene(marker_id=22)
         calls = []

@@ -76,8 +76,8 @@ DARK_MEAN = 40
 # The detector takes about 0.14 s a picture on the laptop, longer than a 0.1 s tick, so it runs for
 # the scene only while the robot stands still: on a tick that starts, runs or ends a move it would end
 # a short step late. Test 1's third floor run (live-20261219-062651-472081) ran it on the tick that
-# stops a step, and its 0.1 s turn steps ran 141 to 235 ms. Scene boxes older than SCENE_KEEP_S are not
-# shown.
+# stops a step: five of its 0.1 s turn steps ran at least 125 ms, and six turned the view 0.42 to 0.49
+# of its width. Scene boxes older than SCENE_KEEP_S are not shown.
 SCENE_EVERY_S = 0.3
 SCENE_KEEP_S = 1.0
 
