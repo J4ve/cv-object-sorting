@@ -49,12 +49,13 @@ class FrameRecorder:
         self.dropped = 0
         self.stopped_because = None  # why recording ended before the run did
         self.error = None
+        self._low_disk = False
         self._halt = threading.Event()
         self._thread = threading.Thread(target=self._write_forever, daemon=True)
 
     @property
-    def cap_minutes(self):
-        return round(self._cap / 60)
+    def cap_s(self):
+        return self._cap
 
     def start(self):
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -80,7 +81,7 @@ class FrameRecorder:
                     return
                 self._last_seq = frame.seq
                 if self._clock() - self._started >= self._cap:
-                    self.stopped_because = "cap of %d minutes reached" % (self._cap // 60)
+                    self.stopped_because = "time cap of %d s reached" % self._cap
                     return
                 row = (file_name(line), round(frame.t, 4), frame.seq, line["n"], self._segment)
                 try:
@@ -112,9 +113,10 @@ class FrameRecorder:
                         if self._halt.is_set():
                             return
                         continue
-                    if self.stopped_because and not self.stopped_because.startswith("cap"):
-                        continue  # stopped for another reason: what is left in the queue is not written
+                    if self._low_disk:
+                        continue  # what is left in the queue is not written; the cap, by contrast, lets it drain
                     if self._free_space(self.folder) < self._min_free:
+                        self._low_disk = True
                         self.stopped_because = "under %d GB free on the disk" % (self._min_free // 1024 ** 3)
                         continue
                     self._write(self.folder / row[0], jpeg)

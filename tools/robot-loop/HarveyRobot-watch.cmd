@@ -13,10 +13,13 @@ if not exist "%ROOT%\src\robot\profile.json" (
   echo PROBLEM: The profile is missing: %ROOT%\src\robot\profile.json
   goto end
 )
+rem The id goes to run.py in an environment variable, so nothing typed here is parsed as a command.
+set "HARVEYROBOT_TEST_ID="
+set /p "HARVEYROBOT_TEST_ID=Test id for this run (letters, digits, - _ . ; Enter skips): "
 pushd "%ROOT%"
 "%PY%" src\robot\run.py watch --policy src.robot.goto_item:policy
 echo.
-echo Copying the run's log and pictures off this computer...
+echo Copying the run's log and pictures off this computer (its recorded frames stay here)...
 "%PY%" tools\robot-loop\copy_runs.py
 popd
 :end

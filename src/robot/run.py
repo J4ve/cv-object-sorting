@@ -289,7 +289,7 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     if recorder:
         recorder.start()
         print("Recording: every frame decided from, as the camera sent it, for up to %d minutes, in %s"
-              % (recorder.cap_minutes, info.frames), file=out, flush=True)
+              % (recorder.cap_s // 60, info.frames), file=out, flush=True)
     reader.start()
     worker = threading.Thread(target=loop, daemon=True)
     worker.start()
@@ -407,8 +407,9 @@ def source_log(folder, saved):
     return None
 
 
-def run_replay(args, out=sys.stdout):
+def run_replay(args, out=None):
     """A SIMULATION: the recorded frames through the policy and settings the run used, nothing sent."""
+    out = out or sys.stdout
     folder = Path(args.frames)
     saved = json.loads((folder / RUN_JSON).read_text(encoding="utf-8")) if (folder / RUN_JSON).exists() else None
     if args.profile:
@@ -471,7 +472,9 @@ def main(argv=None):
         sub.add_argument("--policy", help="module:function taking a Frame and returning a Decision")
         sub.add_argument("--profile", default=str(HERE / "profile.json") if mode != "replay" else None)
         sub.add_argument("--log", help="event log file (default: a new file in src/robot/logs)")
-        sub.add_argument("--test-id", type=parse_test_id, help="a name for this test, written to the log's session line")
+        sub.add_argument("--test-id", type=parse_test_id, default=os.environ.get("HARVEYROBOT_TEST_ID") or None,
+                         help="a name for this test, written to the log's session line "
+                              "(default: the launchers' answer, in HARVEYROBOT_TEST_ID)")
         if mode != "replay":
             sub.add_argument("--record", action=argparse.BooleanOptionalAction, default=True,
                              help="save each frame decided from, for replay (default: yes; --no-record turns it off)")
