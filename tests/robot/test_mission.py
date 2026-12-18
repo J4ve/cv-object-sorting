@@ -7,7 +7,8 @@ from the other boxes, so the page shows what the robot carries. Bug from the flo
 check watch-20261219-floor5-part1b): a hand held still at the scooper's end for a second was
 taken for the item, so the box and the start toward the sign came too early. Later ask: when the
 item is taken back out of the scooper before any sign, its box clears. Later ask: the page boxes
-every object the camera's model detects in the scene, not only the target.
+every object the camera's model detects in the scene, not only the target. Later ask: with the
+item in the scooper, on the way to the sign, the robot steers around objects in its path.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
@@ -23,12 +24,12 @@ from src.robot.mission import GoToItemSteps, Mission, check_settings
 
 
 class Rig:
-    def __init__(self):
+    def __init__(self, **settings):
         self.now = 100.0
         self.items = []
         clock = lambda: self.now  # noqa: E731
         item = GoToItemSteps(detector=lambda picture: list(self.items), rotate=0, clock=clock)
-        self.mission = Mission(item=item, settings=check_settings({"marker_id": 20}), clock=clock)
+        self.mission = Mission(item=item, settings=check_settings(dict({"marker_id": 20}, **settings)), clock=clock)
         self.mission._legs[1]._detector = ArucoSigns()
         self.mission._legs[1]._rotate = 0
         self.mission.use_clock(clock)
@@ -195,6 +196,52 @@ class Mission_(unittest.TestCase):
                 self.assertEqual(len(calls), before, decision.reason)
         self.assertGreater(moving, 3)
         self.assertGreater(len(calls), 3)
+
+    def loaded_rig(self):
+        rig = Rig(avoid=True)
+        at_item = Scene(marker_id=22)
+        rig.items = [cup(0.5, 0.8)]
+        rig.look(at_item.empty, 0)
+        rig.hold(at_item.empty, 1.0)
+        rig.hold(at_item.loaded, 3.5)
+        return rig
+
+    def test_an_object_in_the_path_to_the_sign_is_steered_around_then_the_robot_looks_for_the_sign(self):
+        rig = self.loaded_rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        ahead = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)      # sign 20 straight ahead
+        turned = with_patch(picture_with_sign(0.5, 0.15, 22), PHOTOS[1], *middle)  # sign 20 out of view
+        rig.items = [Box("bottle", 0.7, 0.35, 0.55, 0.45, 0.75)]  # standing on the floor, left of the middle
+        first = rig.look(ahead)
+        self.assertEqual(first.command, "R")
+        self.assertEqual(first.reason, "bottle in the way at 0.40 of the width: turning right: R step of 0.10 s [container]")
+        self.assertIn({"label": "bottle in the way", "confidence": 0.7, "box": [0.35, 0.55, 0.45, 0.75],
+                       "kind": "obstacle"}, first.observed["boxes"])
+        rig.items = [Box("bottle", 0.7, 0.05, 0.55, 0.15, 0.75)]  # after the turn, off to the left
+        reasons = []
+        for decision in rig.hold(turned, 6.0):
+            if decision.command != "S" or not decision.reason.startswith("settling"):
+                if not reasons or reasons[-1] != (decision.command, decision.reason):
+                    reasons.append((decision.command, decision.reason))
+        self.assertEqual(reasons[:6], [
+            ("F", "path clear: going past the obstacle (1 of 2): F step of 0.30 s [container]"),
+            ("F", "path clear: going past the obstacle (2 of 2): F step of 0.30 s [container]"),
+            ("S", "past the obstacle: looking for sign 20 [container]"),
+            ("S", "sign 20 not in view (1 of 3 pictures): looking again [container]"),
+            ("S", "sign 20 not in view (2 of 3 pictures): looking again [container]"),
+            ("L", "sign 20 not in view: scanning: L step of 0.10 s [container]")])
+
+    def test_objects_at_the_wall_or_beside_the_path_do_not_stop_a_step_to_the_sign(self):
+        rig = self.loaded_rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        ahead = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)
+        rig.items = [Box("chair", 0.8, 0.40, 0.20, 0.60, 0.45),   # at the wall, above the floor line
+                     Box("bottle", 0.7, 0.75, 0.55, 0.90, 0.80)]  # on the floor, right of the path
+        decision = rig.look(ahead)
+        self.assertEqual((decision.command, decision.reason),
+                         ("F", "sign 20 centered, width 0.15: F step of 0.30 s [container]"))
 
     def test_an_arm_starts_the_mission_again_from_the_item(self):
         rig, scene = Rig(), Scene()

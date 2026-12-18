@@ -45,7 +45,17 @@ DEFAULT_SETTINGS = {
     "miss_pictures": 3,
     "beep_max_s": 60,       # after arriving, beep at most this long; 0 beeps until the item is out
     "scooper_box": [0.10, 0.845, 0.77, 0.995],  # where the scooper sits: left, top, right, bottom
+    "avoid": False,         # steer around objects in the path, when the policy is given an obstacle finder
 }
+
+# Obstacles: a box counts as in the path when it reaches below FLOOR_LINE (an object standing on the
+# floor ahead; the wall and the signs end higher up) and overlaps PATH, the middle of the picture
+# the robot drives into. Around one, the robot turns away in turn steps, at most AVOID_TURNS, then
+# takes PASS_STEPS forward steps with the path clear before it looks for the sign again.
+FLOOR_LINE = 0.5
+PATH = (0.3, 0.7)
+AVOID_TURNS = 6
+PASS_STEPS = 2
 
 
 def check_settings(given):
@@ -64,6 +74,8 @@ def check_settings(given):
         value = settings[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
             raise ValueError("%s %s must be a number from %s to %s" % (SETTINGS_NAME, key, low, high))
+    if not isinstance(settings["avoid"], bool):
+        raise ValueError("%s avoid must be true or false" % SETTINGS_NAME)
     if settings["scan"] not in ("none", "L", "R"):
         raise ValueError("%s scan must be none, L or R" % SETTINGS_NAME)
     limit = settings["beep_max_s"]
@@ -121,6 +133,8 @@ class GoToSign:
         self._preset = None
         self._words = words
         self._still_s = still_s  # how long the changed scooper holds still before the leg ends
+        self.obstacles = None    # with "avoid": a function from a picture to the boxes of what it shows
+        self.seen = None         # the boxes it gave for the newest picture, until the caller takes them
         self.reset()
 
     def use_clock(self, clock, sleep=None):
@@ -156,6 +170,8 @@ class GoToSign:
         self.finished = False    # true once the scooper changed after arriving: the leg is over
         self.arrived_label = None  # the label of the box it arrived at
         self.scooper_change = None  # where the scooper changed when the leg ended
+        self._avoid = None       # while going around an obstacle: the turn side and the steps so far
+        self._scan_toward = None  # after going around: the side the sign was left on
 
     def __call__(self, frame):
         now = self._clock()
@@ -214,10 +230,54 @@ class GoToSign:
         # Rounded, so a value exactly on a line does not tip over on binary floating point.
         return width, "width", round(width, 6) >= self._settings["arrive_width"]
 
+    def _in_the_way(self, picture, target, observed):
+        """The nearest box in the robot's path, marked on the page, or None."""
+        if not self._settings["avoid"] or self.obstacles is None:
+            return None
+        self.seen = self.obstacles(picture)
+        left, top, right, bottom = self._settings["scooper_box"]
+        blocking = []
+        for box in self.seen:
+            x0, y0, x1, y1 = box["box"]
+            in_scooper = max(0.0, min(right, x1) - max(left, x0)) * max(0.0, min(bottom, y1) - max(top, y0))
+            if (y1 <= FLOOR_LINE or x1 <= PATH[0] or x0 >= PATH[1] or in_scooper >= 0.5 * (x1 - x0) * (y1 - y0)
+                    or (target and x0 < target["box"][2] and x1 > target["box"][0]
+                        and y0 < target["box"][3] and y1 > target["box"][1])):
+                continue
+            blocking.append(box)
+        if not blocking:
+            return None
+        nearest = max(blocking, key=lambda box: box["box"][3])
+        observed["boxes"] = observed["boxes"] + [dict(nearest, label="%s in the way" % nearest["label"],
+                                                      kind="obstacle")]
+        return nearest
+
+    def _go_around(self, picture, target, observed):
+        settings, avoid = self._settings, self._avoid
+        blocking = self._in_the_way(picture, target, observed)
+        if blocking:
+            if avoid["turns"] >= AVOID_TURNS:
+                return Decision("S", "%s still in the way after %d turns: holding" % (blocking["label"], AVOID_TURNS),
+                                observed=observed)
+            avoid["turns"] += 1
+            avoid["passed"] = 0
+            return self._start(avoid["turn"], settings["turn_speed"], settings["turn_s"],
+                               "%s still in the way: turning away" % blocking["label"], observed)
+        if avoid["passed"] >= PASS_STEPS:
+            self._avoid = None
+            self._scan_toward = "L" if avoid["turn"] == "R" else "R"
+            return Decision("S", "past the obstacle: looking for sign %d" % settings["marker_id"], observed=observed)
+        avoid["passed"] += 1
+        return self._start("F", settings["forward_speed"], settings["forward_s"],
+                           "path clear: going past the obstacle (%d of %d)" % (avoid["passed"], PASS_STEPS), observed)
+
     def _decide(self, frame):
         settings = self._settings
-        boxes, target, missing = self._look(turn_upright(frame.jpeg, self._rotate))
+        picture = turn_upright(frame.jpeg, self._rotate)
+        boxes, target, missing = self._look(picture)
         observed = {"boxes": boxes, "target": None, "offset": None}
+        if self._avoid is not None:
+            return self._go_around(picture, target, observed)
         if target is None:
             if missing.endswith("not in view"):
                 if frame.seq != self._missed_seq:
@@ -226,10 +286,12 @@ class GoToSign:
                     return Decision("S", "%s (%d of %d pictures): looking again"
                                     % (missing, self._misses, settings["miss_pictures"]), observed=observed)
             # Only a target out of view starts a scan: two of them is not a reason to turn away.
-            if missing.endswith("not in view") and settings["scan"] != "none":
-                return self._start(settings["scan"], settings["turn_speed"], settings["turn_s"],
+            scan = self._scan_toward or settings["scan"]
+            if missing.endswith("not in view") and scan != "none":
+                return self._start(scan, settings["turn_speed"], settings["turn_s"],
                                    missing + ": scanning", observed)
             return Decision("S", missing, observed=observed)
+        self._scan_toward = None
         name, (left, _, right, _) = target["label"], target["box"]
         offset = (left + right) / 2 - 0.5
         size, measure, close = self._closeness(target)
@@ -246,6 +308,14 @@ class GoToSign:
             return self._start(command, settings["turn_speed"], settings["turn_s"],
                                "%s %s of the middle by %.2f" % (name, "left" if offset < 0 else "right", abs(offset)),
                                observed)
+        blocking = self._in_the_way(picture, target, observed)
+        if blocking:
+            x0, _, x1, _ = blocking["box"]
+            turn = "R" if (x0 + x1) / 2 < 0.5 else "L"
+            self._avoid = {"turn": turn, "turns": 1, "passed": 0}
+            return self._start(turn, settings["turn_speed"], settings["turn_s"],
+                               "%s in the way at %.2f of the width: turning %s" % (
+                                   blocking["label"], (x0 + x1) / 2, "right" if turn == "R" else "left"), observed)
         return self._start("F", settings["forward_speed"], settings["forward_s"],
                            "%s centered, %s %.2f" % (name, measure, size), observed)
 

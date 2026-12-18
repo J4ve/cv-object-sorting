@@ -125,6 +125,10 @@ class Mission:
         self._settings = settings
         for leg in self._legs:
             leg._settings = settings
+        item, container = self._legs
+        # Obstacles are whatever the item detector boxes, by its own class names.
+        container.obstacles = (lambda picture: [box.as_json() for box in item._detector(picture)]) \
+            if settings["avoid"] else None
 
     def use_clock(self, clock, sleep=None):
         for leg in self._legs:
@@ -193,6 +197,9 @@ class Mission:
         boxes = list(observed.get("boxes", []))
         if self._leg == 0 and "target" in observed:
             self._scene, self._scene_t = boxes, frame.t  # the item leg looked at this very picture
+        elif leg.seen is not None:
+            self._scene, self._scene_t, leg.seen = leg.seen, frame.t, None  # it looked for obstacles
+            boxes += self._scene
         else:
             if decision.command == "S" and leg._step is None and (
                     self._scene_t is None or frame.t - self._scene_t >= SCENE_EVERY_S):
