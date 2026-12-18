@@ -24,7 +24,6 @@ from src.robot.goto_item import turn_upright
 from src.robot.scooper import ScooperWatch
 
 SETTINGS_NAME = "goto_sign.json"
-STEP_SLACK_S = 0.02
 # Measured on the floor (Dec 18, pulses-20261218-223129-floor-1c): a 0.1 s pivot at 105 moved the
 # sign 0.19 to 0.20 of the picture's width, a 0.15 s one 0.42 to 0.44, and 0.3 s forward at 160
 # made a sign about 1.5 m away 8% wider (at 130, 4%). The firmware's 0.15 s full-power start does
@@ -111,17 +110,22 @@ UNLOAD_WORDS = {"waiting": "beeping until the item is out of the scooper",
 
 
 class GoToSign:
-    def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic, words=UNLOAD_WORDS):
+    def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic, words=UNLOAD_WORDS,
+                 sleep=time.sleep):
         self._detector = detector
         self._settings = settings
         self._rotate = rotate
         self._clock = clock  # run.py replaces it with the loop's clock, which stamps each frame
+        self._sleep = sleep  # and a replay, which has no real time to wait, with one that returns
+        self._tick_s = 0.1   # the loop's tick, from the profile
         self._preset = None
         self._words = words
         self.reset()
 
-    def use_clock(self, clock):
+    def use_clock(self, clock, sleep=None):
         self._clock = clock
+        if sleep is not None:
+            self._sleep = sleep
 
     def use_settings(self, settings):
         self._preset = check_settings(settings)
@@ -135,6 +139,7 @@ class GoToSign:
 
     def prepare(self, profile, folder):
         self._rotate = profile["rotate"]
+        self._tick_s = profile["tick_ms"] / 1000
         self._settings = self._preset or load_settings(folder)
         if self._detector is None:
             self._detector = ArucoSigns()
@@ -153,12 +158,16 @@ class GoToSign:
         now = self._clock()
         if self._step:
             command, speed, until, why, observed = self._step
-            # A tick can come a few ms early; without the slack a 0.1 s step at 100 ms ticks would
-            # often run two ticks, and two ticks turned the view more than twice as far.
-            if now < until - STEP_SLACK_S:
+            # Ticks come about tick_s apart, some early and some late. Ending a step at whichever
+            # tick came after its end ran a 0.1 s turn for one tick or two, and a two-tick turn
+            # lost the sign (floor test 4a, live-20261218-235942-266471: the scan then circled for
+            # 24 s). So the last tick before the end waits out the rest and stops the move.
+            if until - now > self._tick_s:
                 return Decision(command, why, speed=speed, observed=observed)
+            if until > now:
+                self._sleep(until - now)
             self._step = None
-            self._settled_at = now + self._settings["settle_s"]
+            self._settled_at = max(now, until) + self._settings["settle_s"]
         if self._settled_at is not None and (now < self._settled_at or frame.t < self._settled_at):
             return Decision("S", "settling: waiting for a picture taken after the stop")
         if self._arrived_at is not None:

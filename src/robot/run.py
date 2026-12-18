@@ -249,11 +249,11 @@ class Beeper:
                 self._log.write("beep_missed", self._state(), reason=type(error).__name__)
 
 
-def make_controller(camera, drive, policy, log, clock, profile, on_command=None):
+def make_controller(camera, drive, policy, log, clock, profile, on_command=None, sleep=time.sleep):
     # A policy that times its own moves must read the loop's clock: a replay runs on the
     # recording's clock, and a frame's arrival time is stamped by it.
     if hasattr(policy, "use_clock"):
-        policy.use_clock(clock)
+        policy.use_clock(clock, sleep)
     return Controller(camera, drive, policy, log, clock, profile["speed"],
                       profile["stale_ms"] / 1000, profile["freeze_ms"] / 1000, on_command)
 
@@ -272,7 +272,7 @@ def replay(recording, policy, stream, profile, segments=None, session=None, line
     clock = lambda: now[0]
     camera, drive = LatestFrame(), NoMotionDrive()
     log = EventLog(stream, clock, "recording", lines.append if lines is not None else None)
-    controller = make_controller(camera, drive, policy, log, clock, profile)
+    controller = make_controller(camera, drive, policy, log, clock, profile, sleep=lambda seconds: None)
     tick = profile["tick_ms"] / 1000
     log.write("session", controller.state, mode="replay", frames=len(recording), **(session or {}))
     if segments:

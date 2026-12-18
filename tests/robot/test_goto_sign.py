@@ -39,8 +39,9 @@ def picture_with_sign(center_x, width, marker_id=20):
 class Rig:
     def __init__(self):
         self.now = 100.0
-        self.policy = GoToSign(settings=SETTINGS, rotate=0, clock=lambda: self.now)
-        self.policy.prepare({"rotate": 0}, folder=".")
+        self.waits = []                       # what the policy waited out before stopping a move
+        self.policy = GoToSign(settings=SETTINGS, rotate=0, clock=lambda: self.now, sleep=self.waits.append)
+        self.policy.prepare({"rotate": 0, "tick_ms": 100}, folder=".")
         self.policy._settings = SETTINGS
         self.seq = 0
 
@@ -57,9 +58,29 @@ class Steps(unittest.TestCase):
         self.assertEqual((first.command, first.speed), ("L", 105))
         self.assertAlmostEqual(first.observed["offset"], -0.25, delta=0.02)
         rig.now += 0.05
-        self.assertEqual(rig.look(jpeg).command, "L")
-        rig.now += 0.06
+        self.assertEqual(rig.look(jpeg).command, "S")   # the next tick would come too late
+        self.assertEqual(len(rig.waits), 1)
+        self.assertAlmostEqual(rig.waits[0], 0.05)
+
+    def test_a_step_ends_at_its_own_time_whether_the_ticks_come_early_or_late(self):
+        # Floor test 4a: ending a 0.1 s turn at whichever tick came next ran it for one tick or
+        # two, and a two-tick turn swung the sign out of view.
+        rig = Rig()
+        jpeg = picture_with_sign(0.52, 0.15)
+        self.assertEqual(rig.look(jpeg).command, "F")    # a 0.3 s forward step
+        rig.now += 0.08                                  # an early tick: 0.22 s left, more than a tick
+        self.assertEqual(rig.look(jpeg).command, "F")
+        rig.now += 0.11                                  # 0.11 s left: the next tick may come late
+        self.assertEqual(rig.look(jpeg).command, "F")
+        rig.now += 0.03                                  # 0.08 s left: wait it out, then stop
         self.assertEqual(rig.look(jpeg).command, "S")
+        self.assertEqual(len(rig.waits), 1)
+        self.assertAlmostEqual(rig.waits[0], 0.08)
+        late = Rig()
+        late.look(picture_with_sign(0.25, 0.15))         # a 0.1 s turn
+        late.now += 0.13                                 # the next tick came late
+        self.assertEqual(late.look(jpeg).command, "S")
+        self.assertEqual(late.waits, [])
 
     def test_no_picture_that_arrived_before_the_settle_ended_is_judged(self):
         rig = Rig()
