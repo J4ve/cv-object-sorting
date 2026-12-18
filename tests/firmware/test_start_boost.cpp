@@ -162,9 +162,32 @@ static void reverseHoldsRightIn2HighThroughBoostAndResends() {
   CHECK(RIGHT_IN2 == 25 && board.duty[RIGHT_IN2] == 0);  // GPIO25 is only ever a digital level
 }
 
+// Intent (captain): L and R are skid-steer spins. On L the left wheel pair runs
+// backward and the right pair forward, R is the mirror, and both sides get the
+// same power, through the boost and after it.
+static bool sideForward(int in1, int in2)  { return board.level[in1] == HIGH && board.level[in2] == LOW; }
+static bool sideBackward(int in1, int in2) { return board.level[in1] == LOW && board.level[in2] == HIGH; }
+static void turnsSpinTheTwoSidesInOppositeDirections() {
+  rest();
+  cmd('L', 150);
+  CHECK(sideBackward(LEFT_IN1, LEFT_IN2) && sideForward(RIGHT_IN1, RIGHT_IN2));
+  CHECK(left() == BOOST_PWM && right() == BOOST_PWM);
+  run(BOOST_MS);
+  CHECK(sideBackward(LEFT_IN1, LEFT_IN2) && sideForward(RIGHT_IN1, RIGHT_IN2));
+  CHECK(left() == 150 && right() == 150);
+  rest();
+  cmd('R', 150);
+  CHECK(sideForward(LEFT_IN1, LEFT_IN2) && sideBackward(RIGHT_IN1, RIGHT_IN2));
+  CHECK(left() == BOOST_PWM && right() == BOOST_PWM);
+  run(BOOST_MS);
+  CHECK(sideForward(LEFT_IN1, LEFT_IN2) && sideBackward(RIGHT_IN1, RIGHT_IN2));
+  CHECK(left() == 150 && right() == 150);
+}
+
 int main() {
   setup();
   reverseHoldsRightIn2HighThroughBoostAndResends();
+  turnsSpinTheTwoSidesInOppositeDirections();
   coldStartBoostsThenDropsToRequestedSpeed();
   repeatedSameDirectionNeverRestartsBoost();
   speedChangeWhileHoldingDoesNotBoost();
