@@ -34,6 +34,8 @@ class String {
   int toInt() const { return atoi(s_.c_str()); }
   unsigned length() const { return s_.size(); }
   const char* c_str() const { return s_.c_str(); }
+  String operator+(const String& o) const { return String((s_ + o.s_).c_str()); }
+  String operator+(const char* o) const { return String((s_ + o).c_str()); }
  private:
   std::string s_;
 };
