@@ -238,6 +238,21 @@ class Mission_(unittest.TestCase):
             ("S", "sign 20 not in view (2 of 3 pictures): looking again [container]"),
             ("L", "sign 20 not in view: scanning: L step of 0.10 s [container]")])
 
+    def test_an_object_in_the_way_is_boxed_once_in_red_and_not_also_in_green(self):
+        # The captain's ask in floor test 6: the green bottle label covered the red one's.
+        rig = self.loaded_rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        ahead = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)
+        # The detector's box when the page first showed the bottle in the way (watch-20261219-floor6-part1c).
+        rig.items = [Box("bottle", 0.896, 0.1545, 0.1058, 0.3731, 0.5773)]
+        decision = rig.look(ahead)
+        self.assertEqual(decision.reason,
+                         "bottle in the way at 0.26 of the width: turning right: R step of 0.10 s [container]")
+        on_the_bottle = [box for box in decision.observed["boxes"] if box["box"] == [0.1545, 0.1058, 0.3731, 0.5773]]
+        self.assertEqual(on_the_bottle, [{"label": "bottle in the way", "confidence": 0.896,
+                                          "box": [0.1545, 0.1058, 0.3731, 0.5773], "kind": "obstacle"}])
+
     def test_objects_at_the_wall_or_beside_the_path_do_not_stop_a_step_to_the_sign(self):
         rig = self.loaded_rig()
         left, top, right, bottom = BOX

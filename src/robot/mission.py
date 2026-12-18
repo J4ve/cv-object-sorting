@@ -212,7 +212,10 @@ class Mission:
             self._scene, self._scene_t = boxes, frame.t  # the item leg looked at this very picture
         elif leg.seen is not None:
             self._scene, self._scene_t, leg.seen = leg.seen, frame.t, None  # it looked for obstacles
-            boxes += self._scene
+            # An object the leg marked as in the way keeps only its red box: the page writes each label
+            # at its box's corner, so a second box there would cover the red label.
+            marked = [box["box"] for box in boxes if box.get("kind") == "obstacle"]
+            boxes += [box for box in self._scene if box["box"] not in marked]
         else:
             if decision.command == "S" and leg._step is None and (
                     self._scene_t is None or frame.t - self._scene_t >= SCENE_EVERY_S):
