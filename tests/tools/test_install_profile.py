@@ -1,6 +1,8 @@
 """Intent (run recording): install.py --firmware and --code-version write the declared firmware and
 the installed commit into the laptop profile, so every run's log carries them, and a reinstall that
-keeps the rest of the profile still refreshes them. Nothing is installed or downloaded here."""
+keeps the rest of the profile still refreshes them. A laptop installed from a ZIP download of the
+repository, which has no git history, still names its commit (the ask for an installer for other
+laptops). Nothing is installed or downloaded here."""
 import importlib.util
 import json
 import tempfile
@@ -52,10 +54,24 @@ class Profile(unittest.TestCase):
         def git(clean):
             return lambda command, **kwargs: mock.Mock(stdout="" if clean and "status" in command else
                                                        "abc1234\n" if "rev-parse" in command else " M src/robot/run.py\n")
-        with mock.patch.object(install.subprocess, "run", git(True)):
-            self.assertEqual(install.code_version(), "abc1234")
-        with mock.patch.object(install.subprocess, "run", git(False)):
-            self.assertEqual(install.code_version(), "abc1234+")
+        (self.dest / ".git").mkdir()
+        with mock.patch.object(install.shutil, "which", return_value="git"):
+            with mock.patch.object(install.subprocess, "run", git(True)):
+                self.assertEqual(install.code_version(self.dest), "abc1234")
+            with mock.patch.object(install.subprocess, "run", git(False)):
+                self.assertEqual(install.code_version(self.dest), "abc1234+")
+
+    def test_a_zip_download_names_the_commit_git_stamped_into_it(self):
+        stamped = self.dest / "tools" / "robot-loop" / "code-version.txt"
+        stamped.parent.mkdir(parents=True)
+        stamped.write_text("58d00c6\n", encoding="utf-8")
+        self.assertEqual(install.code_version(self.dest), "58d00c6")
+
+    def test_a_copy_with_neither_git_history_nor_a_stamp_names_no_commit(self):
+        stamped = self.dest / "tools" / "robot-loop" / "code-version.txt"
+        stamped.parent.mkdir(parents=True)
+        stamped.write_text("$Format:%h$\n", encoding="utf-8")
+        self.assertIsNone(install.code_version(self.dest))
 
 
 if __name__ == "__main__":
