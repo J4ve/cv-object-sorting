@@ -83,7 +83,7 @@ static void validSaveUsesTheUsbKeysNamesTheNetworkAndRestartsAboutASecondLater()
 
 static void nonAsciiNameIsSavedAsTheUtf8BytesTheUsbToolSaves() {
   hotspot();
-  const std::string name = "Tara\xE2\x80\x99s iPhone";  // curly apostrophe, as an older iPhone names itself
+  const std::string name = "Spare Phone\xE2\x80\x99s iPhone";  // curly apostrophe, as an older iPhone names itself
   post(name, PASSWORD);
   CHECK(server.code == 200 && server.type == "text/plain; charset=utf-8");
   CHECK(savedSettings["ssid"] == name);
