@@ -1,4 +1,4 @@
-"""Sorting mission: the mission (mission.py) with the container sign chosen by the item's class.
+"""Sort-by-class mission: the sorting mission (mission.py) with the container sign chosen by the item's class.
 
     python src/robot/run.py watch --policy src.robot.sort_mission:policy
     python src/robot/run.py live --policy src.robot.sort_mission:policy

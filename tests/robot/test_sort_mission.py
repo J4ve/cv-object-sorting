@@ -13,7 +13,8 @@ from PIL import Image
 
 from test_goto_sign import picture_with_sign
 from test_mission import cup, held
-from test_scooper_beep import Scene
+from standins import PHOTOS
+from test_scooper_beep import BOX, Scene, with_patch
 
 from src.robot import run
 from src.robot.camera import Frame
@@ -64,7 +65,7 @@ class Rig:
         scene = Scene(marker_id=30)
         self.look(scene.empty, 0)
         self.hold(scene.empty, 1.0)
-        return self.hold(scene.loaded, 2.0)
+        return self.hold(scene.loaded, 4.0)   # loading waits for 3 s of a still scooper
 
 
 class Sorting(unittest.TestCase):
@@ -157,6 +158,24 @@ def unique(jpeg, n):
     return out.getvalue()
 
 
+class LostOnTheWay(unittest.TestCase):
+    def test_an_item_lost_on_the_way_is_named_again_and_the_next_goes_to_its_own_sign(self):
+        # The mission starts again from the item when the scooper looks empty on the way to the
+        # sign (test_mission); the next item must go to its own class's sign, not the lost one's.
+        rig = Rig([("Tools", 0.9)])
+        rig.load()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        far = picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Tools"])
+        on_the_way = rig.hold(with_patch(far, PHOTOS[1], *middle), 1.0)
+        self.assertIn("F", [d.command for d in on_the_way])
+        emptied = rig.hold(far, 1.5)
+        self.assertIn("the scooper is empty again: looking for the item [item]", [d.reason for d in emptied])
+        rig.namer.answers = [("Cables", 0.9)]
+        named = [d.reason for d in rig.load() if d.reason.startswith("item named")]
+        self.assertEqual(named, ["item named Cables (0.90): container is sign 24 [naming]"])
+
+
 class InTheLoop(unittest.TestCase):
     def test_a_replay_through_the_loop_names_the_item_and_heads_for_its_sign(self):
         # The task's goal: the change is wired into the laptop loop (run.py), which hands the
@@ -164,7 +183,7 @@ class InTheLoop(unittest.TestCase):
         rig = Rig([("Cables", 0.9)])
         scene = Scene(marker_id=30)
         sign = picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Cables"])
-        pictures = [scene.empty] * 11 + [scene.loaded] * 20 + [sign] * 5
+        pictures = [scene.empty] * 11 + [scene.loaded] * 40 + [sign] * 5
         recording = [(round(i * 0.1, 1), unique(jpeg, i)) for i, jpeg in enumerate(pictures)]
         stream = io.StringIO()
         # The profile's speed cap must allow the sign steps' own speeds (forward 160 by default).

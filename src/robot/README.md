@@ -4,9 +4,9 @@ This is shared software for the robot work planned for the Final project. It is 
 the Midterm deliverable. It holds a go-to-sign policy, which has driven HarveyRobot on the floor
 once (to a printed sign in 11 short steps, Dec 18), a go-to-item policy and a Figure-8
 line-following policy that has not seen the course track. The last two have been run on folders
-of still photos and against local stand-ins only. The sorting mission names the item in the
-scooper with a five-class model and drives to that class's sign; it has run only in tests, not on
-the robot. Without `--policy` it only ever commands stop.
+of still photos and against local stand-ins only. The sort-by-class mission names the item in
+the scooper with a five-class model and drives to that class's sign; it has run only in tests and
+replays, not on the robot. Without `--policy` it only ever commands stop.
 
 <table>
   <tr><th>File</th><th>Holds</th></tr>
@@ -20,7 +20,7 @@ the robot. Without `--policy` it only ever commands stop.
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>goto_sign.py</code></td><td>The go-to-sign policy: finds one printed station sign by its ArUco marker and approaches it in short steps, judging each step from a picture taken after the robot stopped</td></tr>
-  <tr><td><code>sort_mission.py</code></td><td>The sorting mission: the mission's item leg, then the five-class model names the item in the scooper and the container leg goes to that class's sign</td></tr>
+  <tr><td><code>sort_mission.py</code></td><td>The sort-by-class mission: the sorting mission's item leg, then the five-class model names the item in the scooper and the container leg goes to that class's sign</td></tr>
   <tr><td><code>item_class.py</code></td><td>Loads the five-class item model (Boards, Power, Tools, Devices, Cables) and names one picture</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
   <tr><td><code>recorder.py</code></td><td>Saves each frame a <code>live</code> or <code>watch</code> run decided from, as the camera's own JPEG, so the run can be replayed</td></tr>
@@ -491,16 +491,16 @@ video five times in 44 s while the phone's frame rate varied between 7 and 30 a 
 `profile.example.json`, which a new install starts from, carries both floor-tested values: `speed`
 160 and `stale_ms` 1000.
 
-## Sort an item to its class's sign (five-class model)
+## Sort-by-class mission (five-class model picks the sign)
 
 ```bash
 .venv-detector/Scripts/python src/robot/run.py watch --policy src.robot.sort_mission:policy
 .venv-detector/Scripts/python src/robot/run.py live --policy src.robot.sort_mission:policy
 ```
 
-The sorting mission runs the mission's item leg (`mission.py`) unchanged. Once the scooper shows
-the item put in and the hand away, the robot holds still and names the item before the container
-leg starts:
+The sort-by-class mission runs the sorting mission above (`mission.py`) up to loading, unchanged.
+Once the scooper shows the item put in and the hand away, the robot holds still and names the item
+before the container leg starts:
 
 <table>
   <tr><th>Step</th><th>What happens</th></tr>
@@ -509,6 +509,7 @@ leg starts:
   <tr><td>3. Agree</td><td><code>agree_frames</code> pictures in a row with the same class choose it. Until then the robot is sent stop.</td></tr>
   <tr><td>4. Go</td><td>The container leg drives to the chosen class's sign (<code>markers</code>), in the go-to-sign steps, and beeps there until the item is taken out.</td></tr>
   <tr><td>No class in time</td><td>If no class is chosen within <code>identify_s</code>, the robot stays stopped until the next <code>arm</code>, even if a later picture is sure. It never drives to a guessed sign.</td></tr>
+  <tr><td>Item lost on the way</td><td>When the sorting mission starts again from the item (the scooper looked empty on the way to the sign), the next item is named again before any sign is chosen.</td></tr>
 </table>
 
 Copy the keys to change into `sorting.json` beside the profile (git ignores it). The legs still read
