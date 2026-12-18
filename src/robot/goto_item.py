@@ -18,7 +18,12 @@ from src.robot.controller import Decision
 from src.robot.dashboard import ROTATIONS
 
 SETTINGS_NAME = "goto_item.json"
-DEFAULT_SETTINGS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5}
+DEFAULT_SETTINGS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5,
+                    "search": "off", "search_turn_s": 0.2, "search_pause_s": 0.3, "search_steps": 12}
+SEARCH_TURN_S = (0.1, 0.5)    # allowed range of search_turn_s
+SEARCH_PAUSE_S = (0.1, 1.0)   # allowed range of search_pause_s
+SEARCH_STEPS = (1, 24)        # allowed range of search_steps
+LOOK_FRAMES = 3               # frames with no target a search looks at after each pause; the third decides
 WEIGHTS = Path(__file__).resolve().parent / "yolo26n.pt"
 
 # The rule's numbers come from the plan, not from the robot: none is tuned on a drive yet.
@@ -76,6 +81,15 @@ def check_settings(given):
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) \
             or not DETECTOR_FLOOR <= confidence <= 1:
         raise ValueError("%s confidence must be a number from %s to 1" % (SETTINGS_NAME, DETECTOR_FLOOR))
+    if settings["search"] not in ("off", "L", "R"):
+        raise ValueError('%s search must be "off", "L" or "R"' % SETTINGS_NAME)
+    for key, (low, high) in (("search_turn_s", SEARCH_TURN_S), ("search_pause_s", SEARCH_PAUSE_S)):
+        value = settings[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError("%s %s must be a number from %s to %s" % (SETTINGS_NAME, key, low, high))
+    steps = settings["search_steps"]
+    if isinstance(steps, bool) or not isinstance(steps, int) or not SEARCH_STEPS[0] <= steps <= SEARCH_STEPS[1]:
+        raise ValueError("%s search_steps must be a whole number from %s to %s" % ((SETTINGS_NAME,) + SEARCH_STEPS))
     return settings
 
 
@@ -163,6 +177,11 @@ class GoToItem:
         self._away_since = None
         self._seen_seq = None
         self._seen = None
+        self._phase = None    # None, "pause", "look", "turn" or "done": where a search is
+        self._step = 0        # turns the search has made since the last arm or move toward a target
+        self._since = None    # frame.t the pause or the turn began
+        self._looked = 0
+        self._side = None     # "L" or "R": which side of the middle the last untied target was on
 
     def __call__(self, frame):
         if frame.seq == self._seen_seq:
@@ -189,18 +208,61 @@ class GoToItem:
             self._streak, self._last_raw, self._last_center, self._missed = 0, None, None, 0
         if self._arrived:
             command, why = "S", "arrived: holding until the cup is away for %.0f s or the next arm" % AWAY_S
+            self._phase = None
         else:
             raw, why = self._raw_move(target, tie)
             command, why = self._agree(raw, why, target, tie)
+            if target is not None and not tie:
+                self._side = "L" if target.center[0] < 0.5 else "R"
+            if target is not None and command in ("L", "R", "F"):
+                self._step = 0
+            # Only the rule's own "no target" stop searches: a tie, a jump stop, a count waiting on a seen
+            # target and the ride-through all have a target or send a move.
+            if target is None and command == "S" and self._settings["search"] != "off":
+                command, why = self._search(frame.t)
+            else:
+                self._phase = None
         # offset and bottom are the two numbers the rule compares with CENTER_START, CENTER_STOP,
         # STOP_BOTTOM and AWAY_BOTTOM.
         observed = {"boxes": [b.as_json() for b in boxes],
                     "target": target.as_json() if target else None,
                     "offset": round(target.center[0] - 0.5, 4) if target else None,
                     "bottom": round(target.bottom, 4) if target else None,
-                    "tie": tie, "agree": self._streak, "detector_ms": detector_ms,
+                    "tie": tie, "agree": self._streak,
+                    "search": {"phase": self._phase, "step": self._step,
+                               "turn": self._search_turn() if self._phase == "turn" else None},
+                    "detector_ms": detector_ms,
                     "total_ms": round((self._clock() - began) * 1000)}
         return Decision(command, why, observed=observed)
+
+    def _search_turn(self):
+        return self._side or self._settings["search"]
+
+    def _search(self, t):
+        """Pause, look, turn: S for search_pause_s, S for LOOK_FRAMES frames, then search_turn_s of L or R,
+        repeated search_steps times. Phases run on frame.t so a replay keeps their timing."""
+        settings = self._settings
+        turn, steps = self._search_turn(), settings["search_steps"]
+        if self._phase is None:
+            self._phase, self._since = "pause", t
+        if self._phase == "pause":
+            if round(t - self._since, 6) < settings["search_pause_s"]:
+                return "S", "searching: pause after step %d" % self._step
+            self._phase, self._looked = "look", 0
+        if self._phase == "look":
+            self._looked += 1
+            if self._looked < LOOK_FRAMES:
+                return "S", "searching: look %d of %d" % (self._looked, LOOK_FRAMES)
+            if self._step >= steps:
+                self._phase = "done"
+            else:
+                self._phase, self._since, self._step = "turn", t, self._step + 1
+        elif self._phase == "turn" and round(t - self._since, 6) >= settings["search_turn_s"]:
+            self._phase, self._since = "pause", t
+            return "S", "searching: pause after step %d" % self._step
+        if self._phase == "turn":
+            return turn, "searching: turn %s, step %d of %d" % (turn, self._step, steps)
+        return "S", "searched %d steps: nothing found; holding until the next arm" % self._step
 
     def _cup_away(self, target, tie, t):
         """True once the target has been missing, tied or clearly short of the stop line for AWAY_S."""

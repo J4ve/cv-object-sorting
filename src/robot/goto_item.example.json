@@ -1,4 +1,8 @@
 {
   "classes": ["cup", "bottle", "sports ball"],
-  "confidence": 0.5
+  "confidence": 0.5,
+  "search": "off",
+  "search_turn_s": 0.2,
+  "search_pause_s": 0.3,
+  "search_steps": 12
 }

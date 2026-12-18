@@ -236,13 +236,25 @@ does not flip the move. The 0.05, 2 frames and 1 s come from one watch log
 (replayed, nothing sent); the other numbers come from the plan, and none has been tuned by a drive.
 
 Copy `goto_item.example.json` to `goto_item.json` beside the profile (git ignores it) to change
-`classes` (default cup, bottle, sports ball) or `confidence` (default 0.5).
+`classes` (default cup, bottle, sports ball), `confidence` (default 0.5) or the search below.
+
+**Search (off by default).** With `search` set to `L` or `R`, the frames where the rule
+would send stop for "no target" run a turn, pause, look search instead: stop for `search_pause_s` (0.3 s, from 0.1
+to 1.0), stop for 3 frames with no target (the third decides), then `search_turn_s` (0.2 s, from 0.1 to 0.5) of
+`L` or `R`, repeated `search_steps` times (12, from 1 to 24). It turns toward the side where the last untied target
+was seen since the last arm, else toward the `search` setting. A frame with a target ends the phase at once and the
+rule decides, so a move still needs 3 agreeing frames. The step count starts over at each arm and when the rule
+sends a move toward a target, not on a one-frame sighting. After the last step and a last look it stops and holds
+until the next arm. It never runs during a tie, a jump stop, agreement on a seen target, the 2-frame ride-through or
+the arrival hold, never sends `F` or `B`, and uses the profile's speed. Phases follow each frame's time, so a replay
+keeps them. On the laptop's 109 ms frames a step takes 0.763 s (two turn frames) and 12 steps end at 9.701 s. It is
+untested on the robot: whether `L` and `R` spin it in place and how far a 0.2 s step turns are not yet measured.
 
 Each command's `observed` carries every box above 0.25 with its label and confidence, the target
 (or `null`), the target's `offset` (its center's distance from the middle, as a fraction of the
 width, negative to the left) and `bottom` (its bottom edge, as a fraction of the height), the two
 numbers the rule compares with 0.08 and 0.05 and with 0.75 and 0.70 (both `null` with no target),
-whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms` (turning the
+whether two targets tied, the agreeing-frame count, `search` (`phase`, `step` and `turn`: `null`, 0 and `null` when no search is running), `detector_ms` and `total_ms` (turning the
 frame, the detector and the rule). The budget is 100 ms a frame: the firmware's 600 ms
 watchdog minus the 100 ms tick and one 200 ms command allowance. A decision or reply slower than that lets the robot's own stop timer run out first, which only stops the motors until the next command lands. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
 over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),

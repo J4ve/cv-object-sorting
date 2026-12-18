@@ -34,15 +34,18 @@ def box(label="cup", confidence=0.8, center_x=0.5, bottom=0.5, width=0.2, height
 class Rig:
     """The policy with a detector slot that returns the boxes set for the next frame."""
 
-    def __init__(self):
+    def __init__(self, tick=None, **settings):
         self.boxes = []
         self.policy = GoToItem(detector=lambda picture: self.boxes, rotate=0,
-                               settings=goto_item.load_settings(NO_FILE))
+                               settings=goto_item.check_settings(settings))
         self.seq = 0
+        self.tick = tick
 
     def see(self, *boxes):
         self.boxes, self.seq = list(boxes), self.seq + 1
-        return self.policy(Frame(self.seq, self.seq / 10, PHOTOS[0], 0.0))
+        # With a tick the first frame is at 0 s, like the search plan's timings; without, 0.1 s a frame.
+        t = (self.seq - 1) * self.tick if self.tick else self.seq / 10
+        return self.policy(Frame(self.seq, t, PHOTOS[0], 0.0))
 
     def commands(self, *frames):
         return [self.see(*boxes).command for boxes in frames]
@@ -221,6 +224,114 @@ class Rule(unittest.TestCase):
         self.assertEqual((observed["target"], observed["offset"], observed["bottom"]), (None, None, None))
 
 
+class Search(unittest.TestCase):
+    """Source: the CVOS-139 plan card and its answers (a turn, pause, look search). Frames come on the
+    laptop's 109 ms grid, the first at 0 s. Every expected list is worked out from the settings
+    (pause 0.3 s, 3 look frames, turn 0.2 s), not read from the rule."""
+
+    TICK = 0.109
+    STEP = ["L", "L", "S", "S", "S", "S", "S"]   # one step: 2 turn frames, then pause and look (0.763 s)
+
+    def rig(self, **settings):
+        return Rig(tick=self.TICK, **({"search": "L"} | settings))
+
+    def test_with_nothing_in_view_it_turns_twice_a_step_12_times_then_holds_from_9_701_s(self):
+        rig = self.rig()
+        decisions = [rig.see() for _ in range(99)]
+        # First L at frame 5 (0.545 s), a step every 7 frames (0.763 s), the last look at frame 89 (9.701 s).
+        self.assertEqual([d.command for d in decisions], ["S"] * 5 + self.STEP * 12 + ["S"] * 10)
+        self.assertEqual(decisions[88].reason, "searching: look 2 of 3")
+        self.assertEqual(decisions[89].reason, "searched 12 steps: nothing found; holding until the next arm")
+        self.assertTrue(all(d.speed is None for d in decisions))
+
+    def test_search_off_keeps_stopping_with_no_target(self):
+        for rig in (Rig(tick=self.TICK), Rig(tick=self.TICK, search="off")):
+            decisions = [rig.see() for _ in range(30)]
+            self.assertEqual({d.command for d in decisions}, {"S"})
+            self.assertEqual({d.reason for d in decisions}, {"no target"})
+            self.assertEqual(decisions[-1].observed["search"], {"phase": None, "step": 0, "turn": None})
+
+    def test_the_turn_direction_is_the_side_of_the_last_target_else_the_setting(self):
+        right = self.rig(search="R")
+        self.assertEqual(right.commands(*[()] * 8), ["S"] * 5 + ["R", "R", "S"])
+        # One left-of-middle sighting, then nothing: L although the setting says R. The search starts on
+        # the first empty frame (frame 1), so the first turn is at frame 6.
+        rig = self.rig(search="R")
+        self.assertEqual(rig.commands((box(center_x=0.2),), *[()] * 8), ["S"] * 6 + ["L", "L", "S"])
+        # A target right of the middle turns it R even when the setting says L.
+        rig = self.rig(search="L")
+        self.assertEqual(rig.commands((box(center_x=0.8),), *[()] * 8), ["S"] * 6 + ["R", "R", "S"])
+
+    def test_a_tied_pair_sets_no_side(self):
+        rig = self.rig(search="R")
+        pair = (box("cup", center_x=0.2), box("bottle", center_x=0.25))
+        self.assertEqual(rig.commands(pair, *[()] * 8), ["S"] * 6 + ["R", "R", "S"])
+
+    def test_the_pause_and_the_turn_last_as_long_as_the_settings_say(self):
+        rig = self.rig(search="R", search_pause_s=1.0, search_turn_s=0.5)
+        # Pause 1.0 s: first look at frame 10 (1.09 s), the third at frame 12; the turn runs 5 frames (0.5 s).
+        self.assertEqual(rig.commands(*[()] * 19), ["S"] * 12 + ["R"] * 5 + ["S"] * 2)
+
+    def test_observed_names_the_phase_the_step_and_the_turn(self):
+        rig = self.rig()
+        seen = [rig.see().observed["search"] for _ in range(8)]
+        self.assertEqual(seen[0], {"phase": "pause", "step": 0, "turn": None})
+        self.assertEqual(seen[3], {"phase": "look", "step": 0, "turn": None})
+        self.assertEqual(seen[5], {"phase": "turn", "step": 1, "turn": "L"})
+        self.assertEqual(seen[7], {"phase": "pause", "step": 1, "turn": None})
+
+    def test_a_target_ends_a_turn_at_once_and_the_rule_decides_after_3_agreeing_frames(self):
+        rig = self.rig()
+        commands = rig.commands(*[()] * 6, *[(box(center_x=0.3),)] * 3)
+        self.assertEqual(commands, ["S"] * 5 + ["L", "S", "S", "L"])
+
+    def test_a_target_during_the_pause_restarts_the_search_from_its_pause(self):
+        rig = self.rig()
+        rig.commands(*[()] * 3)
+        self.assertEqual(rig.see(box(center_x=0.2)).observed["search"]["phase"], None)
+        # The next empty frame begins a new pause: 5 more S, the turn at the sixth.
+        self.assertEqual(rig.commands(*[()] * 7), ["S"] * 5 + ["L", "L"])
+
+    def test_a_move_toward_a_target_resets_the_step_count_but_a_one_frame_sighting_does_not(self):
+        rig = self.rig(search_steps=1)
+        self.assertEqual(rig.commands(*[()] * 13), ["S"] * 5 + ["L", "L"] + ["S"] * 6)
+        # One frame in view, then nothing: still out of steps, so a pause and 3 looks and no turn.
+        self.assertEqual(rig.commands((box(center_x=0.2),), *[()] * 8), ["S"] * 9)
+        # Three agreeing frames send L, two missed frames ride through, and the steps start over.
+        self.assertEqual(rig.commands(*[(box(center_x=0.2),)] * 3, *[()] * 10),
+                         ["S", "S", "L"] + ["L", "L"] + ["S"] * 5 + ["L", "L"] + ["S"])
+
+    def test_it_never_runs_in_a_tie_a_jump_stop_the_ride_through_or_the_arrival_hold(self):
+        pair = (box("cup", center_x=0.3), box("bottle", center_x=0.7))
+        rig = self.rig()
+        for _ in range(12):
+            self.assertEqual(rig.see(*pair).observed["search"]["phase"], None)
+        rig = self.rig()
+        rig.commands(*[(box(center_x=0.2),)] * 3)
+        jump = rig.see(box(center_x=0.5))
+        self.assertEqual((jump.reason, jump.observed["search"]["phase"]), ("target jumped between frames", None))
+        rig = self.rig()
+        rig.commands(*[(box(center_x=0.2),)] * 3)
+        ride = [rig.see(), rig.see()]
+        self.assertEqual([(d.command, d.observed["search"]["phase"]) for d in ride], [("L", None)] * 2)
+        self.assertEqual(rig.see().observed["search"]["phase"], "pause")
+        rig = self.rig()
+        rig.commands(*[(box(bottom=0.8),)] * 3)
+        held = [rig.see() for _ in range(8)]
+        self.assertEqual({(d.command, d.observed["search"]["phase"]) for d in held}, {("S", None)})
+
+    def test_a_frame_with_a_target_waiting_for_agreement_does_not_search(self):
+        rig = self.rig()
+        for decision in [rig.see(box(center_x=0.2)), rig.see(box(center_x=0.2))]:
+            self.assertEqual((decision.command, decision.observed["search"]["phase"]), ("S", None))
+
+    def test_a_new_arm_forgets_the_step_count_and_the_side(self):
+        rig = self.rig(search_steps=1)
+        rig.commands((box(center_x=0.8),), *[()] * 12)
+        rig.policy.reset()
+        self.assertEqual(rig.commands(*[()] * 8), ["S"] * 5 + ["L", "L", "S"])
+
+
 class Settings(unittest.TestCase):
     def test_defaults_name_the_three_classes_and_0_5(self):
         settings = goto_item.load_settings(NO_FILE)
@@ -230,6 +341,24 @@ class Settings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "goto_item.json").write_bytes((REPO / "src" / "robot" / "goto_item.example.json").read_bytes())
             self.assertEqual(goto_item.load_settings(folder)["classes"], ["cup", "bottle", "sports ball"])
+
+    def test_the_search_settings_default_to_off_and_the_plans_numbers(self):
+        settings = goto_item.load_settings(NO_FILE)
+        self.assertEqual((settings["search"], settings["search_turn_s"], settings["search_pause_s"],
+                          settings["search_steps"]), ("off", 0.2, 0.3, 12))
+        example = json.loads((REPO / "src" / "robot" / "goto_item.example.json").read_text(encoding="utf-8"))
+        self.assertEqual(goto_item.check_settings(example)["search"], "off")
+
+    def test_the_search_settings_accept_their_limits_and_refuse_outside_them(self):
+        for key, good, bad in (("search", ["L", "R", "off"], ["l", "LEFT", None, True]),
+                               ("search_turn_s", [0.1, 0.5], [0.09, 0.51, "0.2", True]),
+                               ("search_pause_s", [0.1, 1.0, 1], [0.09, 1.01, None]),
+                               ("search_steps", [1, 24], [0, 25, 2.5, True, "12"])):
+            for value in good:
+                self.assertEqual(goto_item.check_settings({key: value})[key], value)
+            for value in bad:
+                with self.assertRaises(ValueError, msg=(key, value)):
+                    goto_item.check_settings({key: value})
 
     def test_a_bad_file_is_refused_with_a_message(self):
         for text in ('{"classes": []}', '{"confidence": 0.1}', '{"confidence": true}', '{"clases": ["cup"]}', "[]"):
