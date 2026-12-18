@@ -9,6 +9,7 @@ taken for the item, so the box and the start toward the sign came too early. Lat
 item is taken back out of the scooper before any sign, its box clears. Later ask: the page boxes
 every object the camera's model detects in the scene, not only the target. Later ask: with the
 item in the scooper, on the way to the sign, the robot steers around objects in its path.
+Later ask: while the scooper is loaded, the robot never switches to another object as its target.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
@@ -255,17 +256,47 @@ class Mission_(unittest.TestCase):
         self.assertEqual((decision.command, decision.reason),
                          ("F", "sign 20 centered, width 0.15: F step of 0.30 s [container]"))
 
-    def test_an_arm_starts_the_mission_again_from_the_item(self):
-        rig, scene = Rig(), Scene()
+    def test_an_arm_while_the_item_is_carried_keeps_it_and_no_other_object_becomes_the_target(self):
+        rig, scene = Rig(), Scene(marker_id=22)  # sign 20 is the container, not in view
         rig.items = [cup(0.5, 0.8)]
         rig.look(scene.empty, 0)
         rig.hold(scene.empty, 1.0)
-        rig.hold(scene.loaded, 3.5)
+        box = held(rig.hold(scene.loaded, 3.5)[-1])
+        rig.mission.reset()
+        rig.items = [cup(0.5, 0.5)]  # another cup on the floor straight ahead
+        again = rig.hold(scene.loaded, 1.0)
+        self.assertEqual([(d.command, d.reason) for d in again[-3:]],
+                         [("S", "sign 20 not in view [container]")] * 3)
+        self.assertEqual([held(d) for d in again], [box] * len(again))
+
+    def test_an_arm_after_the_item_is_taken_out_at_the_sign_starts_again_from_the_item(self):
+        rig = Rig()
+        at_item, at_container = Scene(marker_id=22), Scene()
+        rig.items = [cup(0.5, 0.8)]
+        rig.look(at_item.empty, 0)
+        rig.hold(at_item.empty, 1.0)
+        rig.hold(at_item.loaded, 3.5)
+        rig.look(picture_with_sign(0.52, 0.15))
+        rig.hold(at_container.loaded, 2.5)
+        self.assertEqual(rig.hold(at_container.empty, 1.6)[-1].reason.split(":")[0], "done")
         rig.mission.reset()
         rig.items = [cup(0.5, 0.5)]
-        again = rig.look(scene.loaded)
+        again = rig.look(at_item.empty)
         self.assertEqual((again.command, again.reason.endswith("[item]")), ("F", True))
         self.assertIsNone(held(again))
+
+    def test_while_carrying_the_page_names_other_objects_by_their_class_not_as_the_item(self):
+        rig, scene = Rig(classes=["any"], name="arduino", confidence=0.25), Scene(marker_id=22)
+        # The box the detector gave the Arduino on the floor in the camera-only check
+        # (watch-20261219-floor5-part1e): a suitcase.
+        rig.items = [Box("suitcase", 0.38, 0.328, 0.61, 0.615, 0.758)]
+        rig.look(scene.empty, 0)
+        rig.hold(scene.empty, 1.0)
+        rig.hold(scene.loaded, 3.5)
+        carrying = rig.hold(scene.loaded, 1.0)[-1]  # the detector still sees a suitcase ahead
+        self.assertTrue(carrying.reason.endswith("[container]"), carrying.reason)
+        objects = sorted(b["label"] for b in carrying.observed["boxes"] if not b["label"].startswith("sign"))
+        self.assertEqual(objects, ["arduino in scooper", "suitcase"])
 
 
 if __name__ == "__main__":

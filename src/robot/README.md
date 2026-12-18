@@ -393,6 +393,11 @@ Rules that come from floor test 5's camera-only checks:
 - On the way to the sign, a scooper that looks empty again (5% or fewer of its pixels changed) for
   1 s has lost the item: the orange box clears and the mission starts again from the item.
 
+While the scooper is loaded, no other object becomes the target. An arm then (`watch` arms itself
+again after each camera pause) keeps the carry and starts only the way to the sign again, and the
+green boxes keep the detector's own class names. Once the item is out at the sign, an arm starts
+again from the item.
+
 ### Steering around objects (`avoid`)
 
 With `"avoid": true`, before each forward step to the sign the mission runs the item detector on the
