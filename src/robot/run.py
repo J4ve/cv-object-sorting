@@ -34,6 +34,7 @@ from src.robot.events import EventLog  # noqa: E402
 from src.robot.phones import PhoneSwap  # noqa: E402
 from src.robot.pictures import PictureSaver  # noqa: E402
 from src.robot.recorder import RUN_JSON, FrameRecorder  # noqa: E402
+from src.robot.uptime import RobotUptime  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # Provisional: the site logs set the real camera-age and stop-time budgets.
@@ -355,6 +356,11 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     page = Dashboard(camera, controller, clock, profile["rotate"], profile["dashboard_port"], mode,
                      phones=PhoneSwap(profile, profile_path))
     hooks.append(page.on_event)
+    # Only a run that already talks to the robot asks it for its uptime: plain watch sends it nothing.
+    uptime = RobotUptime(profile["robot_address"], profile["robot_port"], log, clock,
+                         lambda: controller.state) if mode == "live" or beep else None
+    if uptime:
+        hooks.append(uptime.on_event)
 
     def on_link(up, why):
         log.write("camera_up" if up else "camera_lost", controller.state, reason=why)
@@ -387,6 +393,8 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     session = {"test_id": info.test_id, "versions": versions, "recording": str(info.frames) if recorder else None} \
         if info else {}
     log.write("session", controller.state, mode=mode, pictures=str(pictures) if pictures else None, **session)
+    if uptime:
+        uptime.read("start")
     page.start()
     print("Page: http://127.0.0.1:%d/" % page.port, file=out, flush=True)
     if saver:
@@ -427,6 +435,8 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
         controller.stop("leaving")
         if beeper:
             beeper.stop()
+        if uptime:
+            uptime.finish()
         reader.stop()
         reader.join(5)
         page.stop()

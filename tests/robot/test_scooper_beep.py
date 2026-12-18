@@ -149,7 +149,8 @@ class Beeper(unittest.TestCase):
 
     def test_watch_with_beep_beeps_once_a_second_with_the_blue_light_on_and_never_moves(self):
         lines = self.watch_with_beep(lambda frame: Decision("F", "arrived", observed={"beep": True}), 3.3)
-        self.assertEqual(set(self.robot.paths()), {"/beep", "/blue"})
+        # GET /health only reads the status line for the run's uptime; any other request would act.
+        self.assertEqual(set(self.robot.paths()) - {"/health"}, {"/beep", "/blue"})
         self.assertIn(self.beeps(), (3, 4))
         self.assertEqual({line["status"] for line in lines if line["event"] == "beep"}, {200})
         self.assertTrue(self.at_quit)                 # on while it beeps
