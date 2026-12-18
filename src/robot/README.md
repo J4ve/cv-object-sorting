@@ -367,11 +367,13 @@ The mission joins the two policies above in the go-to-sign short steps (a move, 
    the scooper changes again: the item has been taken out.
 
 Settings go in `mission.json` beside the profile (git ignores it). It takes every go-to-sign key,
-shared by both legs, and these for the item:
+shared by both legs, and these for the item. A `turn_speed` or `forward_speed` above the profile's
+`speed` stops the start with a message naming both: the loop caps every move at `speed`, so such a
+step would fault as an invalid decision on its first move.
 
 <table>
   <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
-  <tr><td><code>classes</code></td><td>cup, bottle, sports ball</td><td>Detector classes that count as the item. <code>["any"]</code> takes the largest box of any class that reaches below the middle of the picture and lies mostly outside the scooper (the detector boxes the scooper itself as a bowl or a sink)</td></tr>
+  <tr><td><code>classes</code></td><td>cup, bottle, sports ball</td><td>Detector classes that count as the item. <code>["any"]</code> takes the largest box of any class that reaches below the middle of the picture and is not the scooper by the rule in Steering around objects (the detector boxes the scooper itself as a bowl or a sink)</td></tr>
   <tr><td><code>confidence</code></td><td>0.5</td><td>Lowest confidence for the item, from 0.25</td></tr>
   <tr><td><code>arrive_bottom</code></td><td>0.75</td><td>Stop line: the item's bottom edge as a fraction of the picture height</td></tr>
   <tr><td><code>name</code></td><td>none</td><td>What the page calls the item, at most 40 characters, for an item the detector has no class for (such as a circuit board)</td></tr>
@@ -383,7 +385,7 @@ What the page shows, besides the go-to-sign boxes:
   <tr><th>Box</th><th>When</th></tr>
   <tr><td>Green, with label and confidence</td><td>Everything the detector sees, while the robot stands still (the detector runs about 0.14 s a picture on the laptop, longer than a tick, so it never runs on a tick that starts or runs a move). A box older than 1 s is not shown</td></tr>
   <tr><td>Orange, "<i>item</i> in scooper"</td><td>From loading until unloading: where the scooper changed when the item went in, measured once, since the scooper rides with the camera</td></tr>
-  <tr><td>Red, "<i>object</i> in the way"</td><td>With <code>avoid</code>: the nearest object in the path to the sign</td></tr>
+  <tr><td>Red, "<i>object</i> in the way" or "<i>object</i> hiding sign <i>N</i>"</td><td>With <code>avoid</code>: the nearest object in the path to the sign, or the one the sign vanished behind. It replaces that object's green box, so the two labels never cover each other</td></tr>
 </table>
 
 Rules that come from floor test 5's camera-only checks:
@@ -405,7 +407,8 @@ picture. A box is in the way when its bottom edge reaches below the middle of th
 standing on the floor ahead; the wall and the signs end higher up), it overlaps the middle 0.3 to 0.7
 of the width, less than half of it lies in the scooper, its bottom edge does not reach past the
 scooper's middle (the scooper hides the floor below its top edge, so such a box is the scooper, its
-load or something at the camera), and it does not overlap the sign.
+load or something at the camera), and it does not overlap the sign, unless it stands in front of the
+sign: its bottom edge lower than the sign's by more than half the sign's height.
 
 <table>
   <tr><th>What it sees</th><th>Command</th></tr>
@@ -414,9 +417,17 @@ load or something at the camera), and it does not overlap the sign.
   <tr><td>Path clear</td><td>Two forward steps past it, then a scan toward the other side until the sign is in view again</td></tr>
 </table>
 
+When the sign vanishes for 3 pictures in a row and a box stands in front of where it was last seen
+(that spot widened by 0.2 of the width on each side), the sign is hidden behind that object. The
+robot goes around it the same way: turn steps away from it, two steps past, then a look for the sign.
+A sign still hidden behind an object of the same class in the middle of the path starts another
+round, at most 3; after that the robot scans as when the sign is simply out of view.
+
 Known limits: only objects the detector boxes count, so a flat or unnamed object is driven into. The
-check runs only before a forward step to the sign, not on the way to the item. The 6 turns and 2
-steps are not yet measured on the floor.
+check runs only before a forward step to the sign, not on the way to the item. An object counts only
+once its bottom edge passes the middle of the picture, which with the floor test 6 camera phone is
+roughly 25 to 35 cm in front of the scooper (estimated from a bottle's size, not measured). The 6
+turns and 2 steps are not yet measured on the floor.
 
 ### Floor test results
 
@@ -427,6 +438,9 @@ All on the laptop that drives HarveyRobot, with the robot's wheels not moving un
   <tr><td>Robot status after a stop (60 s, one check every 0.5 s, camera stream open)</td><td>120 of 120 answered; median 0.125 s, slowest 0.563 s, 85 under 0.2 s</td></tr>
   <tr><td>Stop line: item 10 cm in front of the scooper</td><td>Bottom edge at 0.76 of the height: the robot stops at a 0.70 or 0.75 line</td></tr>
   <tr><td>Camera drop (the phone left the network, watch mode)</td><td>The loop faulted on the lost camera in the same tick, which in a live run sends one stop</td></tr>
+  <tr><td>Bottle ahead in the path, Arduino in the scooper (floor test 6, watch mode)</td><td>Bottom edge at 0.42 of the height: not in the way, forward steps. Moved closer, at 0.62: red box, turning right, still in the way, and after 6 turns holding</td></tr>
+  <tr><td>Bottle moved in front of the sign (the same check's recorded frames, replayed on the laptop with the hidden-sign rule)</td><td>After 3 pictures without the sign: hidden behind bottle, going around it (1 of 3), turning right, then two steps past it and round 2</td></tr>
+  <tr><td>Scooper boxed as a sink at bottom 1.00 (the same check, before the scooper rule for the item)</td><td>The item leg had taken it for the Arduino; replayed with the rule, the leg kept looking for the item</td></tr>
 </table>
 
 Floor test 5 ran its profiles with `stale_ms` at 1000: at 500, a watch on the laptop faulted on stale
