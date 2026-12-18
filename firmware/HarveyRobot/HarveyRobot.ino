@@ -32,6 +32,10 @@ unsigned long lastCmdTime = 0;
 const unsigned long WATCHDOG_MS = 600;
 
 bool isMoving = false;
+// Which sides the current command powers. The boost expiry in loop() reads
+// these so it never re-enables the side a turn holds off.
+bool leftActive = false;
+bool rightActive = false;
 StartBoost boost;
 bool watchdogTripped = false;
 bool blueLedOn = false;
@@ -226,10 +230,19 @@ void stopMotors() {
   digitalWrite(RIGHT_IN2, LOW);
   analogWrite(LEFT_EN, 0);
   analogWrite(RIGHT_EN, 0);
+  leftActive = false;
+  rightActive = false;
   boost.reset();
   isMoving = false;
 }
 
+void applyDuty(int pwm) {
+  analogWrite(LEFT_EN, leftActive ? pwm : 0);
+  analogWrite(RIGHT_EN, rightActive ? pwm : 0);
+}
+
+// Skid steering: L drives only the right pair forward, R only the left pair
+// forward. The idle side has both direction inputs LOW and its enable at 0.
 void driveRobot(char cmd, int spd) {
   spd = constrain(spd, 0, 255);
   watchdogTripped = false;
@@ -238,26 +251,25 @@ void driveRobot(char cmd, int spd) {
   if (cmd == 'F') {
     digitalWrite(LEFT_IN1, HIGH);  digitalWrite(LEFT_IN2, LOW);
     digitalWrite(RIGHT_IN1, HIGH); digitalWrite(RIGHT_IN2, LOW);
-    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
-    isMoving = true;
+    leftActive = true; rightActive = true;
   } else if (cmd == 'B') {
     digitalWrite(LEFT_IN1, LOW);   digitalWrite(LEFT_IN2, HIGH);
     digitalWrite(RIGHT_IN1, LOW);  digitalWrite(RIGHT_IN2, HIGH);
-    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
-    isMoving = true;
+    leftActive = true; rightActive = true;
   } else if (cmd == 'L') {
-    digitalWrite(LEFT_IN1, LOW);   digitalWrite(LEFT_IN2, HIGH);
+    digitalWrite(LEFT_IN1, LOW);   digitalWrite(LEFT_IN2, LOW);
     digitalWrite(RIGHT_IN1, HIGH); digitalWrite(RIGHT_IN2, LOW);
-    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
-    isMoving = true;
+    leftActive = false; rightActive = true;
   } else if (cmd == 'R') {
     digitalWrite(LEFT_IN1, HIGH);  digitalWrite(LEFT_IN2, LOW);
-    digitalWrite(RIGHT_IN1, LOW);  digitalWrite(RIGHT_IN2, HIGH);
-    analogWrite(LEFT_EN, pwm);     analogWrite(RIGHT_EN, pwm);
-    isMoving = true;
+    digitalWrite(RIGHT_IN1, LOW);  digitalWrite(RIGHT_IN2, LOW);
+    leftActive = true; rightActive = false;
   } else {
     stopMotors();
+    return;
   }
+  applyDuty(pwm);
+  isMoving = true;
 }
 
 // The one status line, shared by USB serial and GET /health. Never the password.
@@ -457,8 +469,7 @@ void loop() {
   }
 
   if (isMoving && boost.tick(millis())) {
-    analogWrite(LEFT_EN, boost.speed);
-    analogWrite(RIGHT_EN, boost.speed);
+    applyDuty(boost.speed);
   }
 
   readSerial();
