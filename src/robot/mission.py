@@ -16,6 +16,9 @@ the item went in, measured once: the scooper rides with the camera, so a carried
 If on the way to the sign the scooper looks empty again for a second, the item is gone: the box
 clears and the mission starts again from the item.
 
+Every decision also carries the boxes of everything the item detector saw in a recent picture
+(the scene), so the page shows them while the robot settles, waits or seeks the sign.
+
 Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by both legs; the
 container is `marker_id`) and `classes`, `confidence`, `arrive_bottom` and `name` for the item.
 `classes` ["any"] takes a box of any class as the item, and `name` is what the page calls it: an
@@ -46,6 +49,11 @@ LOAD_STILL_S = 3.0
 # close to its empty look (share of its pixels still changed) for this long has lost the item.
 EMPTY_SHARE = 0.05
 EMPTY_S = 1.0
+# The detector takes about 0.14 s a picture on the laptop, longer than a 0.1 s tick, so it runs for
+# the scene only while the robot stands still: on a tick that starts or runs a move it would end a
+# short step late. Scene boxes older than SCENE_KEEP_S are not shown.
+SCENE_EVERY_S = 0.3
+SCENE_KEEP_S = 1.0
 
 
 def check_settings(given):
@@ -150,6 +158,8 @@ class Mission:
         self._leg = 0
         self._held = None
         self._empty_since = None  # the time of the first picture of an empty-looking scooper in a row
+        self._scene = []          # the item detector's boxes for the newest picture it saw
+        self._scene_t = None      # that picture's time
         for leg in self._legs:
             leg.reset()
 
@@ -179,9 +189,22 @@ class Mission:
         if self._leg == 0 and leg.finished and self._held is None:
             self._held = {"label": "%s in scooper" % leg.arrived_label, "confidence": 1.0, "kind": "held",
                           "box": leg.scooper_change or list(self._settings["scooper_box"])}
-        observed = decision.observed
+        observed = dict(decision.observed or {})
+        boxes = list(observed.get("boxes", []))
+        if self._leg == 0 and "target" in observed:
+            self._scene, self._scene_t = boxes, frame.t  # the item leg looked at this very picture
+        else:
+            if decision.command == "S" and leg._step is None and (
+                    self._scene_t is None or frame.t - self._scene_t >= SCENE_EVERY_S):
+                self._scene = self._legs[0]._look(turn_upright(frame.jpeg, self._legs[0]._rotate))[0]
+                self._scene_t = frame.t
+            if self._scene_t is not None and frame.t - self._scene_t <= SCENE_KEEP_S:
+                boxes += self._scene
         if self._held:
-            observed = dict(observed or {}, boxes=list((observed or {}).get("boxes", [])) + [self._held])
+            boxes.append(self._held)
+        if boxes:
+            observed["boxes"] = boxes
+        observed = observed or decision.observed
         # The leg goes last, so a reason still starts with "arrived" where run.py counts arrivals.
         return Decision(decision.command, "%s [%s]" % (decision.reason, ("item", "container")[self._leg]),
                         speed=decision.speed, observed=observed)

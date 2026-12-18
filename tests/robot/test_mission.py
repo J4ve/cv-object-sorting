@@ -6,7 +6,8 @@ Later ask (Dec 18): once the item is scooped, the box around it in the scooper l
 from the other boxes, so the page shows what the robot carries. Bug from the floor (camera-only
 check watch-20261219-floor5-part1b): a hand held still at the scooper's end for a second was
 taken for the item, so the box and the start toward the sign came too early. Later ask: when the
-item is taken back out of the scooper before any sign, its box clears.
+item is taken back out of the scooper before any sign, its box clears. Later ask: the page boxes
+every object the camera's model detects in the scene, not only the target.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
@@ -106,7 +107,7 @@ class Mission_(unittest.TestCase):
         for got, want in zip(box["box"], expected):
             self.assertAlmostEqual(got, want, delta=0.03)
         toward = rig.look(picture_with_sign(0.52, 0.15))
-        self.assertEqual([b["label"] for b in toward.observed["boxes"]], ["sign 20", "cup in scooper"])
+        self.assertIn("sign 20", [b["label"] for b in toward.observed["boxes"]])
         self.assertEqual(held(toward), box)
         at_sign = rig.hold(at_container.loaded, 2.5)
         self.assertEqual([held(d) for d in at_sign], [box] * len(at_sign))
@@ -154,6 +155,46 @@ class Mission_(unittest.TestCase):
         self.assertEqual(emptied[cleared].reason, "the scooper is empty again: looking for the item [item]")
         self.assertEqual([held(d) for d in emptied[cleared:]], [None] * len(emptied[cleared:]))
         self.assertTrue(emptied[-1].reason.endswith("[item]"), emptied[-1].reason)
+
+    def test_while_the_robot_stands_still_every_decision_boxes_all_the_detector_sees(self):
+        rig = Rig()
+        at_item = Scene(marker_id=22)
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        carried = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)  # sign 20 ahead, centered
+        rig.items = [cup(0.5, 0.8), Box("chair", 0.6, 0.05, 0.4, 0.25, 0.7)]
+        rig.look(at_item.empty, 0)
+        waiting = rig.hold(at_item.empty, 1.0)        # arrived at the cup, beeping until it is loaded
+        rig.hold(at_item.loaded, 3.5)
+        on_the_way = rig.hold(carried, 2.0)           # forward steps toward the sign, with stops between
+        stopped = [d for d in waiting + on_the_way if d.command == "S"]
+        self.assertGreater(len(stopped), 10)
+        for decision in stopped:
+            shown = {b["label"]: b["confidence"] for b in decision.observed["boxes"]}
+            self.assertEqual((shown.get("cup"), shown.get("chair")), (0.8, 0.6), decision.reason)
+
+    def test_the_detector_never_runs_on_a_tick_that_starts_or_runs_a_move_toward_the_sign(self):
+        rig = Rig()
+        at_item = Scene(marker_id=22)
+        calls = []
+        rig.mission._legs[0]._detector = lambda picture: calls.append(rig.now) or list(rig.items)
+        rig.items = [cup(0.5, 0.8)]
+        rig.look(at_item.empty, 0)
+        rig.hold(at_item.empty, 1.0)
+        rig.hold(at_item.loaded, 3.5)
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        carried = with_patch(picture_with_sign(0.2, 0.15), PHOTOS[1], *middle)  # sign 20 far to the left
+        moving = 0
+        for _ in range(30):                           # turn steps and stops
+            before = len(calls)
+            decision = rig.look(carried)
+            self.assertTrue(decision.reason.endswith("[container]"), decision.reason)
+            if decision.command != "S":
+                moving += 1
+                self.assertEqual(len(calls), before, decision.reason)
+        self.assertGreater(moving, 3)
+        self.assertGreater(len(calls), 3)
 
     def test_an_arm_starts_the_mission_again_from_the_item(self):
         rig, scene = Rig(), Scene()
