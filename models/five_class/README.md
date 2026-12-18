@@ -1,7 +1,7 @@
 # Five-class item model (robot sorting)
 
 This model names the item in the robot's scooper as one of five classes: Boards, Power, Tools,
-Devices and Cables. The sorting mission (`src/robot/sort_mission.py`) uses it to choose which
+Devices and Cables. The sort-by-class mission (`src/robot/sort_mission.py`) uses it to choose which
 station sign to drive to. It is separate from the waste classifier in `models/` (the Midterm
 model), and it is used only by the robot loop.
 

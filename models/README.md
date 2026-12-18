@@ -77,6 +77,6 @@ git (add a `*.keras` exclusion override) and note the external location here ins
 ## Five-class item model (robot sorting)
 
 `five_class/` holds a separate PyTorch model that names the item in the robot's scooper as Boards,
-Power, Tools, Devices or Cables, for the robot's sorting mission (`src/robot/sort_mission.py`),
+Power, Tools, Devices or Cables, for the robot's sort-by-class mission (`src/robot/sort_mission.py`),
 which has run only in tests so far. It does not change the waste classifier above. See
 [`five_class/README.md`](five_class/README.md) for how it was trained and its per-class results.
