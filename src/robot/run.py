@@ -29,6 +29,7 @@ from src.robot.controller import CAMERA_LOST, FAULT, Controller, hold_still  # n
 from src.robot.dashboard import ROTATIONS, Dashboard  # noqa: E402
 from src.robot.drive import DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
+from src.robot.phones import PhoneSwap  # noqa: E402
 from src.robot.pictures import PictureSaver  # noqa: E402
 from src.robot.recorder import RUN_JSON, FrameRecorder  # noqa: E402
 
@@ -228,18 +229,19 @@ def replay(recording, policy, stream, profile, segments=None, session=None, line
     return controller, drive.sent
 
 
-def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None):
-    """`pictures` is the folder for the decided frames; None saves none. `info` is a RunInfo."""
+def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None):
+    """`pictures` is the folder for the decided frames; None saves none. `info` is a RunInfo.
+    `profile_path` is the file the page's Swap a phone saves addresses to; None saves nothing."""
     drive = Esp32Drive(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000)
-    serve("live", profile, policy, stream, commands, out, drive, pictures, info)
+    serve("live", profile, policy, stream, commands, out, drive, pictures, info, profile_path)
 
 
-def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None):
+def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None):
     """The live camera and policy with no robot: decisions are shown and logged, nothing is sent."""
-    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info)
+    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info, profile_path)
 
 
-def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, info=None):
+def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, info=None, profile_path=None):
     clock = time.monotonic
     tally = Tally()
     hooks = [tally.on_event]
@@ -267,7 +269,8 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     handlers = [h for h in (saver and saver.on_command, recorder and recorder.on_command) if h]
     controller = make_controller(camera, drive, policy, log, clock, profile,
                                  (lambda frame, line: [h(frame, line) for h in handlers]) if handlers else None)
-    page = Dashboard(camera, controller, clock, profile["rotate"], profile["dashboard_port"], mode)
+    page = Dashboard(camera, controller, clock, profile["rotate"], profile["dashboard_port"], mode,
+                     phones=PhoneSwap(profile, profile_path))
     hooks.append(page.on_event)
 
     def on_link(up, why):
@@ -526,7 +529,7 @@ def main(argv=None):
             info = RunInfo(args.policy, args.test_id, path.with_name(path.stem + "-frames") if args.record else None,
                            path.name, ask)
             (live if args.mode == "live" else watch)(profile, policy, stream, sys.stdin, sys.stdout,
-                                                     path.with_name(path.stem + "-pictures"), info)
+                                                     path.with_name(path.stem + "-pictures"), info, args.profile)
             return 0
     except (OSError, ValueError, KeyError, ImportError, AttributeError, DriveError) as error:
         print("Error: %s" % error, file=sys.stderr)

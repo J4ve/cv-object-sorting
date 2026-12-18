@@ -1,15 +1,19 @@
 """A page on this computer showing what the loop sees and decides, with a Stop button.
 
 It reads the loop's own camera mailbox and event log and never opens a connection of
-its own: the phone app serves one viewer at a time, and the robot's firmware one
-client at a time. It has no arm control (arm stays typed in the console) and no LED or
-status request to the robot. A render thread, apart from the control thread, redraws
+its own for them: the phone app serves one viewer at a time, and the robot's firmware one
+client at a time. It has no arm control (arm stays typed in the console) and no LED
+request to the robot. A render thread, apart from the control thread, redraws
 at most 10 times a second; page requests only copy what it last made.
+
+Its Swap a phone page (/phones, see phones.py) connects only when a button there is
+pressed: to a typed camera address, or to the robot's GET /health.
 
 Boxes come from the policy's `observed` dict: `observed["boxes"]` is a list of
 {"label": text, "confidence": 0 to 1, "box": [left, top, right, bottom]}, with the box
 in fractions (0 to 1) of the picture as shown here, after `rotate` is applied.
 """
+import base64
 import io
 import json
 import threading
@@ -22,6 +26,8 @@ MAX_RENDERS_PER_SECOND = 10
 MAX_BOXES = 50
 FPS_WINDOW_S = 2.0
 LOCAL_NAMES = ("127.0.0.1", "localhost")
+PHONE_ACTIONS = ("test-camera", "save-camera", "test-robot", "find-robot", "save-robot")
+MAX_BODY = 2048
 
 
 def upright(jpeg, rotate):
@@ -68,13 +74,14 @@ class PageServer(ThreadingHTTPServer):
 
 
 class Dashboard:
-    def __init__(self, camera, controller, clock, rotate, port, mode, turner=turn):
+    def __init__(self, camera, controller, clock, rotate, port, mode, turner=turn, phones=None):
         if rotate not in ROTATIONS:
             raise ValueError("rotate must be one of %s" % ", ".join(map(str, ROTATIONS)))
         if rotate:
             import PIL  # noqa: F401  (fail at start, not at the first frame)
         self._camera, self._controller, self._clock = camera, controller, clock
         self._rotate, self._mode, self._turn = rotate, mode, turner
+        self.phones = phones   # a phones.PhoneSwap; None serves no Swap a phone page
         self._lock = threading.Lock()
         self._move = None      # the newest command line of the event log
         self._picture = None   # (frame seq, turned jpeg bytes)
@@ -111,6 +118,27 @@ class Dashboard:
         with self._lock:
             self._state = dict(self._state, state=self._controller.state, fault_reason=self._controller.fault_reason)
         return stopped
+
+    def phone_action(self, action, body):
+        """The answer to one of PHONE_ACTIONS, as a dict for the page."""
+        try:
+            typed = str(json.loads(body or b"{}").get("address") or "")
+        except (ValueError, AttributeError):
+            typed = ""
+        if action == "test-camera":
+            answer = self.phones.test_camera(typed)
+            jpeg = answer.pop("jpeg", None)
+            if jpeg:
+                try:
+                    answer["picture"] = base64.b64encode(self._turn(jpeg, self._rotate)).decode("ascii")
+                except Exception as error:  # a picture that cannot be turned still proves the address works
+                    answer["message"] += " It could not be shown (%s)." % type(error).__name__
+            return answer
+        if action == "test-robot":
+            return self.phones.test_robot(typed)
+        if action == "find-robot":
+            return self.phones.find_robot()
+        return self.phones.save("camera_url" if action == "save-camera" else "robot_address", typed)
 
     def snapshot(self):
         with self._lock:
@@ -192,6 +220,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._reply(403, b"local requests only", "text/plain")
         if path == "/":
             return self._reply(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+        if dashboard.phones and path == "/phones":
+            return self._reply(200, PHONES_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+        if dashboard.phones and path == "/phones/state.json":
+            return self._reply(200, json.dumps(dashboard.phones.state()).encode("utf-8"), "application/json")
         picture, state = dashboard.snapshot()
         if path == "/state.json":
             return self._reply(200, json.dumps(state).encode("utf-8"), "application/json")
@@ -200,13 +232,22 @@ class _Handler(BaseHTTPRequestHandler):
         self._reply(404, b"not found", "text/plain")
 
     def do_POST(self):
-        if not self._local() or urllib.parse.urlsplit(self.path).path != "/stop":
-            return self._reply(403 if not self._local() else 404, b"refused", "text/plain")
+        dashboard = self.server.dashboard
+        path = urllib.parse.urlsplit(self.path).path
+        action = path[len("/phones/"):] if path.startswith("/phones/") else None
         length = int(self.headers.get("Content-Length") or 0)
-        if length:
-            self.rfile.read(min(length, 1024))
-        stopped = self.server.dashboard.stop_robot()
-        self._reply(200, json.dumps({"stopped": stopped}).encode("utf-8"), "application/json")
+        # Read before any answer, refusals included: on Windows a socket closed with unread bytes
+        # is reset, and the client can lose the answer already sent.
+        body = self.rfile.read(min(length, MAX_BODY)) if length else b""
+        if not self._local():
+            return self._reply(403, b"refused", "text/plain")
+        if path != "/stop" and not (dashboard.phones and action in PHONE_ACTIONS):
+            return self._reply(404, b"refused", "text/plain")
+        if path == "/stop":
+            answer = {"stopped": dashboard.stop_robot()}
+        else:
+            answer = dashboard.phone_action(action, body)
+        self._reply(200, json.dumps(answer).encode("utf-8"), "application/json")
 
 
 PAGE = """<!doctype html>
@@ -227,6 +268,7 @@ dt{color:#9aa0a6}dd{margin:0;font-family:monospace}
 button{font-size:18px;padding:12px 28px;background:#b91c1c;color:#fff;border:0;border-radius:6px;cursor:pointer}
 #rerr,#link{color:#fbbf24}
 #note{color:#9aa0a6;margin-top:10px;max-width:320px}
+#swap{display:inline-block;margin-top:14px;color:#93c5fd}
 </style></head><body>
 <div id="view"><img id="pic" alt="newest camera frame, turned upright"></div>
 <div id="side">
@@ -244,6 +286,7 @@ button{font-size:18px;padding:12px 28px;background:#b91c1c;color:#fff;border:0;b
 </dl>
 <button id="stop">Stop</button>
 <div id="note">Arm is typed in the console, never here.</div>
+<a id="swap" href="/phones" target="_blank">Swap a phone (camera or hotspot)</a>
 </div>
 <script>
 const $=id=>document.getElementById(id);
@@ -278,5 +321,108 @@ async function tick(){
 }
 setInterval(tick,100);
 $("stop").onclick=()=>fetch("/stop",{method:"POST"}).then(tick);
+</script></body></html>
+"""
+
+PHONES_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Swap a phone: HarveyRobot loop</title>
+<style>
+body{margin:0;font:14px/1.5 system-ui,sans-serif;background:#14161a;color:#e8e8e8;padding:16px 24px;max-width:820px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 6px;border-top:1px solid #333;padding-top:16px}
+a{color:#93c5fd}code{font-family:monospace;color:#fde68a}
+.muted{color:#9aa0a6}.bad{color:#fca5a5}
+ol{padding-left:22px}li{margin:6px 0}
+table{border-collapse:collapse;margin:8px 0}td,th{padding:3px 12px 3px 0;text-align:left;vertical-align:top}
+th{color:#9aa0a6;font-weight:400}td{font-family:monospace}
+.form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+input{font:15px monospace;padding:7px 9px;width:300px;background:#0b0c0e;color:#e8e8e8;border:1px solid #555;border-radius:5px}
+button{font-size:14px;padding:8px 16px;background:#2b3442;color:#fff;border:1px solid #4b5563;border-radius:5px;cursor:pointer}
+button.save{background:#14532d;border-color:#166534}button:disabled{opacity:.5;cursor:wait}
+.result{margin:4px 0;min-height:1.5em}.result.ok{color:#86efac}.result.bad{color:#fca5a5}
+#cam-pic{max-width:240px;max-height:240px;display:block;margin-top:6px}#cam-pic[hidden]{display:none}
+svg text{fill:#e8e8e8;font:13px system-ui,sans-serif}
+</style></head><body>
+<h1>Swap a phone</h1>
+<div class="muted">Every device joins one Wi-Fi: the hotspot phone's. This page never asks for or shows a Wi-Fi password.</div>
+<svg viewBox="0 0 560 120" width="560" role="img" aria-label="The robot, this laptop and the camera phone each join the hotspot phone's Wi-Fi">
+<g fill="none" stroke="#6b7280" stroke-width="2"><line x1="140" y1="30" x2="215" y2="60"/><line x1="420" y1="30" x2="345" y2="60"/><line x1="280" y1="80" x2="280" y2="92"/></g>
+<rect x="215" y="42" width="130" height="38" rx="6" fill="#14532d" stroke="#4ade80"/><text x="280" y="66" text-anchor="middle">Hotspot phone</text>
+<rect x="10" y="10" width="130" height="34" rx="6" fill="#1f2937" stroke="#6b7280"/><text x="75" y="32" text-anchor="middle">HarveyRobot</text>
+<rect x="420" y="10" width="130" height="34" rx="6" fill="#1f2937" stroke="#6b7280"/><text x="485" y="32" text-anchor="middle">Camera phone</text>
+<rect x="215" y="92" width="130" height="26" rx="6" fill="#1f2937" stroke="#6b7280"/><text x="280" y="110" text-anchor="middle">This laptop</text>
+</svg>
+<table>
+<tr><th></th><th>Camera</th><th>Robot</th></tr>
+<tr><th>This loop uses</th><td id="run-cam">-</td><td id="run-bot">-</td></tr>
+<tr><th>Saved for the next start</th><td id="saved-cam">-</td><td id="saved-bot">-</td></tr>
+</table>
+<div id="problem" class="bad"></div>
+
+<h2>Replace the hotspot phone</h2>
+<div class="muted">The robot keeps the hotspot's name and password on its own board. You change them on the robot's setup page, which opens only while the robot runs its own HarveyRobot Wi-Fi. If the loop is live, press Stop on the loop page first.</div>
+<ol>
+<li><b>Turn on the new phone's hotspot.</b> Set it to 2.4 GHz (the robot has no 5 GHz radio; on an iPhone, turn on Maximize Compatibility) and turn mobile data off. Note its Wi-Fi name and password.</li>
+<li><b>Make the robot open its own Wi-Fi.</b> Turn the old phone's hotspot off, then switch the robot off and on. After about 20 s, HarveyRobot appears in this laptop's Wi-Fi list (taskbar, bottom right) and the robot's green LED blinks.
+<div class="bad">Wrong: no HarveyRobot after a minute means the robot joined the old hotspot again. Check that it is off, then restart the robot.</div></li>
+<li><b>Join this laptop to HarveyRobot.</b> Its password is the robot hotspot password set in the firmware's <code>secrets.h</code> when it was flashed. Windows may say "No internet": stay on it. The green LED turns solid. The camera picture stops until step 7.</li>
+<li><b>Save the new hotspot on the robot.</b> Open <a href="http://192.168.4.1/wifi" target="_blank">http://192.168.4.1/wifi</a>, type the new hotspot's name and password, and press Save and restart. Right: "Saved. The robot restarts and joins" and the name. The robot keeps both on its board and never shows the password.
+<div class="bad">Wrong: "Setup is on the HarveyRobot hotspot." means the robot is on another network: go back to step 2. A page that does not load means this laptop is not on HarveyRobot.</div></li>
+<li><b>Join this laptop to the new hotspot.</b> The robot restarts and joins it within about 15 s, and its green LED turns solid.
+<div class="bad">Wrong: HarveyRobot appears in the Wi-Fi list again. The name or password was wrong, or the hotspot was off: repeat from step 3.</div></li>
+<li><b>Find and save the robot's new address.</b> Press Find robot: it asks every address on this laptop's networks for the robot's status (GET /health, which moves nothing) and takes about 6 s. Then press Save.
+<div class="form"><input id="bot" placeholder="10.131.59.242" aria-label="Robot address" spellcheck="false">
+<button id="bot-find">Find robot</button><button id="bot-test">Test</button><button id="bot-save" class="save">Save</button></div>
+<div id="bot-result" class="result"></div></li>
+<li><b>Move the camera phone to the new hotspot</b>, then set its new address below. Its address changes with the hotspot.</li>
+<li><b>Restart the loop</b> (last section).</li>
+</ol>
+
+<h2>Replace the camera phone</h2>
+<ol>
+<li>Join the camera phone to the same Wi-Fi as this laptop and open DroidCam on it.</li>
+<li>Type the Wi-Fi IP address DroidCam shows, such as <code>10.131.59.191</code>. Port 4747 is added when you leave it out.</li>
+<li>Press Test. A picture from that phone appears below.
+<div class="bad">Wrong: "busy" means another viewer has DroidCam open; if this loop already shows this phone, the address is right. "No answer" means the phone is on another Wi-Fi or DroidCam is closed.</div></li>
+<li>Press Save, then restart the loop.</li>
+</ol>
+<div class="form"><input id="cam" placeholder="10.131.59.191" aria-label="Camera address" spellcheck="false">
+<button id="cam-test">Test</button><button id="cam-save" class="save">Save</button></div>
+<div id="cam-result" class="result"></div><img id="cam-pic" alt="picture from the tested camera address" hidden>
+
+<h2>Restart the loop</h2>
+<div>The loop keeps the addresses it started with. In its console window, type <code>quit</code> and press Enter, answer the outcome questions (Enter skips), then open the HarveyRobot-watch or HarveyRobot-live launcher on the Desktop again.</div>
+<script>
+const $=id=>document.getElementById(id);
+async function post(action,address){
+  const r=await fetch("/phones/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address})});
+  return r.json();
+}
+function show(id,answer){$(id).textContent=answer.message;$(id).className="result"+(answer.ok===true?" ok":answer.ok===false?" bad":"");}
+async function load(first){
+  const s=await (await fetch("/phones/state.json",{cache:"no-store"})).json();
+  $("run-cam").textContent=s.running.camera_url||"none";$("run-bot").textContent=s.running.robot_address||"none";
+  $("saved-cam").textContent=s.saved.camera_url||"none";$("saved-bot").textContent=s.saved.robot_address||"none";
+  $("problem").textContent=s.problem||"";
+  if(first){$("cam").value=s.saved.camera_url||"";$("bot").value=s.saved.robot_address||"";}
+}
+function act(button,result,busy,work){
+  $(button).onclick=async()=>{
+    document.querySelectorAll("button").forEach(b=>b.disabled=true);
+    show(result,{message:busy});
+    try{await work();}catch(e){show(result,{ok:false,message:"The loop's page did not answer. Is the loop still running?"});}
+    document.querySelectorAll("button").forEach(b=>b.disabled=false);
+  };
+}
+act("cam-test","cam-result","Testing...",async()=>{
+  const a=await post("test-camera",$("cam").value);show("cam-result",a);
+  if(a.picture){$("cam-pic").src="data:image/jpeg;base64,"+a.picture;$("cam-pic").hidden=false;}else $("cam-pic").hidden=true;
+});
+act("cam-save","cam-result","Saving...",async()=>{show("cam-result",await post("save-camera",$("cam").value));await load(false);});
+act("bot-find","bot-result","Searching, about 6 s...",async()=>{
+  const a=await post("find-robot","");show("bot-result",a);if(a.found&&a.found.length)$("bot").value=a.found[0].address;
+});
+act("bot-test","bot-result","Asking the robot...",async()=>show("bot-result",await post("test-robot",$("bot").value)));
+act("bot-save","bot-result","Saving...",async()=>{show("bot-result",await post("save-robot",$("bot").value));await load(false);});
+load(true);
 </script></body></html>
 """
