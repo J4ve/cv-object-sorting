@@ -60,6 +60,14 @@ or parentheses instead. US English spelling.
 - .NET `SerialPort.ReadExisting` sizes its result from the driver's queue count and ignores how
   many bytes the read returned, so its length can include zero padding. Count bytes from `Read`.
 
+## Windows batch files and ZIP installs (tools/laptop-setup)
+
+- A laptop with no Python installs from GitHub's Download ZIP. `.gitattributes` gives `*.cmd` CRLF
+  endings in checkouts and in that ZIP (cmd.exe can miss a goto label in an LF file), and stamps
+  the commit into `tools/robot-loop/code-version.txt`, since a ZIP has no `.git`.
+- In a `.cmd`, never expand a path inside a parenthesized block: a folder such as
+  `cv-object-sorting-main (1)` ends the block early. Use `if ... goto label` instead.
+
 ## Report docx and PDF (docs/Midterm - Computer Vision Project Report.*)
 
 - The committed docx is produced by `scripts/restyle_report.py`, which reads the pre-restyle

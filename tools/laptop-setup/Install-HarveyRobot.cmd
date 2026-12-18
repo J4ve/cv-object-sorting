@@ -18,7 +18,7 @@ echo  HarveyRobot laptop setup
 echo  Installs the robot loop, its page and the YOLO26n model into
 echo    %DEST%
 echo  and puts the watch and live launchers on the Desktop.
-echo  It needs the Internet and downloads about 1 GB.
+echo  It needs the Internet, downloads about 250 MB and uses about 1.3 GB of disk.
 echo  It sends nothing to the robot, flashes nothing and asks for no password.
 echo ==========================================================================
 echo.
@@ -38,9 +38,9 @@ echo.
 echo ==========================================================================
 echo  Set up. Next:
 echo  1. Join this laptop to the same Wi-Fi as the robot and the camera phone.
-echo  2. Double-click HarveyRobot-watch.cmd on the Desktop. It opens the camera
-echo     and the page http://127.0.0.1:8765/ and sends nothing to the robot.
-echo  3. If a phone changed, use the page's "Swap a phone" link.
+echo  2. Double-click HarveyRobot-watch.cmd on the Desktop. It reads the camera
+echo     and sends nothing to the robot. Open http://127.0.0.1:8765/ in a browser.
+echo  3. If a phone changed, use that page's "Swap a phone" link.
 echo  HarveyRobot-live.cmd can move the wheels. Read its warning first.
 echo ==========================================================================
 goto end

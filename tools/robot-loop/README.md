@@ -9,6 +9,9 @@ of the Midterm deliverable.
 
 ## Install (while online)
 
+On a laptop with no Python, use [`tools/laptop-setup`](../laptop-setup/README.md) instead: one
+double-click fetches Python 3.12 and runs this installer.
+
 Run with Python 3.12 from the repository root:
 
 ```
@@ -29,7 +32,9 @@ keeps its own (150 and 500 before them) until a reinstall with `--force-profile`
 forward step is 160 refuses to start under a speed of 150. `--skip-weights` leaves the weights for the first run.
 `--firmware <commit>` writes the firmware version the robot was flashed with to the profile, and
 `--code-version` writes the commit this install is made from (with `+` if `src` or `tools` have
-uncommitted edits); both go to every run's log, and a reinstall that keeps the profile still refreshes them.
+uncommitted edits; from a ZIP download, the commit git stamped into `code-version.txt`); both go to
+every run's log, and a reinstall that keeps the profile still refreshes them. Without Git on the
+laptop, the installer says so: runs then stay on the laptop.
 
 ## Launchers
 
