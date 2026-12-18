@@ -1,6 +1,7 @@
 @echo off
-title HarveyRobot live (CAN MOVE THE WHEELS)
-rem Runs the go-to-item policy and can drive the robot's wheels. Read the warning first.
+title HarveyRobot sorting live (CAN MOVE THE WHEELS)
+rem Runs the sort-by-class mission (go to the item, name it with the five-class model, go to its
+rem class's sign) and can drive the robot's wheels. Read the warning first.
 set "ROOT=%~dp0..\.."
 set "PY=%ROOT%\.venv-detector\Scripts\python.exe"
 echo ==========================================================================
@@ -17,6 +18,11 @@ if not exist "%PY%" (
   echo Set it up first with install.py, see README.md next to this file.
   goto end
 )
+if not exist "%ROOT%\models\five_class\five_class_efficientnet_b0.pt" (
+  echo PROBLEM: The five-class item model is missing: %ROOT%\models\five_class
+  echo Set it up first with install.py, see README.md next to this file.
+  goto end
+)
 if not exist "%ROOT%\src\robot\profile.json" (
   echo PROBLEM: The profile is missing: %ROOT%\src\robot\profile.json
   goto end
@@ -26,7 +32,7 @@ rem The id goes to run.py in an environment variable, so nothing typed here is p
 set "HARVEYROBOT_TEST_ID="
 set /p "HARVEYROBOT_TEST_ID=Test id for this run (letters, digits, - _ . ; Enter skips): "
 pushd "%ROOT%"
-"%PY%" src\robot\run.py live --policy src.robot.goto_item:policy
+"%PY%" src\robot\run.py live --policy src.robot.sort_mission:policy
 echo.
 echo Copying the run's log and pictures off this computer (its recorded frames stay here)...
 "%PY%" tools\robot-loop\copy_runs.py

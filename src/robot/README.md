@@ -498,7 +498,8 @@ video five times in 44 s while the phone's frame rate varied between 7 and 30 a 
 .venv-detector/Scripts/python src/robot/run.py live --policy src.robot.sort_mission:policy
 ```
 
-The sort-by-class mission runs the sorting mission above (`mission.py`) up to loading, unchanged.
+The Desktop launchers (`tools/robot-loop`) run this mission. It runs the sorting mission above
+(`mission.py`) up to loading, unchanged.
 Once the scooper shows the item put in and the hand away, the robot holds still and names the item
 before the container leg starts:
 
