@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.robot.camera import LatestFrame, MjpegReader, load_recording  # noqa: E402
-from src.robot.controller import CAMERA_LOST, FAULT, Controller, hold_still  # noqa: E402
+from src.robot.controller import CAMERA_LOST, FAULT, MAX_MISSES, Controller, hold_still  # noqa: E402
 from src.robot.dashboard import ROTATIONS, Dashboard  # noqa: E402
 from src.robot.drive import WATCHDOG_MS, DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
@@ -35,7 +35,7 @@ from src.robot.recorder import RUN_JSON, FrameRecorder  # noqa: E402
 HERE = Path(__file__).resolve().parent
 # Provisional: the site logs set the real camera-age and stop-time budgets.
 DEFAULTS = {"robot_port": 80, "speed": 150, "stale_ms": 500, "freeze_ms": 1000,
-            "command_timeout_ms": 300, "tick_ms": 100, "rotate": 90, "dashboard_port": 8765}
+            "command_timeout_ms": 200, "tick_ms": 100, "rotate": 90, "dashboard_port": 8765}
 
 
 def load_profile(path, need_addresses):
@@ -51,9 +51,11 @@ def check_profile(profile, need_addresses):
                            ("dashboard_port", 0, 65535)):
         if type(profile[key]) is not int or not low <= profile[key] <= high:
             raise ValueError("profile %s must be a whole number from %d to %d" % (key, low, high))
-    # A healthy loop must resend before the firmware's watchdog runs out.
-    if profile["tick_ms"] + profile["command_timeout_ms"] >= WATCHDOG_MS:
-        raise ValueError("profile tick_ms plus command_timeout_ms must stay under %d" % WATCHDOG_MS)
+    # After one missed reply the loop must still land the next command before the firmware's
+    # watchdog runs out: the tick, the missed wait, then the next command's own wait.
+    if profile["tick_ms"] + MAX_MISSES * profile["command_timeout_ms"] >= WATCHDOG_MS:
+        raise ValueError("profile tick_ms plus %d times command_timeout_ms must stay under %d"
+                         % (MAX_MISSES, WATCHDOG_MS))
     if type(profile["rotate"]) is not int or profile["rotate"] not in ROTATIONS:
         raise ValueError("profile rotate must be one of %s" % ", ".join(map(str, ROTATIONS)))
     # True asks for both addresses; watch passes just the camera's, as it never reaches the robot.

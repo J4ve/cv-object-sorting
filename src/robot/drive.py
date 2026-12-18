@@ -17,6 +17,10 @@ class DriveError(Exception):
     pass
 
 
+class NoReply(DriveError):
+    """No complete answer in time. The command may or may not have reached the robot."""
+
+
 class NoMotionDrive:
     """Keeps the commands that would have been sent. Opens no connection."""
 
@@ -30,7 +34,10 @@ class NoMotionDrive:
 
 
 class Esp32Drive:
-    """One /cmd request at a time, under one deadline, never retried and never queued."""
+    """One /cmd request at a time, under one deadline, never retried and never queued.
+
+    A missed deadline raises NoReply; any other failure is a plain DriveError.
+    """
 
     moves_robot = True
 
@@ -61,7 +68,7 @@ class Esp32Drive:
             response = conn.getresponse()
             status, body = response.status, response.read(16)
         except (OSError, http.client.HTTPException) as error:
-            raise DriveError("no reply from the robot (%s)" % type(error).__name__) from error
+            raise NoReply("no reply from the robot (%s)" % type(error).__name__) from error
         finally:
             if deadline:
                 deadline.cancel()
@@ -69,7 +76,7 @@ class Esp32Drive:
         if status != 200 or body != b"OK":
             raise DriveError("unexpected reply from the robot (HTTP %d)" % status)
         if time.monotonic() - start > self._timeout:
-            raise DriveError("the robot's reply came too late")
+            raise NoReply("the robot's reply came too late")
 
 
 def _shut_down(sock):

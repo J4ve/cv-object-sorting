@@ -262,7 +262,7 @@ can in a dark frame where a hand held it. A drink can is untested.
   <tr><td>Start</td><td>Disarmed. Nothing is sent until <code>arm</code>, <code>stop</code> or <code>quit</code>. (<code>watch</code> arms itself on the first picture, and again when a camera drop's fault clears, but sends nothing to the robot.)</td></tr>
   <tr><td>Arm</td><td>Needs a fresh picture and a stop command the robot answers. A policy with a <code>reset()</code> method is reset.</td></tr>
   <tr><td>Lost, stale or frozen video</td><td>A dropped stream, no frame for <code>stale_ms</code>, or the same picture for <code>freeze_ms</code>, is a fault.</td></tr>
-  <tr><td>Robot link</td><td>One request at a time. A late, wrong or missing reply is a fault. Nothing is retried or queued.</td></tr>
+  <tr><td>Robot link</td><td>One request at a time. One late or missing reply is ridden out: the loop logs a <code>reply_missed</code> event and sends the newest decision on the next tick, never the missed command. A second one in a row, or any wrong reply, is a fault. Nothing is retried or queued. <code>command_timeout_ms</code> (default 200) must leave room for the tick plus two timeouts inside the 600 ms stop timer.</td></tr>
   <tr><td>Fault</td><td>One stop is sent and the state latches. A fault from lost or stale video clears to disarmed once a fresh picture is back. Any other fault, a frozen picture included, needs <code>stop</code>. Either way no move is sent until the next <code>arm</code>.</td></tr>
   <tr><td>Firmware watchdog</td><td>The ESP32 stops the motors after 600 ms without a command, whatever this computer does.</td></tr>
   <tr><td>Manual recovery</td><td>While disarmed or faulted, the robot's own control page drives it as before.</td></tr>

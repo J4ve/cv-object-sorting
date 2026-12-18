@@ -5,7 +5,7 @@ import unittest
 
 from standins import RobotStandIn
 
-from src.robot.drive import DriveError, Esp32Drive
+from src.robot.drive import DriveError, Esp32Drive, NoReply
 
 
 class Cmd(unittest.TestCase):
@@ -25,8 +25,10 @@ class Cmd(unittest.TestCase):
             self.robot.mode = mode
             self.robot.requests.clear()
             start = time.monotonic()
-            with self.assertRaises(DriveError, msg=mode):
+            # Only a missed deadline is a late reply the controller may ride out once.
+            with self.assertRaises(DriveError, msg=mode) as raised:
                 self.drive.send("F", 150)
+            self.assertEqual(isinstance(raised.exception, NoReply), mode != "wrong", mode)
             # A 0.3 s limit, with room for a busy computer; the trickled reply lasts 1.5 s.
             self.assertLess(time.monotonic() - start, 1.0, mode)
             self.assertEqual(len(self.robot.requests), 1, mode)
@@ -35,7 +37,7 @@ class Cmd(unittest.TestCase):
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
-        with self.assertRaises(DriveError):
+        with self.assertRaises(NoReply):
             Esp32Drive("127.0.0.1", port, 0.3).send("F", 150)
 
     def test_a_command_the_firmware_does_not_define_is_never_sent(self):
