@@ -1,0 +1,26 @@
+class,class_total,rank,kind,count,exact,basis
+Boards,1224,1,Arduino-style boards,300,no,15 of 60 sampled E-Tadweer PCB photos x 1201
+Boards,1224,2,Raspberry Pi and BeagleBone boards,300,no,15 of 60 sampled E-Tadweer PCB photos (13 Raspberry Pi and 2 BeagleBone) x 1201
+Boards,1224,3,"small modules (motor drivers, ESP32, sensor breakouts)",280,no,14 of 60 sampled E-Tadweer PCB photos x 1201
+Boards,1224,4,ultrasonic sensors,200,no,10 of 60 sampled E-Tadweer PCB photos x 1201
+Boards,1224,5,"other circuit boards (custom boards, RAM)",100,no,5 of 60 sampled E-Tadweer PCB photos x 1201
+Power,1452,1,AA and AAA cells,940,no,39 of 60 sampled E-Tadweer Battery photos x 1452
+Power,1452,2,9 V batteries,270,no,11 of 60 sampled E-Tadweer Battery photos x 1452
+Power,1452,3,D and C cells,120,no,5 of 60 sampled E-Tadweer Battery photos x 1452
+Power,1452,4,18650 cells,50,no,2 of 60 sampled E-Tadweer Battery photos x 1452
+Power,1452,5,coin cells,50,no,2 of 60 sampled E-Tadweer Battery photos x 1452
+Tools,804,1,scissors,308,yes,Open Images human-verified label
+Tools,804,2,drills,198,yes,Open Images human-verified label
+Tools,804,3,hammers,128,yes,Open Images human-verified label
+Tools,804,4,wrenches,90,yes,Open Images human-verified label
+Tools,804,5,screwdrivers,53,yes,Open Images human-verified label
+Devices,2297,1,smartphones,860,no,46 of 60 sampled E-Tadweer Mobile photos x 1123
+Devices,2297,2,wired mice,710,no,39 of 60 sampled E-Tadweer Mouse photos x 1096
+Devices,2297,3,wireless mice,270,no,15 of 60 sampled E-Tadweer Mouse photos x 1096
+Devices,2297,4,keypad phones,190,no,10 of 60 sampled E-Tadweer Mobile photos x 1123
+Devices,2297,5,calculators,6,yes,Open Images label
+Cables,192,1,USB cables,70,no,22 of 60 sampled E-Tadweer Cable photos x 183
+Cables,192,2,phone chargers,45,no,15 of 60 sampled E-Tadweer Cable photos x 183
+Cables,192,3,loose wires and tangles,20,no,7 of 60 sampled E-Tadweer Cable photos x 183
+Cables,192,4,Ethernet cables,16,no,4 of 60 sampled E-Tadweer Cable photos x 183 plus 4 Wikimedia Commons RJ45 photos
+Cables,192,5,power cords,12,no,4 of 60 sampled E-Tadweer Cable photos x 183

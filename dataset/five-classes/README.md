@@ -59,6 +59,23 @@ and have not been reviewed by hand (see the unverified items below).
   and whether any image holds mixed or unlabeled objects. The labels are the archive's folder names,
   not checked by hand. The training-sample notes ask for review of photos before use with YOLO.
 
+## Kinds of photo in each class
+
+[`kinds_top5.csv`](kinds_top5.csv) lists the five most common kinds of photo in each class,
+with a count for each. It covers the 5,969 photos the five-class model trains on (the
+`results/five_class/split.csv` set: Boards 1,224, Power 1,452, Tools 804, Devices 2,297,
+Cables 192). Those counts differ from the manifest counts above: that set adds 794 Open Images
+tool photos, and some manifest files are not in it. The Midterm report's Section 1.4 table is
+built from this file.
+
+- `exact = no`: an estimate. The share of that kind in 60 random photos from its E-Tadweer
+  folder, times the folder size, rounded. With 60 photos a share can be off by about 12
+  percentage points either way. The 300 sampled E-Tadweer photos were looked at by eye (374
+  photos in all, with the Commons, Open Images and calculator photos checked).
+- `exact = yes`: a count of Open Images labels (Tools and calculators). Tool photos can carry
+  two or more labels, so their counts overlap.
+- `basis` says which sample or label each count comes from.
+
 ## Rules followed
 
 - Only CC BY, CC BY-SA, CC0 or public domain. CC BY-NC and CC BY-ND were excluded.

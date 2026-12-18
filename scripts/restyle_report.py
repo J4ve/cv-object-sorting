@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import csv
 import re
 from pathlib import Path
 
@@ -857,8 +858,8 @@ def restyle(in_path: Path, out_path: Path) -> None:
          "validation and testing sets, so no split is made easier or harder than the "
          "others by the imbalance."),
         ("Table 4.",
-         "The five classes are the RealWaste categories a sorting robot would have to "
-         "separate, and every one of them is far above the Midterm minimum of 100 images: "
+         "The five classes are the RealWaste material categories the Midterm model learns "
+         "to separate, and every one of them is far above the Midterm minimum of 100 images: "
          "the smallest, Glass, has 420."),
         ("Figure 3.",
          "The samples show why the task is not trivial. Items appear crushed, torn, dirty "
@@ -974,13 +975,13 @@ def restyle(in_path: Path, out_path: Path) -> None:
         "This project develops the computer vision component of Harvs Rover, the group's "
         "camera-guided 4WD robot for the Object Sorting specialization. For the Midterm, "
         "the system asks one question: can it see and recognize objects in front of the "
-        "camera? Given an image or a live camera frame of a waste item, the system must "
+        "camera? Given an image or a live camera frame of an object, the system must "
         "identify which type of material it is and show that result visibly on screen. "
         "The robot is not required to move at this stage. For the Final, the group is "
-        "building Harvs Rover to sort electronic items into five proposed categories "
+        "building Harvs Rover to sort objects into five proposed categories "
         "(Boards, Power, Tools, Devices and Cables): it selects one item, drives up to it, "
         "sounds a buzzer so that a person can place the item in its front scoop, and then "
-        "drives to the container for that category. Sections 1.4, 2.3 and 9.2 describe "
+        "drives to the sign for that category. Sections 1.4, 2.3 and 9.2 describe "
         "the robot work as it stands; the rest of this report covers the Midterm vision "
         "work.", False, False)])
 
@@ -1045,14 +1046,16 @@ def restyle(in_path: Path, out_path: Path) -> None:
          "sounded the buzzer about once a second at the sign until the camera judged the "
          "item taken out of the scoop."),
         ("Images gathered.",
-         "So far the group has gathered 5,343 openly licensed images: Boards 1,226, Power "
-         "1,482, Tools 33, Devices 2,359 and Cables 243. Of these, 5,057 come from the "
+         "So far the group has gathered 5,969 openly licensed images: Boards 1,224, Power "
+         "1,452, Tools 804, Devices 2,297 and Cables 192. Of these, 5,055 come from the "
          "E-Tadweer Image Dataset (Sayed et al., 2026), mapped from its Battery (Power), "
-         "PCB (Boards), Mobile and Mouse (Devices) and Cable (Cables) folders, and 286 "
-         "from Wikimedia Commons and Open Images (Kuznetsova et al., 2020), each credited "
+         "PCB (Boards), Mobile and Mouse (Devices) and Cable (Cables) folders, and 914 "
+         "from Open Images (Kuznetsova et al., 2020) and Wikimedia Commons, each credited "
          "in the project repository. The E-Tadweer labels come from its folder names and "
-         "the Commons labels from search terms, neither checked by hand; the images have no "
-         "bounding boxes, and Tools is below the 100-image minimum."),
+         "the Commons labels from search terms, neither checked by hand, while the Open "
+         "Images tool photos carry that dataset's human-verified labels; the images have "
+         "no bounding boxes. Appendix G lists the five most common kinds of photo in each "
+         "category."),
         ("Not yet done.",
          "The full sequence has not been run from start to finish, and no detector has been "
          "trained, so the trials find a container by the square marker printed on its sign "
@@ -1096,8 +1099,8 @@ def restyle(in_path: Path, out_path: Path) -> None:
                           lambda t: t.strip().startswith("Planned for the Final project"))
     recommendations = [
         ("Planned for the Final project: complete Harvs Rover.",
-         "Review the labels of the five-category images, draw bounding boxes, add Tools "
-         "images and train a detector on them; then run the sorting sequence of Section "
+         "Review the labels of the five-category images, draw bounding boxes and train a "
+         "detector on them; then run the sorting sequence of Section "
          "1.4 from start to finish, measure its stopping distance on the robot, and "
          "evaluate it in Test 1 (Figure-8 line tracking) and Test 2 (Object Sorting)."),
     ]
@@ -1137,6 +1140,99 @@ def restyle(in_path: Path, out_path: Path) -> None:
         ref = make_paragraph(doc, parts)
         set_run_props(ref, size=BODY_SIZE)
         before_ref._p.addnext(ref._p)
+
+    # -- 14c. plain object sorting, not waste sorting ----------------------
+    # The project is an object-sorting robot, so the report no longer frames
+    # the work as waste, recycling or landfill sorting. Only the wording around
+    # the Midterm classifier changes: its classes, dataset and every number stay
+    # as they are. Where RealWaste's photographs come from is a fact about the
+    # dataset, so 3.1 still states it once, and the dataset paper keeps its own
+    # title in the references.
+    def replace_phrase(old, new):
+        """Replace a phrase that occurs exactly once in the document, tables
+        included. Text outside the phrase keeps its runs and formatting; the
+        new text takes the formatting of the run the phrase starts in."""
+        hits = []
+        for p_el in body_el.iter(qn("w:p")):
+            nodes = list(p_el.iter(qn("w:t")))
+            joined = "".join(n.text or "" for n in nodes)
+            start = joined.find(old)
+            while start != -1:
+                hits.append((nodes, start))
+                start = joined.find(old, start + 1)
+        if len(hits) != 1:
+            raise SystemExit(f"Expected one {old!r}, found {len(hits)}")
+        nodes, start = hits[0]
+        end = start + len(old)
+        pos = 0
+        first = None
+        for node in nodes:
+            text = node.text or ""
+            node_start, node_end = pos, pos + len(text)
+            pos = node_end
+            if node_end <= start or node_start >= end:
+                continue
+            keep_head = text[: max(start - node_start, 0)]
+            keep_tail = text[max(end - node_start, 0):] if node_end > end else ""
+            if first is None:
+                first = node
+                node.text = keep_head + new + keep_tail
+            else:
+                node.text = keep_head + keep_tail
+            node.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+
+    for old, new in [
+        # 1.1
+        ("a public collection of 4,752 photographs of waste items taken at the point "
+         "of reception at a landfill in Wollongong, Australia.",
+         "a public collection of 4,752 photographs of everyday items taken at one site "
+         "in Wollongong, Australia."),
+        ("the visual variation a sorting robot would face.",
+         "the visual variation a sorting robot would face. The robot's five categories "
+         "have their own image set, gathered for the Final project and described in "
+         "Section 1.4."),
+        # 1.2
+        ("Sorting waste by material is a repetitive task that is slow, inconsistent when "
+         "done by hand, and unpleasant or unsafe for the people doing it. Mistakes "
+         "contaminate recyclable material and reduce its value. An automated sorter first",
+         "Sorting a mixed set of objects into categories is a repetitive task that is "
+         "slow and inconsistent when done by hand. A robot that takes this task over has "
+         "to decide where each object belongs, and it can only do that once it knows what "
+         "the object is. An automated sorter therefore first"),
+        ("given a single RGB image of one waste item,", "given a single RGB image of one object,"),
+        # 1.3
+        ("recognizes selected waste object classes", "recognizes selected object classes"),
+        ("a dataset of five waste classes", "a dataset of five object classes"),
+        # 1.4
+        ("A single waste item per image", "A single object per image"),
+        ("come from one landfill facility and one camera setup",
+         "come from one site and one camera setup"),
+        ("(for example food waste or fabric)", "(for example food or fabric)"),
+        # 2.3, Table 2
+        ("Sample waste items (bottle, can,", "Sample items (bottle, can,"),
+        # 3.1
+        ("a public dataset of 4,752 photographs of waste items taken at the point of "
+         "reception at a landfill",
+         "a public dataset of 4,752 photographs of everyday items taken at the point of "
+         "reception of a landfill"),
+        ("taken under real landfill conditions", "taken under real conditions"),
+        # 4.1
+        ("adapted to the waste-sorting task", "adapted to the five-class sorting task"),
+        # 4.5
+        ("in a recycling-sorting demonstration, supporting a reject option as established "
+         "applied practice in waste sorting",
+         "in a sorting demonstration, supporting a reject option as established applied "
+         "practice in robotic sorting"),
+        # 7.2, 6.5, 7.3, 8
+        ("under the dataset's landfill lighting", "under the dataset's lighting"),
+        ("taken at one landfill facility's point of reception,", "taken at one site,"),
+        ("than RealWaste's own landfill photography", "than RealWaste's own photography"),
+        ("from a single landfill facility and camera setup",
+         "from a single site and camera setup"),
+        # 9.1
+        ("a 5-class waste-image classifier", "a 5-class image classifier"),
+    ]:
+        replace_phrase(old, new)
 
     # -- 15. clickable URLs ------------------------------------------------
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
@@ -1537,6 +1633,49 @@ def restyle(in_path: Path, out_path: Path) -> None:
             "src/training/Midterm_Object_Sorting_RealWaste.ipynb, the trained model is "
             "models/waste_classifier.keras, and the metrics and figures cited here are in "
             "results/."
+        )
+
+        # Appendix G ---------------------------------------------------------
+        # The counts are not measured by this script: dataset/five-classes/README.md
+        # says how each was made. A count with exact = "no" is an estimate from a
+        # 60-photo sample, and the note under the table must keep saying so.
+        appendix_heading("Appendix G. Kinds of photo in Harvs Rover's five categories")
+        appendix_body(
+            "Section 1.4 counts the images gathered for the robot's five categories. The "
+            "table below lists the five most common kinds of photo in each category, most "
+            "common first."
+        )
+        with (ROOT / "dataset" / "five-classes" / "kinds_top5.csv").open(
+                encoding="utf-8", newline="") as handle:
+            kinds = list(csv.DictReader(handle))
+        approx = "\u2248"
+        rows = [["Category (images)", "Five most common kinds of photo, with counts"]]
+        for name in ("Boards", "Power", "Tools", "Devices", "Cables"):
+            entries = sorted((k for k in kinds if k["class"] == name),
+                             key=lambda k: int(k["rank"]))
+            listed = "; ".join(f"{k['kind']} {'' if k['exact'] == 'yes' else approx}"
+                               f"{int(k['count']):,}" for k in entries)
+            rows.append([f"{name} ({int(entries[0]['class_total']):,})",
+                         listed[0].upper() + listed[1:]])
+        kinds_table = appendix_table(rows)
+        widths = (2160, 7200)    # twips: 1.5 and 5 inches of the 6.5-inch text width
+        for grid_col, width in zip(kinds_table._tbl.find(qn("w:tblGrid")).findall(
+                qn("w:gridCol")), widths):
+            grid_col.set(qn("w:w"), str(width))
+        for row in kinds_table.rows:
+            for cell, width in zip(row.cells, widths):
+                tc_pr = cell._tc.get_or_add_tcPr()
+                for node in tc_pr.findall(qn("w:tcW")):
+                    tc_pr.remove(node)
+                tc_pr.insert(0, el("w:tcW", w=width, type="dxa"))
+        appendix_caption("Table 12. The five most common kinds of photo in each of Harvs "
+                         "Rover's five categories, in the 5,969 gathered images.")
+        appendix_body(
+            "Counts marked \u2248 are estimates: the share of each kind in 60 random photos "
+            "from its E-Tadweer folder, times the folder's size, so a share can be off by "
+            "about 12 percentage points either way. The other counts are exact, from Open "
+            "Images labels, and so are the category totals; a tool photo can carry two "
+            "labels."
         )
 
     # -- 19. every table gets the same compact look ------------------------
