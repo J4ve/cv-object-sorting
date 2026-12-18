@@ -4,8 +4,9 @@ This is shared software for the robot work planned for the Final project. It is 
 the Midterm deliverable. It holds a go-to-sign policy, which has driven HarveyRobot on the floor
 once (to a printed sign in 11 short steps, Dec 18), a go-to-item policy and a Figure-8
 line-following policy that has not seen the course track. The last two have been run on folders
-of still photos and against local stand-ins only. There is no sorting behavior yet. Without
-`--policy` it only ever commands stop.
+of still photos and against local stand-ins only. The sorting mission names the item in the
+scooper with a five-class model and drives to that class's sign; it has run only in tests, not on
+the robot. Without `--policy` it only ever commands stop.
 
 <table>
   <tr><th>File</th><th>Holds</th></tr>
@@ -19,6 +20,8 @@ of still photos and against local stand-ins only. There is no sorting behavior y
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>goto_sign.py</code></td><td>The go-to-sign policy: finds one printed station sign by its ArUco marker and approaches it in short steps, judging each step from a picture taken after the robot stopped</td></tr>
+  <tr><td><code>sort_mission.py</code></td><td>The sorting mission: the mission's item leg, then the five-class model names the item in the scooper and the container leg goes to that class's sign</td></tr>
+  <tr><td><code>item_class.py</code></td><td>Loads the five-class item model (Boards, Power, Tools, Devices, Cables) and names one picture</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
   <tr><td><code>recorder.py</code></td><td>Saves each frame a <code>live</code> or <code>watch</code> run decided from, as the camera's own JPEG, so the run can be replayed</td></tr>
   <tr><td><code>pictures.py</code></td><td>Saves about one picture a second, and one on each change of move, of a <code>live</code> or <code>watch</code> run: the frame each move was decided from, with its boxes and move</td></tr>
@@ -487,6 +490,48 @@ Floor test 5 ran its profiles with `stale_ms` at 1000: at 500, a watch on the la
 video five times in 44 s while the phone's frame rate varied between 7 and 30 a second.
 `profile.example.json`, which a new install starts from, carries both floor-tested values: `speed`
 160 and `stale_ms` 1000.
+
+## Sort an item to its class's sign (five-class model)
+
+```bash
+.venv-detector/Scripts/python src/robot/run.py watch --policy src.robot.sort_mission:policy
+.venv-detector/Scripts/python src/robot/run.py live --policy src.robot.sort_mission:policy
+```
+
+The sorting mission runs the mission's item leg (`mission.py`) unchanged. Once the scooper shows
+the item put in and the hand away, the robot holds still and names the item before the container
+leg starts:
+
+<table>
+  <tr><th>Step</th><th>What happens</th></tr>
+  <tr><td>1. Cut out</td><td>Each new upright picture's <code>item_box</code> (the scooper and the part above it) is cut out. A picture the loop hands over twice counts once.</td></tr>
+  <tr><td>2. Name</td><td>The five-class model (<code>item_class.py</code>, files in <code>models/five_class/</code>) gives a probability for Boards, Power, Tools, Devices and Cables. A class below <code>min_confidence</code> counts as no answer.</td></tr>
+  <tr><td>3. Agree</td><td><code>agree_frames</code> pictures in a row with the same class choose it. Until then the robot is sent stop.</td></tr>
+  <tr><td>4. Go</td><td>The container leg drives to the chosen class's sign (<code>markers</code>), in the go-to-sign steps, and beeps there until the item is taken out.</td></tr>
+  <tr><td>No class in time</td><td>If no class is chosen within <code>identify_s</code>, the robot stays stopped until the next <code>arm</code>, even if a later picture is sure. It never drives to a guessed sign.</td></tr>
+</table>
+
+Copy the keys to change into `sorting.json` beside the profile (git ignores it). The legs still read
+`mission.json`; its `marker_id` is replaced by the chosen class's sign.
+
+<table>
+  <tr><th>Key</th><th>Default</th><th>Why</th></tr>
+  <tr><td><code>markers</code></td><td>Boards 20, Power 21, Tools 22, Devices 23, Cables 24</td><td>The marker printed on each station sign</td></tr>
+  <tr><td><code>item_box</code></td><td>[0.10, 0.55, 0.77, 1.0]</td><td>The scooper's width, from the scooper's bottom up to a little over half the picture's height, so a tall item is in view. Not measured on the robot yet</td></tr>
+  <tr><td><code>min_confidence</code></td><td>0.6</td><td>Not tuned: a class must be clearly ahead of the other four</td></tr>
+  <tr><td><code>agree_frames</code></td><td>3</td><td>As the go-to-item policy, so one odd picture cannot choose the sign</td></tr>
+  <tr><td><code>identify_s</code></td><td>10 s</td><td>Not tuned: time to name the item before giving up</td></tr>
+</table>
+
+While naming, each command's `observed` carries `item` (the class, its probability, how many pictures
+in a row agree, and every class's probability) and draws `item_box` on the page labeled with the
+class. After the class is chosen, `observed["item_class"]` names it on every command. On a laptop
+with an AMD Ryzen 5 PRO 5650U (processor only, 6 threads), the model took a median of 49.5 ms per
+picture and at most 254 ms over 775 test pictures; the robot is stopped while it names.
+
+What it has and has not seen: the model was trained and tested on dataset photos only
+(`models/five_class/README.md`). How well it names an item in the scooper through the robot's
+camera has not been measured. Check it in `watch` first, which sends nothing to the robot.
 
 ## Safety rules
 
