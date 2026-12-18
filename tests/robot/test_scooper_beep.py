@@ -50,8 +50,8 @@ def with_patch(scene_jpeg, photo, left, top, right, bottom):
 class Scene:
     """The arrival view: the sign 0.40 of the width wide, an item filling the scooper's middle."""
 
-    def __init__(self):
-        self.empty = picture_with_sign(0.5, 0.40)
+    def __init__(self, marker_id=20):
+        self.empty = picture_with_sign(0.5, 0.40, marker_id)
         left, top, right, bottom = BOX
         middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
         self.loaded = with_patch(self.empty, PHOTOS[1], *middle)

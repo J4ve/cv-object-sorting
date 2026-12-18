@@ -99,13 +99,19 @@ class ArucoSigns:
         return found
 
 
+# What the unload phase says, for a leg that ends when its item leaves the scooper.
+UNLOAD_WORDS = {"waiting": "beeping until the item is out of the scooper",
+                "done": "the item is out of the scooper"}
+
+
 class GoToSign:
-    def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic):
+    def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic, words=UNLOAD_WORDS):
         self._detector = detector
         self._settings = settings
         self._rotate = rotate
         self._clock = clock  # run.py replaces it with the loop's clock, which stamps each frame
         self._preset = None
+        self._words = words
         self.reset()
 
     def use_clock(self, clock):
@@ -133,6 +139,7 @@ class GoToSign:
         self._settled_at = None  # pictures that arrived before this time are not judged
         self._arrived_at = None  # the loop's time of arrival; the robot then holds until the next arm
         self._scooper = None
+        self.finished = False    # true once the scooper changed after arriving: the leg is over
 
     def __call__(self, frame):
         now = self._clock()
@@ -154,43 +161,60 @@ class GoToSign:
         seen = self._scooper.look(numpy.asarray(turn_upright(frame.jpeg, self._rotate)), frame.t)
         limit = self._settings["beep_max_s"]
         if seen["item"] == "out":
-            why, beep = "arrived: the item is out of the scooper", False
+            self.finished = True
+            why, beep = "arrived: %s" % self._words["done"], False
         elif limit and now - self._arrived_at >= limit:
             why, beep = "arrived: stopped beeping after %g s" % limit, False
         else:
-            why, beep = "arrived: beeping until the item is out of the scooper", True
+            why, beep = "arrived: %s" % self._words["waiting"], True
         return Decision("S", why, observed={"scooper": seen, "beep": beep})
 
-    def _decide(self, frame):
-        settings = self._settings
-        signs = self._detector(turn_upright(frame.jpeg, self._rotate))
+    def _look(self, picture):
+        """The boxes to show, the target (one of them) or None, and why there is none."""
+        signs = self._detector(picture)
         boxes = [{"label": "sign %d" % marker, "confidence": 1.0,
                   "box": [round(v, 4) for v in (left, top, right, bottom)]}
                  for marker, left, top, right, bottom in signs]
-        wanted = [s for s in signs if s[0] == settings["marker_id"]]
-        observed = {"boxes": boxes, "target": None, "offset": None, "width": None}
+        marker_id = self._settings["marker_id"]
+        wanted = [box for box, sign in zip(boxes, signs) if sign[0] == marker_id]
         if len(wanted) != 1:
-            why = "sign %d not in view" % settings["marker_id"] if not wanted else "sign seen twice"
-            if not wanted and settings["scan"] != "none":
-                return self._start(settings["scan"], settings["turn_speed"], settings["turn_s"],
-                                   why + ": scanning", observed)
-            return Decision("S", why, observed=observed)
-        marker, left, top, right, bottom = wanted[0]
-        offset, width = (left + right) / 2 - 0.5, right - left
-        observed.update(target=boxes[signs.index(wanted[0])], offset=round(offset, 4), width=round(width, 4))
+            return boxes, None, "sign %d not in view" % marker_id if not wanted else "sign seen twice"
+        return boxes, wanted[0], None
+
+    def _closeness(self, target):
+        """How close the target looks, its name, and whether that is close enough to stop."""
+        left, _, right, _ = target["box"]
+        width = right - left
         # Rounded, so a value exactly on a line does not tip over on binary floating point.
-        if round(width, 6) >= settings["arrive_width"]:
+        return width, "width", round(width, 6) >= self._settings["arrive_width"]
+
+    def _decide(self, frame):
+        settings = self._settings
+        boxes, target, missing = self._look(turn_upright(frame.jpeg, self._rotate))
+        observed = {"boxes": boxes, "target": None, "offset": None}
+        if target is None:
+            # Only a target out of view starts a scan: two of them is not a reason to turn away.
+            if missing.endswith("not in view") and settings["scan"] != "none":
+                return self._start(settings["scan"], settings["turn_speed"], settings["turn_s"],
+                                   missing + ": scanning", observed)
+            return Decision("S", missing, observed=observed)
+        name, (left, _, right, _) = target["label"], target["box"]
+        offset = (left + right) / 2 - 0.5
+        size, measure, close = self._closeness(target)
+        observed.update(target=target, offset=round(offset, 4))
+        observed[measure] = round(size, 4)
+        if close:
             self._arrived_at = self._clock()
             self._scooper = ScooperWatch(settings["scooper_box"])
             observed["beep"] = True
-            return Decision("S", "arrived: sign %d is %.2f of the width wide" % (marker, width), observed=observed)
+            return Decision("S", "arrived: %s %s %.2f" % (name, measure, size), observed=observed)
         if round(abs(offset), 6) > settings["center"]:
             command = "L" if offset < 0 else "R"
             return self._start(command, settings["turn_speed"], settings["turn_s"],
-                               "sign %s of the middle by %.2f" % ("left" if offset < 0 else "right", abs(offset)),
+                               "%s %s of the middle by %.2f" % (name, "left" if offset < 0 else "right", abs(offset)),
                                observed)
         return self._start("F", settings["forward_speed"], settings["forward_s"],
-                           "sign centered, %.2f of the width wide" % width, observed)
+                           "%s centered, %s %.2f" % (name, measure, size), observed)
 
     def _start(self, command, speed, seconds, why, observed):
         why = "%s: %s step of %.2f s" % (why, command, seconds)
