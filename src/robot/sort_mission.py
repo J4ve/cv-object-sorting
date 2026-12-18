@@ -144,18 +144,21 @@ class SortingMission(Mission):
         self._votes = (self._votes + [best if confidence >= self._sorting["min_confidence"] else None])[
             -self._sorting["agree_frames"]:]
         agreeing = len(self._votes) if len(set(self._votes)) == 1 and self._votes[0] else 0
+        named = agreeing >= self._sorting["agree_frames"]
+        if named and self._held:
+            # Relabeled before the boxes are taken, so the picture that names the item already
+            # shows its class on the scooper box.
+            self._held = dict(self._held, label="%s in scooper" % best)
         observed = {
             "boxes": self._carried([{"label": "item: %s" % best, "confidence": round(confidence, 3),
                                      "box": list(box)}]),
             "item": {"class": best, "confidence": round(confidence, 3), "agreeing": agreeing,
                      "probabilities": {k: round(v, 3) for k, v in probabilities.items()}},
         }
-        if agreeing >= self._sorting["agree_frames"]:
+        if named:
             marker = self._sorting["markers"][best]
             self._chosen = (best, marker)
             self._legs[1]._settings = dict(self._settings, marker_id=marker)
-            if self._held:
-                self._held = dict(self._held, label="%s in scooper" % best)
             decision = Decision("S", "item named %s (%.2f): container is sign %d [naming]"
                                 % (best, confidence, marker), observed=observed)
         elif now - self._naming_since >= self._sorting["identify_s"]:

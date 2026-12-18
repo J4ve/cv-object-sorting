@@ -142,9 +142,11 @@ class Sorting(unittest.TestCase):
         self.assertEqual(len(naming), 3, [d.reason for d in after])
         box = held(naming[0])
         self.assertEqual(box["label"], "cup in scooper")
-        self.assertEqual([held(d) for d in naming], [box] * 3)
+        named = dict(box, label="Tools in scooper")
+        # The third agreeing picture names it, and its page already shows the class.
+        self.assertEqual([held(d) for d in naming], [box, box, named])
         toward = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Tools"]))
-        self.assertEqual(held(toward), dict(box, label="Tools in scooper"))
+        self.assertEqual(held(toward), named)
 
 
 def unique(jpeg, n):
