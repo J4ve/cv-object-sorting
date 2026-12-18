@@ -73,3 +73,10 @@ Preprocess inputs exactly as in the notebook (RGB, resize to 224x224, float32; r
 The MobileNetV2-based `.keras` export is in the ~10-25 MB range, well under GitHub's limits,
 so it is committed directly. If a future retrain produces a file over ~90 MB, keep it out of
 git (add a `*.keras` exclusion override) and note the external location here instead.
+
+## Five-class item model (robot sorting)
+
+`five_class/` holds a separate PyTorch model that names the item in the robot's scooper as Boards,
+Power, Tools, Devices or Cables, for the robot's sorting mission (`src/robot/sort_mission.py`),
+which has run only in tests so far. It does not change the waste classifier above. See
+[`five_class/README.md`](five_class/README.md) for how it was trained and its per-class results.

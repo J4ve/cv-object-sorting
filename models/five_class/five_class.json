@@ -1,0 +1,14 @@
+{
+ "classes": [
+  "Boards",
+  "Power",
+  "Tools",
+  "Devices",
+  "Cables"
+ ],
+ "input_size": 224,
+ "backbone": "torchvision efficientnet_b0 IMAGENET1K_V1",
+ "weight_decay": 0.01,
+ "weights_sha256": "d247614af1120e01ffefa4ddbd08894712c1f8ff0a8f767b705509b81a265bcd",
+ "torch": "2.16.0+cpu"
+}

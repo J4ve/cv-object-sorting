@@ -525,9 +525,15 @@ Copy the keys to change into `sorting.json` beside the profile (git ignores it).
 
 While naming, each command's `observed` carries `item` (the class, its probability, how many pictures
 in a row agree, and every class's probability) and draws `item_box` on the page labeled with the
-class. After the class is chosen, `observed["item_class"]` names it on every command. On a laptop
-with an AMD Ryzen 5 PRO 5650U (processor only, 6 threads), the model took a median of 49.5 ms per
-picture and at most 254 ms over 775 test pictures; the robot is stopped while it names.
+class, beside the mission's orange box for the item in the scooper. After the class is chosen,
+`observed["item_class"]` names it on every command and the orange box reads "Tools in scooper"
+(or the chosen class). The profile's `speed` must be at least the go-to-sign steps' own speeds
+(`forward_speed` is 160 by default, the example profile's `speed` 150), or the first forward step
+faults the controller.
+
+On a laptop with an AMD Ryzen 5 PRO 5650U (processor only, 6 threads), the model took a median of
+49.5 ms per picture in one check and 151 ms in another, while other programs kept the processor
+about 80% busy (`models/five_class/README.md`). The robot is stopped while it names.
 
 What it has and has not seen: the model was trained and tested on dataset photos only
 (`models/five_class/README.md`). How well it names an item in the scooper through the robot's
