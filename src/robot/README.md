@@ -532,8 +532,8 @@ class, beside the mission's orange box for the item in the scooper. After the cl
 faults the controller.
 
 On a laptop with an AMD Ryzen 5 PRO 5650U (processor only, 6 threads), the model took a median of
-49.5 ms per picture in one check and 151 ms in another, while other programs kept the processor
-about 80% busy (`models/five_class/README.md`). The robot is stopped while it names.
+62 ms per picture and at most 262 ms over 897 test photos (`models/five_class/README.md`). The
+robot is stopped while it names.
 
 What it has and has not seen: the model was trained and tested on dataset photos only
 (`models/five_class/README.md`). How well it names an item in the scooper through the robot's
