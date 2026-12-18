@@ -41,13 +41,23 @@ class Rig:
         self.now = 100.0
         self.waits = []                       # what the policy waited out before stopping a move
         self.policy = GoToSign(settings=SETTINGS, rotate=0, clock=lambda: self.now, sleep=self.waits.append)
-        self.policy.prepare({"rotate": 0, "tick_ms": 100}, folder=".")
+        self.policy.prepare({"rotate": 0, "tick_ms": 100, "speed": 160}, folder=".")
         self.policy._settings = SETTINGS
         self.seq = 0
 
     def look(self, jpeg, arrived_at=None):
         self.seq += 1
         return self.policy(Frame(self.seq, self.now if arrived_at is None else arrived_at, jpeg, 0.0))
+
+
+class Start(unittest.TestCase):
+    def test_a_step_speed_above_the_profiles_speed_cap_stops_the_start(self):
+        # Reported bug: the installed profile capped speed at 150, so the first 160 forward step
+        # faulted mid-run as an invalid decision.
+        policy = GoToSign(rotate=0)
+        policy.use_settings({"marker_id": 20})
+        with self.assertRaisesRegex(ValueError, "forward_speed 160 is above the profile's speed 150"):
+            policy.prepare({"rotate": 0, "tick_ms": 100, "speed": 150}, folder=".")
 
 
 class Steps(unittest.TestCase):

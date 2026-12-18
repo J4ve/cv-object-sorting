@@ -10,6 +10,9 @@ item is taken back out of the scooper before any sign, its box clears. Later ask
 every object the camera's model detects in the scene, not only the target. Later ask: with the
 item in the scooper, on the way to the sign, the robot steers around objects in its path.
 Later ask: while the scooper is loaded, the robot never switches to another object as its target.
+Bugs from floor test 6's camera-only check (watch-20261219-floor6-part1c) and a later report: the
+scooper boxed as a sink was taken for the item, and a profile's speed cap of 150 below the 160
+forward step faulted the first forward step mid-run.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
@@ -255,6 +258,23 @@ class Mission_(unittest.TestCase):
         decision = rig.look(ahead)
         self.assertEqual((decision.command, decision.reason),
                          ("F", "sign 20 centered, width 0.15: F step of 0.30 s [container]"))
+
+    def test_the_scooper_boxed_as_a_sink_is_not_the_item_and_the_arduino_ahead_is(self):
+        rig, scene = Rig(classes=["any"], name="arduino", confidence=0.25, arrive_bottom=0.7), Scene(marker_id=22)
+        # Both boxes as the detector gave them in camera-only checks: the scooper in floor test 6's
+        # (watch-20261219-floor6-part1c), where the robot took it for the item and "arrived" at
+        # bottom 1.00, and the Arduino 10 cm ahead in floor test 5's (watch-20261219-floor5-part1e).
+        rig.items = [Box("sink", 0.562, 0.0006, 0.7972, 0.9953, 0.9994),
+                     Box("suitcase", 0.38, 0.328, 0.61, 0.615, 0.758)]
+        first = rig.look(scene.empty, 0)
+        self.assertEqual(first.reason, "arrived: arduino bottom 0.76 [item]")
+
+    def test_a_forward_step_above_the_profiles_speed_cap_stops_the_start_not_the_run(self):
+        mission = Rig().mission
+        mission.use_settings({"marker_id": 20})  # forward steps at 160, the speed the floor tests used
+        with self.assertRaisesRegex(ValueError, "forward_speed 160 is above the profile's speed 150"):
+            mission.prepare({"rotate": 0, "speed": 150}, ".")
+        mission.prepare({"rotate": 0, "speed": 160}, ".")
 
     def test_an_arm_while_the_item_is_carried_keeps_it_and_no_other_object_becomes_the_target(self):
         rig, scene = Rig(), Scene(marker_id=22)  # sign 20 is the container, not in view
