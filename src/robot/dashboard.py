@@ -138,7 +138,8 @@ class Dashboard:
         with self._lock:
             move = self._move
         state = {"mode": self._mode, "state": self._controller.state,
-                 "fault_reason": self._controller.fault_reason, "rotate": self._rotate,
+                 "fault_reason": self._controller.fault_reason,
+                 "reply_misses": self._controller.reply_misses, "rotate": self._rotate,
                  "camera": frame is not None, "frame_seq": frame.seq if frame else None,
                  "frame_age_ms": round((now - frame.t) * 1000) if frame else None,
                  "fps": round(fps, 1), "move": None, "boxes": [], "boxes_frame": None, "render_error": None}
@@ -224,13 +225,13 @@ h1{font-size:15px;margin:0 0 8px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:12px 0}
 dt{color:#9aa0a6}dd{margin:0;font-family:monospace}
 button{font-size:18px;padding:12px 28px;background:#b91c1c;color:#fff;border:0;border-radius:6px;cursor:pointer}
-#rerr{color:#fbbf24}
+#rerr,#link{color:#fbbf24}
 #note{color:#9aa0a6;margin-top:10px;max-width:320px}
 </style></head><body>
 <div id="view"><img id="pic" alt="newest camera frame, turned upright"></div>
 <div id="side">
 <h1>HarveyRobot loop <span id="mode"></span></h1>
-<div id="state">...</div><div id="fault"></div><div id="rerr"></div>
+<div id="state">...</div><div id="fault"></div><div id="link"></div><div id="rerr"></div>
 <dl>
 <dt>Move</dt><dd id="move">none yet</dd>
 <dt>Reason</dt><dd id="reason">-</dd>
@@ -254,6 +255,7 @@ async function tick(){
     $("mode").textContent=s.mode==="watch"?"(watch: nothing is sent to the robot)":"(live)";
     $("state").textContent=s.state||"...";$("state").className=s.state||"";
     $("fault").textContent=s.fault_reason?"Fault: "+s.fault_reason:"";
+    $("link").textContent=s.reply_misses?"Robot link: "+s.reply_misses+" late or missing "+(s.reply_misses===1?"reply":"replies")+" in a row. The loop keeps sending the newest decision.":"";
     $("rerr").textContent=s.render_error?"Picture not updating ("+s.render_error+")":"";
     $("fps").textContent=s.fps;$("age").textContent=ms(s.frame_age_ms);
     if(s.frame_seq!==seq){seq=s.frame_seq;if(seq!=null)$("pic").src="/frame.jpg?n="+seq;else $("pic").removeAttribute("src");}

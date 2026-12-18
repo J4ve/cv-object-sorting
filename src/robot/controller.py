@@ -16,10 +16,6 @@ DISARMED, ARMED, FAULT = "disarmed", "armed", "fault"
 CAMERA_LOST = "camera lost"
 # The faults a camera drop raises: the stream ends, or no new picture comes for stale_s.
 # "video frozen" is left out: identical pictures keep arriving on a working stream.
-# Late replies in a row that fault. The first is ridden out: the next tick sends the newest
-# decision, never the missed command. run.check_profile keeps the tick plus this many timeouts
-# inside the firmware's stop timer.
-MAX_MISSES = 2
 DROP_FAULTS = ("no video yet", "video stale", CAMERA_LOST)
 
 
@@ -54,7 +50,12 @@ class Controller:
         self._epoch = 0  # a decision made before a stop or fault must not be sent after it
         self.state = DISARMED
         self.fault_reason = None
-        self._misses = 0  # consecutive late replies to a command
+        self._misses = 0  # consecutive late or missing replies to a command
+
+    @property
+    def reply_misses(self):
+        """Late or missing replies in a row. Shown on the dashboard; it never stops the loop."""
+        return self._misses
 
     def arm(self):
         """(True, "armed") or (False, why not). Needs a fresh picture and a stop the robot answers."""
@@ -152,15 +153,18 @@ class Controller:
             try:
                 self._drive.send(command, speed)
             except NoReply as error:
+                # Never a fault, however long the outage: the next tick decides afresh from the newest
+                # frame and sends that, never this command. The firmware stops the motors by itself
+                # 600 ms after the last command it received.
                 self._misses += 1
-                if self._misses >= MAX_MISSES:
-                    return self.fault(str(error))
                 self._log.write("reply_missed", self.state, reason=str(error), misses=self._misses,
                                 command=command, speed=speed, frame_id=frame.seq)
                 return
             except DriveError as error:
                 return self.fault(str(error))
-            self._misses = 0
+            if self._misses:
+                self._log.write("reply_back", self.state, misses=self._misses)
+                self._misses = 0
             line = self._log.write("command", self.state, command=command, speed=speed, reason=reason,
                                    observed=observed, frame_id=frame.seq, frame_t_s=round(frame.t, 4),
                                    frame_age_ms=round((began - frame.t) * 1000), policy_ms=policy_ms,
