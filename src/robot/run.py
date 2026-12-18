@@ -1,21 +1,26 @@
 """Run the robot's control loop, live or on recorded frames. See README.md beside this file.
 
-    python src/robot/run.py replay FRAMES_FOLDER [--policy module:function]
-    python src/robot/run.py live [--profile profile.json] [--policy module:function]
-    python src/robot/run.py watch [--profile profile.json] [--policy module:function]
+    python src/robot/run.py replay FRAMES_FOLDER [--policy module:function] [--profile profile.json]
+    python src/robot/run.py live [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record]
+    python src/robot/run.py watch [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record]
 
-live and watch serve a page on 127.0.0.1 (profile dashboard_port) and save about one picture a
-second of what was decided, and one on each change of move, in a folder beside the log. watch
-sends nothing to the robot.
+live and watch serve a page on 127.0.0.1 (profile dashboard_port), save about one picture a
+second of what was decided, and one on each change of move, in a folder beside the log, and record
+each frame decided from as the camera's own JPEG in another (unless --no-record). watch sends
+nothing to the robot. replay runs a recorded folder again as a SIMULATION and sends nothing.
 """
 import argparse
+import csv
 import datetime
+import http.client
 import importlib
 import json
 import os
+import re
 import sys
 import threading
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -25,6 +30,7 @@ from src.robot.dashboard import ROTATIONS, Dashboard  # noqa: E402
 from src.robot.drive import WATCHDOG_MS, DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
 from src.robot.pictures import PictureSaver  # noqa: E402
+from src.robot.recorder import RUN_JSON, FrameRecorder  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # Provisional: the site logs set the real camera-age and stop-time budgets.
@@ -36,6 +42,10 @@ def load_profile(path, need_addresses):
     profile = dict(DEFAULTS)
     if path:
         profile.update(json.loads(Path(path).read_text(encoding="utf-8-sig")))
+    return check_profile(profile, need_addresses)
+
+
+def check_profile(profile, need_addresses):
     for key, low, high in (("speed", 0, 255), ("stale_ms", 1, 1000), ("freeze_ms", 1, 5000),
                            ("tick_ms", 20, 300), ("command_timeout_ms", 20, 500), ("robot_port", 1, 65535),
                            ("dashboard_port", 0, 65535)):
@@ -62,53 +72,166 @@ def load_policy(name):
     return getattr(importlib.import_module(module), function)
 
 
+TEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
+OUTCOMES = ("pass", "fail", "aborted")
+FIRMWARE_TOKEN = re.compile(r"\bfw=([A-Za-z0-9._-]{1,40})")
+HEALTH_TIMEOUT_S = 1.5
+SIMULATION = "SIMULATION"
+PRIVATE = ("camera_url", "robot_address")  # kept out of anything a run saves: they name machines on a network
+
+
+@dataclass
+class RunInfo:
+    """What a live or watch run writes about itself: the log's session and outcome lines and run.json."""
+    policy_name: str = None
+    test_id: str = None
+    frames: Path = None        # folder for the recorded frames; None records none
+    log_name: str = None
+    ask: object = None         # () -> (outcome, note); None asks nobody
+    versions: dict = field(default_factory=dict)
+
+
+def parse_test_id(text):
+    if not TEST_ID.fullmatch(text):
+        raise argparse.ArgumentTypeError("a test id is 1 to 64 letters, digits, hyphens, underscores or dots")
+    return text
+
+
+def public_profile(profile):
+    return {key: value for key, value in profile.items() if key not in PRIVATE}
+
+
+def robot_firmware(profile):
+    """The fw= token of the robot's GET /health, or None. Only the token is kept, never the address."""
+    try:
+        connection = http.client.HTTPConnection(profile["robot_address"], profile["robot_port"],
+                                                timeout=HEALTH_TIMEOUT_S)
+        try:
+            connection.request("GET", "/health")
+            body = connection.getresponse().read(2048).decode("utf-8", "replace")
+        finally:
+            connection.close()
+    except (OSError, http.client.HTTPException):
+        return None
+    found = FIRMWARE_TOKEN.search(body)
+    return found.group(1) if found else None
+
+
+def versions_of(policy, profile, contact_robot):
+    """firmware declared by the profile (and, when the robot is contacted, what it reports), the
+    policy's model and the code the loop was installed from."""
+    firmware = {"declared": profile.get("firmware")}
+    if contact_robot:
+        firmware["reported"] = robot_firmware(profile)
+    found = {"model": policy.describe() if hasattr(policy, "describe") else None, "firmware": firmware}
+    if profile.get("code_version"):
+        found["code"] = profile["code_version"]
+    return found
+
+
+def ask_outcome(read=input, out=sys.stdout):
+    """(outcome, note) typed at the console; Enter skips each. A closed console skips both."""
+    try:
+        while True:
+            outcome = read("Outcome of this run (pass, fail or aborted; Enter skips): ").strip().lower()
+            if outcome == "" or outcome in OUTCOMES:
+                break
+            print("Type pass, fail or aborted, or press Enter.", file=out, flush=True)
+        note = read("A note about this run (Enter skips): ").strip()
+    except EOFError:
+        return None, None
+    return outcome or None, note or None
+
+
+class Tally:
+    """Counts what the outcome line reports, from the lines the log writes."""
+
+    def __init__(self):
+        self.arms = self.stops = 0
+        self.faults = {}
+        self.arrived = False
+
+    def on_event(self, line):
+        if line["event"] == "arm":
+            self.arms += 1
+        elif line["event"] == "stop" and line.get("reason") == "operator stop":
+            self.stops += 1
+        elif line["event"] == "fault":
+            self.faults[line["reason"]] = self.faults.get(line["reason"], 0) + 1
+        elif line["event"] == "command" and str(line.get("reason", "")).startswith("arrived"):
+            self.arrived = True
+
+
 def make_controller(camera, drive, policy, log, clock, profile, on_command=None):
     return Controller(camera, drive, policy, log, clock, profile["speed"],
                       profile["stale_ms"] / 1000, profile["freeze_ms"] / 1000, on_command)
 
 
-def replay(recording, policy, stream, profile):
+def replay(recording, policy, stream, profile, segments=None, session=None, lines=None):
     """Drives the controller through the recording on the recording's own clock.
 
-    No connection is opened. It arms once; a fault stays latched to the end.
+    No connection is opened. `segments` gives each frame's segment: the controller stops and arms
+    again where it changes, as the run did, so the policy forgets as it did live. Without it the
+    whole recording is one segment, armed once, and a fault stays latched to the end.
+    `session` adds fields to the session line; each line written is appended to `lines`.
     Returns the controller and the commands that would have been sent.
     """
     now = [recording[0][0]]
     clock = lambda: now[0]
     camera, drive = LatestFrame(), NoMotionDrive()
-    log = EventLog(stream, clock, "recording")
+    log = EventLog(stream, clock, "recording", lines.append if lines is not None else None)
     controller = make_controller(camera, drive, policy, log, clock, profile)
     tick = profile["tick_ms"] / 1000
-    log.write("session", controller.state, mode="replay", frames=len(recording))
-    index, armed, step = 0, False, 0
+    log.write("session", controller.state, mode="replay", frames=len(recording), **(session or {}))
+    segments = segments or [0] * len(recording)
+    index = 0
     while index < len(recording):
-        while index < len(recording) and recording[index][0] <= now[0] + 1e-9:
-            camera.put(recording[index][1], recording[index][0])
-            index += 1
-        if not armed:
-            armed, _ = controller.arm()
-        controller.step()
-        step += 1
-        now[0] = recording[0][0] + step * tick
+        end = index
+        while end < len(recording) and segments[end] == segments[index]:
+            end += 1
+        base, step, armed = recording[index][0], 0, False
+        now[0] = base
+        while index < end:
+            while index < end and recording[index][0] <= now[0] + 1e-9:
+                camera.put(recording[index][1], recording[index][0])
+                index += 1
+            if not armed:
+                armed, _ = controller.arm()
+            controller.step()
+            step += 1
+            now[0] = base + step * tick
+        if end < len(recording):
+            controller.stop("segment ended")
     if controller.state != FAULT:
         controller.stop("recording ended")
     return controller, drive.sent
 
 
-def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None):
-    """`pictures` is the folder for the decided frames; None saves none."""
+def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None):
+    """`pictures` is the folder for the decided frames; None saves none. `info` is a RunInfo."""
     drive = Esp32Drive(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000)
-    serve("live", profile, policy, stream, commands, out, drive, pictures)
+    serve("live", profile, policy, stream, commands, out, drive, pictures, info)
 
 
-def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None):
+def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None):
     """The live camera and policy with no robot: decisions are shown and logged, nothing is sent."""
-    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures)
+    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info)
 
 
-def serve(mode, profile, policy, stream, commands, out, drive, pictures=None):
+def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, info=None):
     clock = time.monotonic
-    hooks = []
+    tally = Tally()
+    hooks = [tally.on_event]
+    versions = versions_of(policy, profile, mode == "live") if info else None
+    recorder = None
+    if info and info.frames:
+        recorder = FrameRecorder(info.frames, {
+            "schema": 1, "mode": mode, "policy": info.policy_name, "log": info.log_name,
+            "test_id": info.test_id, "profile": public_profile(profile),
+            "settings": policy.current_settings() if hasattr(policy, "current_settings") else None,
+            "versions": versions, "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(
+                timespec="seconds")})
+        hooks.append(recorder.on_event)
 
     def show(line):
         for hook in hooks:
@@ -120,7 +243,9 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None):
     log = EventLog(stream, clock, "laptop_monotonic", show)
     camera = LatestFrame()
     saver = PictureSaver(pictures, profile["rotate"]) if pictures else None
-    controller = make_controller(camera, drive, policy, log, clock, profile, saver and saver.on_command)
+    handlers = [h for h in (saver and saver.on_command, recorder and recorder.on_command) if h]
+    controller = make_controller(camera, drive, policy, log, clock, profile,
+                                 (lambda frame, line: [h(frame, line) for h in handlers]) if handlers else None)
     page = Dashboard(camera, controller, clock, profile["rotate"], profile["dashboard_port"], mode)
     hooks.append(page.on_event)
 
@@ -152,13 +277,19 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None):
             # between commands, or a healthy loop could outlast the firmware's watchdog.
             wait = max(0.0, tick - (clock() - began))
 
-    log.write("session", controller.state, mode=mode, pictures=str(pictures) if pictures else None)
+    session = {"test_id": info.test_id, "versions": versions, "recording": str(info.frames) if recorder else None} \
+        if info else {}
+    log.write("session", controller.state, mode=mode, pictures=str(pictures) if pictures else None, **session)
     page.start()
     print("Page: http://127.0.0.1:%d/" % page.port, file=out, flush=True)
     if saver:
         saver.start()
         print("Pictures: about one a second and one on each change of move (at most 5 a second) while armed,"
               " at most %d, in %s" % (saver.summary()["limit"], pictures), file=out, flush=True)
+    if recorder:
+        recorder.start()
+        print("Recording: every frame decided from, as the camera sent it, for up to %d minutes, in %s"
+              % (recorder.cap_minutes, info.frames), file=out, flush=True)
     reader.start()
     worker = threading.Thread(target=loop, daemon=True)
     worker.start()
@@ -195,6 +326,141 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None):
                 ", the cap was reached" if summary["full"] else "",
                 ", failed: %s" % summary["error"] if summary["error"] else "")
             log.write("pictures", controller.state, reason=said, **summary)
+        if recorder:
+            recorder.stop()
+            summary = recorder.summary()
+            said = "recorded %d frames in %s%s%s%s" % (
+                summary["recorded"], summary["folder"],
+                ", dropped %d" % summary["dropped"] if summary["dropped"] else "",
+                ", stopped: %s" % summary["stopped_because"] if summary["stopped_because"] else "",
+                ", failed: %s" % summary["error"] if summary["error"] else "")
+            log.write("recording", controller.state, reason=said, **summary)
+        if info:
+            outcome, note = info.ask() if info.ask else (None, None)
+            log.write("outcome", controller.state, outcome=outcome, note=note, arms=tally.arms,
+                      stops=tally.stops, faults=tally.faults, arrived=tally.arrived,
+                      frames=recorder.recorded if recorder else None)
+
+
+COMPARE_COLUMNS = ("segment", "file", "recorded_n", "recorded_command", "recorded_reason",
+                   "replay_command", "replay_reason", "same", "after_first_change")
+
+
+def read_index(folder):
+    """The rows of frames.csv as dicts, [] when the folder has none."""
+    index = Path(folder) / "frames.csv"
+    if not index.exists():
+        return []
+    with open(index, newline="", encoding="utf-8") as handle:
+        return list(csv.DictReader(handle))
+
+
+def recorded_moves(path):
+    """{log line n: (command, reason)} for the command lines of a recorded run's log."""
+    moves = {}
+    with open(path, encoding="utf-8") as handle:
+        for text in handle:
+            line = json.loads(text)
+            if line.get("event") == "command":
+                moves[line["n"]] = (line["command"], line["reason"])
+    return moves
+
+
+def write_compare(path, rows, moves, lines):
+    """Writes the recorded and the replayed move of every frame, and returns {segment: first row that differs}.
+
+    A frame's replayed move is the first command made from it. A frame no command came from counts
+    as a difference, so a replay that faulted shows where. Once a segment's first difference has
+    passed, the replay is no longer on the path the run took (it drives nothing, so the camera
+    never moves as the robot's would have), and each later row of that segment says so in
+    after_first_change: judge the policy on the rows before it.
+    """
+    replayed = {}
+    for line in lines:
+        if line["event"] == "command":
+            replayed.setdefault(line["frame_id"], (line["command"], line["reason"]))
+    first = {}
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        out = csv.writer(handle)
+        out.writerow(COMPARE_COLUMNS)
+        for number, row in enumerate(rows, 1):
+            segment, n = int(row["segment"]), int(row["n"])
+            then, now = moves.get(n), replayed.get(number)
+            same = "" if then is None else ("yes" if now and now[0] == then[0] else "no")
+            after = segment in first
+            if same == "no" and not after:
+                first[segment] = row["file"]
+            out.writerow([segment, row["file"], n, *(then or ("", "")), *(now or ("", "")), same,
+                          "yes" if after else "no"])
+    return first
+
+
+def source_log(folder, saved):
+    """The recorded run's log: named in run.json, else the frames folder's name without -frames."""
+    folder = Path(folder).resolve()
+    names = [saved.get("log")] if saved and saved.get("log") else []
+    if folder.name.endswith("-frames"):
+        names.append(folder.name[:-len("-frames")] + ".jsonl")
+    for name in names:
+        if (folder.parent / name).is_file():
+            return folder.parent / name
+    return None
+
+
+def run_replay(args, out=sys.stdout):
+    """A SIMULATION: the recorded frames through the policy and settings the run used, nothing sent."""
+    folder = Path(args.frames)
+    saved = json.loads((folder / RUN_JSON).read_text(encoding="utf-8")) if (folder / RUN_JSON).exists() else None
+    if args.profile:
+        profile = load_profile(args.profile, False)
+    elif saved:
+        profile = check_profile(dict(DEFAULTS, **saved["profile"]), False)
+    else:
+        profile = load_profile(None, False)
+    name = args.policy if args.policy else (saved or {}).get("policy")
+    policy = load_policy(name)
+    # The saved settings go with the policy that made them: another policy, or a profile given on
+    # the command line, reads its own.
+    if saved and saved.get("settings") is not None and not args.profile and name == saved.get("policy") \
+            and hasattr(policy, "use_settings"):
+        policy.use_settings(saved["settings"])
+    # A policy that loads a model does it here, before any frame is waiting on it.
+    if hasattr(policy, "prepare"):
+        policy.prepare(profile, Path(args.profile).resolve().parent if args.profile else HERE)
+    recording = load_recording(args.frames, args.fps)
+    rows = read_index(folder)
+    segmented = bool(rows) and all(row.get("segment") not in (None, "") for row in rows)
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    path = Path(args.log) if args.log else HERE / "logs" / ("replay-%s-%s.jsonl" % (stamp, SIMULATION))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    session = {"label": SIMULATION, "source_run": folder.resolve().name, "test_id": args.test_id,
+               "versions": {"model": policy.describe() if hasattr(policy, "describe") else None},
+               "recorded_versions": (saved or {}).get("versions"),
+               "policy": name, "recorded_policy": (saved or {}).get("policy")}
+    lines = []
+    print("%s: replaying %d recorded frames. Nothing is sent to a robot." % (SIMULATION, len(recording)),
+          file=out, flush=True)
+    with open(path, "x", encoding="utf-8") as stream:
+        controller, sent = replay(recording, policy, stream, profile,
+                                  [int(row["segment"]) for row in rows] if segmented else None, session, lines)
+    moving = sum(command != "S" for command, _ in sent)
+    print("%s: replayed %d frames. Nothing was sent to a robot. Commands: %d moving, %d stop."
+          % (SIMULATION, len(recording), moving, len(sent) - moving), file=out)
+    print("Fault: %s" % controller.fault_reason if controller.fault_reason else "No fault.", file=out)
+    print("Log: %s" % path, file=out)
+    if segmented:
+        recorded = source_log(folder, saved)
+        if recorded is None:
+            print("No compare file: the recorded run's log is not beside the frames folder.", file=out)
+        else:
+            compare = path.with_name(path.stem + "-compare.csv")
+            first = write_compare(compare, rows, recorded_moves(recorded), lines)
+            for segment in sorted({int(row["segment"]) for row in rows}):
+                print("Segment %d: %s" % (segment, "the replay first differs at %s" % first[segment]
+                                          if segment in first else "the replay made the recorded move on every frame"),
+                      file=out)
+            print("Compare: %s" % compare, file=out)
+    return 0
 
 
 def main(argv=None):
@@ -205,35 +471,35 @@ def main(argv=None):
         sub.add_argument("--policy", help="module:function taking a Frame and returning a Decision")
         sub.add_argument("--profile", default=str(HERE / "profile.json") if mode != "replay" else None)
         sub.add_argument("--log", help="event log file (default: a new file in src/robot/logs)")
+        sub.add_argument("--test-id", type=parse_test_id, help="a name for this test, written to the log's session line")
+        if mode != "replay":
+            sub.add_argument("--record", action=argparse.BooleanOptionalAction, default=True,
+                             help="save each frame decided from, for replay (default: yes; --no-record turns it off)")
     modes.choices["replay"].add_argument("frames", help="folder of .jpg frames, optionally with frames.csv")
     modes.choices["replay"].add_argument("--fps", type=float, default=10.0, help="frame rate without frames.csv")
     args = parser.parse_args(argv)
     try:
-        profile = load_profile(args.profile, {"live": True, "watch": ("camera_url",)}.get(args.mode, False))
+        if args.mode == "replay":
+            return run_replay(args)
+        profile = load_profile(args.profile, {"live": True, "watch": ("camera_url",)}[args.mode])
         policy = load_policy(args.policy)
         # A policy that loads a model does it here, before any frame is waiting on it.
         if hasattr(policy, "prepare"):
             policy.prepare(profile, Path(args.profile).resolve().parent if args.profile else HERE)
-        recording = load_recording(args.frames, args.fps) if args.mode == "replay" else None
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         path = Path(args.log) if args.log else HERE / "logs" / ("%s-%s.jsonl" % (args.mode, stamp))
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "x", encoding="utf-8") as stream:
-            if args.mode in ("live", "watch"):
-                # The pictures folder shares the log's name, so the two sort together.
-                (live if args.mode == "live" else watch)(profile, policy, stream, sys.stdin, sys.stdout,
-                                                         path.with_name(path.stem + "-pictures"))
-                return 0
-            controller, sent = replay(recording, policy, stream, profile)
+            # The pictures and frames folders share the log's name, so the three sort together.
+            ask = ask_outcome if getattr(sys.stdin, "isatty", lambda: False)() else None
+            info = RunInfo(args.policy, args.test_id, path.with_name(path.stem + "-frames") if args.record else None,
+                           path.name, ask)
+            (live if args.mode == "live" else watch)(profile, policy, stream, sys.stdin, sys.stdout,
+                                                     path.with_name(path.stem + "-pictures"), info)
+            return 0
     except (OSError, ValueError, KeyError, ImportError, AttributeError, DriveError) as error:
         print("Error: %s" % error, file=sys.stderr)
         return 2
-    moving = sum(command != "S" for command, _ in sent)
-    print("Replayed %d frames. Nothing was sent to a robot. Commands: %d moving, %d stop."
-          % (len(recording), moving, len(sent) - moving))
-    print("Fault: %s" % controller.fault_reason if controller.fault_reason else "No fault.")
-    print("Log: %s" % path)
-    return 0
 
 
 if __name__ == "__main__":

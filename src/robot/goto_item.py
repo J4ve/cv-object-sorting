@@ -6,9 +6,11 @@ Each frame is turned by the profile's `rotate`, a detector boxes what it sees, a
 largest box of a wanted class becomes the target. The rule then picks one command.
 Boxes are fractions (0 to 1) of the turned picture, left and top first.
 """
+import hashlib
 import io
 import json
 import time
+from importlib import metadata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -57,13 +59,16 @@ class Box:
 
 def load_settings(folder):
     """Defaults plus the file `goto_item.json` in `folder`, when there is one."""
-    settings = dict(DEFAULT_SETTINGS)
     path = Path(folder) / SETTINGS_NAME
-    if path.exists():
-        given = json.loads(path.read_text(encoding="utf-8-sig"))
-        if not isinstance(given, dict) or set(given) - set(settings):
-            raise ValueError("%s may only set %s" % (SETTINGS_NAME, ", ".join(settings)))
-        settings.update(given)
+    return check_settings(json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {})
+
+
+def check_settings(given):
+    """The defaults with `given` laid over them, or ValueError."""
+    settings = dict(DEFAULT_SETTINGS)
+    if not isinstance(given, dict) or set(given) - set(settings):
+        raise ValueError("%s may only set %s" % (SETTINGS_NAME, ", ".join(settings)))
+    settings.update(given)
     classes = settings["classes"]
     if not isinstance(classes, list) or not classes or not all(isinstance(c, str) and c for c in classes):
         raise ValueError("%s classes must be a list of class names" % SETTINGS_NAME)
@@ -117,13 +122,34 @@ class GoToItem:
         self._settings = settings
         self._rotate = rotate
         self._clock = clock
+        self._preset = None
         self.reset()
+
+    def use_settings(self, settings):
+        """Settings a recorded run saved: prepare() takes them instead of reading goto_item.json."""
+        self._preset = check_settings(settings)
+
+    def current_settings(self):
+        return dict(self._settings) if self._settings else None
+
+    def describe(self):
+        """The model behind the decisions, for the run's log: which weights and the libraries running them."""
+        weights = Path(WEIGHTS)
+        found = {"weights": weights.name, "sha256": None}
+        if weights.exists():
+            found["sha256"] = hashlib.sha256(weights.read_bytes()).hexdigest()[:12]
+        for package in ("ultralytics", "torch"):
+            try:
+                found[package] = metadata.version(package)
+            except metadata.PackageNotFoundError:
+                found[package] = None
+        return found
 
     def prepare(self, profile, folder):
         """Reads the settings next to the profile and loads the detector before the first frame,
         so loading time can never make the first frame stale."""
         self._rotate = profile["rotate"]
-        self._settings = load_settings(folder)
+        self._settings = self._preset or load_settings(folder)
         if self._detector is None:
             self._detector = YoloDetector(str(WEIGHTS))
 
