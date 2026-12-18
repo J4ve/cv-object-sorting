@@ -61,3 +61,19 @@ leave this computer. It keeps its clone in `runs-repo` in the loop's folder and 
 
 To copy by hand, run `.venv-detector\Scripts\python.exe tools\robot-loop\copy_runs.py` from the
 loop's folder.
+
+## Floor tests
+
+Three tools for testing HarveyRobot on the floor, run from the repository with the loop's
+`.venv-detector` Python. Each moves the motors only when started, so say so to whoever is beside
+the robot first, and keep the motor battery switch within reach.
+
+<table>
+  <tr><th>Tool</th><th>What it does</th></tr>
+  <tr><td><code>floor_pulses.py</code></td><td>Sends a few short timed pulses (<code>--plan F:100:0.30,L:105:0.1</code>: command, speed up to 160, seconds up to 0.5) with a pause between them, and saves a camera picture before and after each. It needs a running watch on 127.0.0.1 for the camera, checks before every pulse that the robot answers <code>/health</code> within 180 ms and the watch is armed with a picture under 300 ms old, and stops at once when the watch page's Stop is pressed. Every pulse ends with a stop, retried up to three times.</td></tr>
+  <tr><td><code>pulse_shift.py</code></td><td>Reads a <code>floor_pulses.py</code> log and its pictures, and prints how far each pulse slid the scene in the picture (needs OpenCV). Only points above the bottom third count: the scooper at the bottom moves with the camera.</td></tr>
+  <tr><td><code>timed_live.py</code></td><td>Runs <code>run.py live</code> with the arguments after <code>--</code>, arms once when the first picture is in, and types <code>stop</code> and <code>quit</code> after <code>--max-s</code> (at most 120 s). It never arms again after a Stop or a fault. With <code>--beep-on-arrival</code> it asks the robot to beep once when the policy first reports arrival.</td></tr>
+</table>
+
+The logs go to `src/robot/logs` beside the run logs, so `copy_runs.py` copies them; the pictures go
+to a `-frames` folder, which it never copies.

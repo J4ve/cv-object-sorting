@@ -17,6 +17,7 @@ stop.
   <tr><td><code>phones.py</code></td><td>The page's Swap a phone actions: find, check and save the robot's and the camera phone's addresses</td></tr>
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
+  <tr><td><code>goto_sign.py</code></td><td>The go-to-sign policy: finds one printed station sign by its ArUco marker and approaches it in short steps, judging each step from a picture taken after the robot stopped</td></tr>
   <tr><td><code>overlay.py</code></td><td>Draws each replayed command on the frame it came from</td></tr>
   <tr><td><code>recorder.py</code></td><td>Saves each frame a <code>live</code> or <code>watch</code> run decided from, as the camera's own JPEG, so the run can be replayed</td></tr>
   <tr><td><code>pictures.py</code></td><td>Saves about one picture a second, and one on each change of move, of a <code>live</code> or <code>watch</code> run: the frame each move was decided from, with its boxes and move</td></tr>
@@ -268,14 +269,60 @@ whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms`
 frame, the detector and the rule). The budget is 100 ms a frame: the firmware's 600 ms
 watchdog minus the 100 ms tick and one 200 ms command allowance. A decision or reply slower than that lets the robot's own stop timer run out first, which only stops the motors until the next command lands. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
 over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),
-the detector alone a median of 37 ms and at slowest 67 ms. Not yet measured on the laptop that
-will drive.
+the detector alone a median of 37 ms and at slowest 67 ms. On the laptop that drives HarveyRobot
+(AMD Ryzen 5 PRO 5650U, CPU only), replaying 5 frames while another camera watch shared the
+processor, it took 563 to 1257 ms a frame, past the 500 ms stale limit; the go-to-sign policy
+below steps instead.
 
 What it has and has not seen: tests replay five real phone-camera frames of paper and cardboard
 (`tests/robot/frames/items/`) with no robot. None holds a cup, bottle or ball, so no test checks
 where a target sits. It has not driven the robot. In an earlier detector comparison YOLO26n found
 no box in a motion-blurred frame and gave two wrong names (suitcase, sink). It also missed a spray
 can in a dark frame where a hand held it. A drink can is untested.
+
+## Go to a sign (ArUco, short steps)
+
+```bash
+python src/robot/run.py live --policy src.robot.goto_sign:policy
+```
+
+A station sign carries an ArUco marker (4x4, dictionary `DICT_4X4_50`, ids 20 to 24). Each frame is
+turned by the profile's `rotate` and searched for the marker named by `marker_id`. It needs OpenCV
+with its ArUco module and NumPy, which the go-to-item environment already holds.
+
+The policy moves in steps: one short move, a stop, then a look at a picture taken after the robot
+came to rest. A move is resent every tick until its time is up, so the firmware's 600 ms watchdog
+never ends it early. After the stop, the policy sends stop and judges no picture that arrived within
+`settle_s`. A turn held until the sign looks centered would overshoot on HarveyRobot: one 0.25 s
+pivot at 105 turned the view by about half its width, and the picture arrives late.
+
+<table>
+  <tr><th>What it sees (after the settle)</th><th>Command</th></tr>
+  <tr><td>Sign not in view, or the sign seen twice</td><td>Stop (with <code>scan</code> set to <code>L</code> or <code>R</code>, one turn step that way instead of a stop when the sign is not in view)</td></tr>
+  <tr><td>Sign at least <code>arrive_width</code> of the picture's width wide</td><td>Stop with the reason <code>arrived</code>, and hold until the next <code>arm</code></td></tr>
+  <tr><td>Sign center more than <code>center</code> of the width from the middle</td><td>One turn step: <code>L</code> if it is left of the middle, else <code>R</code>, at <code>turn_speed</code> for <code>turn_s</code></td></tr>
+  <tr><td>Otherwise</td><td>One forward step at <code>forward_speed</code> for <code>forward_s</code></td></tr>
+</table>
+
+Copy the keys to change into `goto_sign.json` beside the profile (git ignores it). The defaults come
+from floor test 1c, measured from the Boards sign about 1.5 m ahead (log
+`pulses-20261218-223129-floor-1c`, firmware with the 0.15 s full-power start):
+
+<table>
+  <tr><th>Key</th><th>Default</th><th>Why</th></tr>
+  <tr><td><code>marker_id</code></td><td>20</td><td>The Boards sign</td></tr>
+  <tr><td><code>turn_speed</code>, <code>turn_s</code></td><td>105, 0.1 s</td><td>Moved the sign 0.19 to 0.20 of the width each way; 0.15 s moved it 0.42 to 0.44</td></tr>
+  <tr><td><code>forward_speed</code>, <code>forward_s</code></td><td>160, 0.3 s</td><td>Made the sign 8% wider; at 130 only 4%</td></tr>
+  <tr><td><code>settle_s</code></td><td>0.5 s</td><td>Not measured: long enough for the camera's picture to show the robot at rest</td></tr>
+  <tr><td><code>center</code></td><td>0.10</td><td>Half a turn step, so a sign just past it lands inside after one step</td></tr>
+  <tr><td><code>arrive_width</code></td><td>0.36</td><td>Not measured on the floor: an estimate of about 40 cm from a printed sign</td></tr>
+  <tr><td><code>scan</code></td><td><code>none</code></td><td>Waits rather than turning blind</td></tr>
+</table>
+
+A step's size is not proportional to its time: the firmware's 0.15 s full-power start does most of a
+short move. Each command's `observed` carries every marker seen as a box, the target, its `offset`
+(its center's distance from the middle, as a fraction of the width, negative to the left) and its
+`width` (as a fraction of the width).
 
 ## Safety rules
 
