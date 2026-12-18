@@ -63,7 +63,8 @@ class Mission_(unittest.TestCase):
         rig.hold(at_item.empty, 1.0)                   # learns the empty scooper
         loaded = rig.hold(at_item.loaded, 1.5)         # the item goes in and the hand is away
         self.assertTrue(any(d.reason == "arrived: an item is in the scooper [item]" for d in loaded))
-        self.assertEqual(loaded[-1].reason, "sign 20 not in view [container]")
+        self.assertTrue(loaded[-1].reason.startswith("sign 20 not in view"), loaded[-1].reason)
+        self.assertTrue(loaded[-1].reason.endswith("[container]"), loaded[-1].reason)
         self.assertFalse(loaded[-1].observed.get("beep"))
         toward = rig.look(picture_with_sign(0.52, 0.15))
         self.assertEqual((toward.command, toward.reason.endswith("[container]")), ("F", True))

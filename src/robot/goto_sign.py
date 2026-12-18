@@ -39,6 +39,11 @@ DEFAULT_SETTINGS = {
     "center": 0.10,         # sign center farther than this from the middle (of the width) turns
     "arrive_width": 0.36,   # sign at least this wide (of the picture's width): arrived
     "scan": "none",         # with the sign out of view: "none" waits, "L" or "R" turns a step that way
+    # Floor test 3a (live-20261218-234738-648690): the one picture judged after a stop was blurred by
+    # the robot still rocking, missed a sign that the pictures before and after it held, and the
+    # scan turned away from it for a full circle. A sign is out of view only once this many new
+    # pictures in a row miss it.
+    "miss_pictures": 3,
     "beep_max_s": 60,       # after arriving, beep at most this long; 0 beeps until the item is out
     "scooper_box": [0.10, 0.845, 0.77, 0.995],  # where the scooper sits: left, top, right, bottom
 }
@@ -49,7 +54,8 @@ def check_settings(given):
     if not isinstance(given, dict) or set(given) - set(settings):
         raise ValueError("%s may only set %s" % (SETTINGS_NAME, ", ".join(settings)))
     settings.update(given)
-    for key, low, high in (("marker_id", 0, 49), ("turn_speed", 1, 255), ("forward_speed", 1, 255)):
+    for key, low, high in (("marker_id", 0, 49), ("turn_speed", 1, 255), ("forward_speed", 1, 255),
+                           ("miss_pictures", 1, 10)):
         if type(settings[key]) is not int or not low <= settings[key] <= high:
             raise ValueError("%s %s must be a whole number from %d to %d" % (SETTINGS_NAME, key, low, high))
     # Each step stays under the firmware's 600 ms watchdog only because the loop resends it every
@@ -139,6 +145,8 @@ class GoToSign:
         self._settled_at = None  # pictures that arrived before this time are not judged
         self._arrived_at = None  # the loop's time of arrival; the robot then holds until the next arm
         self._scooper = None
+        self._misses = 0         # new pictures in a row, since the last move, that missed the target
+        self._missed_seq = None  # the last of them: the loop can hand the same picture to two ticks
         self.finished = False    # true once the scooper changed after arriving: the leg is over
 
     def __call__(self, frame):
@@ -193,6 +201,12 @@ class GoToSign:
         boxes, target, missing = self._look(turn_upright(frame.jpeg, self._rotate))
         observed = {"boxes": boxes, "target": None, "offset": None}
         if target is None:
+            if missing.endswith("not in view"):
+                if frame.seq != self._missed_seq:
+                    self._misses, self._missed_seq = self._misses + 1, frame.seq
+                if self._misses < settings["miss_pictures"]:
+                    return Decision("S", "%s (%d of %d pictures): looking again"
+                                    % (missing, self._misses, settings["miss_pictures"]), observed=observed)
             # Only a target out of view starts a scan: two of them is not a reason to turn away.
             if missing.endswith("not in view") and settings["scan"] != "none":
                 return self._start(settings["scan"], settings["turn_speed"], settings["turn_s"],
@@ -218,6 +232,7 @@ class GoToSign:
 
     def _start(self, command, speed, seconds, why, observed):
         why = "%s: %s step of %.2f s" % (why, command, seconds)
+        self._misses = 0
         # Timed from after the detection, just before the command goes out: timed from the start
         # of the call, a slow detection ate into the step, and one step ended at the next tick.
         self._step = (command, speed, self._clock() + seconds, why, observed)

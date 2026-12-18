@@ -93,6 +93,9 @@ class Steps(unittest.TestCase):
         rig = Rig()
         rig.policy._settings = dict(SETTINGS, scan="L")
         no_sign = picture_with_sign(0.5, 0.15, marker_id=22)
+        for _ in range(2):                    # three new pictures must miss it, not one
+            self.assertEqual(rig.look(no_sign).command, "S")
+            rig.now += 0.1
         first = rig.look(no_sign)
         self.assertEqual((first.command, first.speed), ("L", 105))
         self.assertTrue(first.reason.startswith("sign 20 not in view: scanning"), first.reason)
@@ -100,6 +103,23 @@ class Steps(unittest.TestCase):
         self.assertEqual(rig.look(no_sign).command, "S")
         rig.now += 0.6
         self.assertEqual(rig.look(picture_with_sign(0.52, 0.15)).command, "F")
+
+    def test_a_sign_missed_in_one_blurred_picture_is_still_approached_and_not_scanned_away_from(self):
+        # Floor test 3a: the one picture judged after a stop was blurred by the robot still
+        # rocking, so the scan turned away from a sign the next pictures held.
+        rig = Rig()
+        rig.policy._settings = dict(SETTINGS, scan="L")
+        sharp = picture_with_sign(0.52, 0.11)
+        canvas = cv2.imdecode(numpy.frombuffer(sharp, numpy.uint8), cv2.IMREAD_COLOR)
+        blurred = cv2.imencode(".jpg", cv2.GaussianBlur(canvas, (0, 0), 6))[1].tobytes()
+        missed = rig.look(blurred)
+        self.assertEqual(missed.command, "S")
+        self.assertEqual(missed.reason, "sign 20 not in view (1 of 3 pictures): looking again")
+        rig.now += 0.1
+        again = rig.policy(Frame(rig.seq, rig.now - 0.1, blurred, 0.0))  # the same picture, next tick
+        self.assertEqual(again.reason, "sign 20 not in view (1 of 3 pictures): looking again")
+        rig.now += 0.1
+        self.assertEqual(rig.look(sharp).command, "F")
 
     def test_another_sign_alone_does_not_move_the_robot(self):
         decision = Rig().look(picture_with_sign(0.25, 0.15, marker_id=22))
