@@ -15,9 +15,16 @@ scooper boxed as a sink was taken for the item, and a profile's speed cap of 150
 forward step faulted the first forward step mid-run. Later ask: when an object hides the sign or
 stands in front of it, the robot goes around that object (turn away, 2 steps, turn back) and looks
 again, instead of circling or driving into it.
+Later ask (Dec 19): a run that starts with the item already in the scooper skips the search for an
+item and goes to the sign, where objects in the path count as obstacles. Test 1's two floor runs
+started that way, and the search took a storage bin, then a bottle, for the item. In both, the
+camera's first picture was nearly black (mean gray 15 and 16), and its scooper read as empty.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
+import io
 import unittest
+
+from PIL import Image, ImageEnhance
 
 from test_goto_sign import picture_with_sign
 from standins import PHOTOS
@@ -52,6 +59,15 @@ class Rig:
 
 def cup(center_x, bottom, height=0.2, width=0.15):
     return Box("cup", 0.8, center_x - width / 2, bottom - height, center_x + width / 2, bottom)
+
+
+def darkened(jpeg, factor):
+    """The picture at `factor` of its brightness, as a camera still waking up sends it."""
+    with Image.open(io.BytesIO(jpeg)) as picture:
+        dark = ImageEnhance.Brightness(picture.convert("RGB")).enhance(factor)
+    out = io.BytesIO()
+    dark.save(out, "JPEG", quality=90)
+    return out.getvalue()
 
 
 def held(decision):
@@ -332,6 +348,61 @@ class Mission_(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "forward_speed 160 is above the profile's speed 150"):
             mission.prepare({"rotate": 0, "speed": 150}, ".")
         mission.prepare({"rotate": 0, "speed": 160}, ".")
+
+    def test_a_start_with_the_item_already_in_the_scooper_goes_to_the_sign_and_steers_around_objects(self):
+        rig = Rig(classes=["any"], name="arduino", confidence=0.25, arrive_bottom=0.7, avoid=True)
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        # Sign 20 a little left of the middle, a metal part's photo in the scooper.
+        start = with_patch(picture_with_sign(0.43, 0.15), PHOTOS[2], *middle)
+        # The detector's box for the bottle in test 1's setup, from a camera-only watch just before its
+        # runs (watch-20261219-test2-items): any class counts, so the item search would have taken it.
+        rig.items = [Box("bottle", 0.855, 0.0797, 0.1899, 0.3511, 0.6655)]
+        first = rig.look(start, 0)
+        self.assertEqual((first.command, first.reason), (
+            "R", "bottle in the way at 0.22 of the width: turning right: R step of 0.10 s; "
+                 "the scooper held an item at the start [container]"))
+        self.assertIn({"label": "bottle in the way", "confidence": 0.855, "box": [0.0797, 0.1899, 0.3511, 0.6655],
+                       "kind": "obstacle"}, first.observed["boxes"])
+        self.assertEqual(held(first), {"label": "arduino in scooper", "confidence": 1.0, "kind": "held",
+                                       "box": list(BOX)})
+        later = rig.hold(start, 2.0)
+        self.assertEqual([d.reason for d in later if not d.reason.endswith("[container]")], [])
+        self.assertEqual([held(d) for d in later], [held(first)] * len(later))
+
+    def test_a_dark_first_picture_neither_starts_the_search_nor_decides_the_scooper(self):
+        rig = Rig(classes=["any"], name="arduino", confidence=0.25, arrive_bottom=0.7, avoid=True)
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        start = with_patch(picture_with_sign(0.43, 0.15), PHOTOS[2], *middle)
+        # Test 1's first pictures had a mean gray of 15 and 16 against about 130 for the next ones, and
+        # in its second run the detector boxed an object at 0.26 even so (live-20261219-054401-288136;
+        # the log keeps only the page's name for it).
+        rig.items = [Box("object", 0.259, 0.1052, 0.1518, 0.3405, 0.5407)]
+        first = rig.look(darkened(start, 0.12), 0)
+        self.assertEqual((first.command, first.reason, held(first)),
+                         ("S", "picture too dark to see the scooper: waiting [item]", None))
+        rig.items = [Box("bottle", 0.855, 0.0797, 0.1899, 0.3511, 0.6655)]
+        second = rig.look(start)
+        self.assertTrue(second.reason.endswith("the scooper held an item at the start [container]"), second.reason)
+        self.assertEqual(held(second)["label"], "arduino in scooper")
+
+    def test_after_a_start_with_the_item_in_the_scooper_taking_it_out_on_the_way_clears_its_box(self):
+        rig = Rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        far = picture_with_sign(0.52, 0.15)            # sign 20, the container, far ahead
+        carried = with_patch(far, PHOTOS[2], *middle)  # the same view with a metal part in the scooper
+        on_the_way = rig.hold(carried, 2.0)
+        self.assertTrue(all(held(d) for d in on_the_way))
+        self.assertIn("F", [d.command for d in on_the_way])
+        emptied = rig.hold(far, 1.5)
+        cleared = next((i for i, d in enumerate(emptied) if held(d) is None), None)
+        self.assertIsNotNone(cleared, "the box stayed through 1.5 s of an empty scooper")
+        self.assertGreaterEqual(cleared, 9, "cleared after %.1f s of an empty scooper" % ((cleared + 1) * 0.1))
+        self.assertEqual(emptied[cleared].reason, "the scooper is empty again: looking for the item [item]")
+        self.assertEqual([held(d) for d in emptied[cleared:]], [None] * len(emptied[cleared:]))
+        self.assertTrue(emptied[-1].reason.endswith("[item]"), emptied[-1].reason)
 
     def test_an_arm_while_the_item_is_carried_keeps_it_and_no_other_object_becomes_the_target(self):
         rig, scene = Rig(), Scene(marker_id=22)  # sign 20 is the container, not in view
