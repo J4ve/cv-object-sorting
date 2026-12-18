@@ -5,12 +5,15 @@ Boards, Power, Tools, Devices and Cables. The images are not committed. They sit
 gitignored `data/five-classes/` folder on the machine that downloaded them. Each row of
 [`manifest.csv`](manifest.csv) names one file under that folder, its source page, author,
 license and credit line. Paths in the manifest are relative to `data/five-classes/`.
+A second manifest, [`manifest-open-images-tools.csv`](manifest-open-images-tools.csv), lists 794
+more Tools photos from Open Images in the same columns and with the same relative paths.
 
 ## Counts
 
-Counts cover every row of the manifest (time of collection: 18 Dec 2026). The manifest has
+Counts cover every row of both manifests (time of collection: 18 Dec 2026). `manifest.csv` has
 286 Wikimedia Commons and Open Images rows and 5,057 E-Tadweer Image Dataset v1 rows. Each
-E-Tadweer folder is mapped to one of the five classes as described below.
+E-Tadweer folder is mapped to one of the five classes as described below. The Open Images tool
+manifest has 794 rows, all Tools.
 
 <table>
   <thead>
@@ -19,21 +22,23 @@ E-Tadweer folder is mapped to one of the five classes as described below.
   <tbody>
     <tr><td>Boards</td><td>1,226 (PCB 1,201 from E-Tadweer; 25 from Commons)</td><td>E-Tadweer, Wikimedia Commons</td><td>CC BY 4.0, CC0, CC BY, CC BY-SA, public domain</td></tr>
     <tr><td>Power</td><td>1,482 (Battery 1,452 from E-Tadweer; 30 from Commons)</td><td>E-Tadweer, Wikimedia Commons</td><td>CC BY 4.0, CC BY, CC BY-SA, CC0</td></tr>
-    <tr><td>Tools</td><td>33</td><td>Wikimedia Commons, Open Images</td><td>CC BY, CC BY-SA, CC0, public domain</td></tr>
+    <tr><td>Tools</td><td>827 (33 in <code>manifest.csv</code>; 794 in the Open Images tool manifest)</td><td>Wikimedia Commons, Open Images</td><td>CC BY, CC BY-SA, CC0, public domain, CC BY 2.0</td></tr>
     <tr><td>Devices</td><td>2,359 (Mobile 1,123 and Mouse 1,098 from E-Tadweer; 138 from Commons and Open Images)</td><td>E-Tadweer, Wikimedia Commons, Open Images</td><td>CC BY 4.0, CC BY, CC BY-SA, CC0, public domain</td></tr>
     <tr><td>Cables</td><td>243 (Cable 183 from E-Tadweer; 60 from Commons)</td><td>E-Tadweer, Wikimedia Commons</td><td>CC BY 4.0, CC BY, CC BY-SA, CC0, public domain</td></tr>
   </tbody>
 </table>
 
-Total in manifest: 5,343 files (286 from Commons and Open Images, 5,057 from E-Tadweer).
+Total in both manifests: 6,137 files (5,343 in `manifest.csv`: 286 from Commons and Open Images,
+5,057 from E-Tadweer; 794 in the Open Images tool manifest).
 
 ## Course minimums
 
 The Midterm asks for 3 to 5 classes and at least 100 images per class (the minimum the group's
-report uses). The Final asks for 150+ per class. Against these counts from the manifest:
+report uses). The Final asks for 150+ per class. Against these counts from both manifests:
 
 <ul>
-  <li>Tools (33) is short of 100 and of 150. It has no E-Tadweer images.</li>
+  <li>Tools (827) passes 100 and 150, but 794 of its files come from one source, Open Images, and
+  it has no E-Tadweer images. In `manifest.csv` alone it has 33, short of both.</li>
   <li>Boards (1,226), Power (1,482), Devices (2,359) and Cables (243) pass 100 and 150.</li>
 </ul>
 
@@ -82,8 +87,14 @@ built from this file.
 - Each file keeps its own author and license from its source page, not a summary. E-Tadweer files use
   the dataset-level license and credit.
 - Wikimedia Commons files are matched to a search term. Labels come from that term and have not been checked by hand.
-- Open Images rows use only validation-split images with a verified positive label for the class.
+- Open Images rows in `manifest.csv` use only validation-split images with a verified positive label
+  for the class.
+- The Open Images tool manifest takes train, validation and test images of Open Images V5 (765, 9
+  and 20 rows) that carry a human-verified positive label for Screwdriver, Drill, Wrench, Scissors,
+  Hammer or Chisel, and only those licensed CC BY 2.0. The broad Tool label was not used. Some
+  photos show the tool small in a wider scene; they were not reviewed one by one.
 
 ## Credit
 
-Credit lines are in `manifest.csv`, column `credit`, one per file. Use them when you cite the data.
+Credit lines are in `manifest.csv` and `manifest-open-images-tools.csv`, column `credit`, one per
+file. Use them when you cite the data.
