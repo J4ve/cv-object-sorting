@@ -12,7 +12,9 @@ item in the scooper, on the way to the sign, the robot steers around objects in 
 Later ask: while the scooper is loaded, the robot never switches to another object as its target.
 Bugs from floor test 6's camera-only check (watch-20261219-floor6-part1c) and a later report: the
 scooper boxed as a sink was taken for the item, and a profile's speed cap of 150 below the 160
-forward step faulted the first forward step mid-run.
+forward step faulted the first forward step mid-run. Later ask: when an object hides the sign or
+stands in front of it, the robot goes around that object (turn away, 2 steps, turn back) and looks
+again, instead of circling or driving into it.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
@@ -246,6 +248,46 @@ class Mission_(unittest.TestCase):
         decision = rig.look(ahead)
         self.assertEqual((decision.command, decision.reason),
                          ("F", "sign 20 centered, width 0.15: F step of 0.30 s [container]"))
+
+    def test_a_sign_that_vanishes_behind_a_bottle_sends_the_robot_around_the_bottle(self):
+        rig = self.loaded_rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        seen = with_patch(picture_with_sign(0.5, 0.10), PHOTOS[1], *middle)        # sign 20 at y 0.33 to 0.40
+        hidden = with_patch(picture_with_sign(0.5, 0.10, 22), PHOTOS[1], *middle)  # sign 20 not in view
+        rig.items = []  # the item is in the scooper; nothing else ahead yet
+        first = rig.look(seen)
+        self.assertEqual(first.reason, "sign 20 centered, width 0.10: F step of 0.30 s [container]")
+        # A bottle as wide as the one in floor test 6's camera-only check, far ahead (above the floor
+        # line), standing where the sign was.
+        rig.items = [Box("bottle", 0.86, 0.44, 0.19, 0.55, 0.47)]
+        reasons = []
+        for decision in rig.hold(hidden, 8.0):
+            if not decision.reason.startswith("settling"):
+                if not reasons or reasons[-1] != (decision.command, decision.reason):
+                    reasons.append((decision.command, decision.reason))
+        self.assertEqual(reasons[:8], [
+            ("F", "sign 20 centered, width 0.10: F step of 0.30 s [container]"),
+            ("S", "sign 20 not in view (1 of 3 pictures): looking again [container]"),
+            ("S", "sign 20 not in view (2 of 3 pictures): looking again [container]"),
+            ("R", "sign 20 hidden behind bottle: going around it (1 of 3), turning right: R step of 0.10 s [container]"),
+            ("F", "path clear: going past the obstacle (1 of 2): F step of 0.30 s [container]"),
+            ("F", "path clear: going past the obstacle (2 of 2): F step of 0.30 s [container]"),
+            ("S", "past the obstacle: looking for sign 20 [container]"),
+            ("S", "sign 20 not in view (1 of 3 pictures): looking again [container]")])
+        # Still in the middle after turning back: the sign is still behind it, so around again.
+        self.assertIn(("R", "sign 20 hidden behind bottle: going around it (2 of 3), turning right: "
+                            "R step of 0.10 s [container]"), reasons)
+
+    def test_a_bottle_standing_in_front_of_the_sign_is_in_the_way(self):
+        rig = self.loaded_rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        ahead = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)  # sign 20 at y 0.33 to 0.44
+        rig.items = [Box("bottle", 0.86, 0.445, 0.34, 0.555, 0.62)]  # overlaps the sign, nearer than it
+        decision = rig.look(ahead)
+        self.assertEqual(decision.reason,
+                         "bottle in the way at 0.50 of the width: turning left: L step of 0.10 s [container]")
 
     def test_the_scooper_boxed_as_a_sink_is_not_in_the_way(self):
         rig = self.loaded_rig()

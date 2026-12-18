@@ -56,6 +56,23 @@ FLOOR_LINE = 0.5
 PATH = (0.3, 0.7)
 AVOID_TURNS = 6
 PASS_STEPS = 2
+# A sign can hide behind an object standing in front of it (floor test 6's camera-only check: a
+# bottle in front of the Boards sign hid its marker, and the scan would have circled). When the sign
+# vanishes behind an object it was just seen past, the robot goes around that object, and again if
+# the object is back in the middle while it turns back, at most HIDE_ROUNDS times. One turn step
+# moves the view about STEP_SHIFT of the width (floor test 1c: 0.19 to 0.20), so a sign seen before
+# a step is looked for that much to either side.
+HIDE_ROUNDS = 3
+STEP_SHIFT = 0.2
+
+
+def in_front_of(box, sign):
+    """Whether a box (left, top, right, bottom) stands on the floor nearer than a sign it overlaps
+    sideways: its bottom edge is lower than the sign's by more than half the sign's height. The sign's
+    own paper, or something hung on the wall beside it, ends higher."""
+    x0, _, x1, y1 = box
+    left, top, right, bottom = sign
+    return x0 < right and x1 > left and y1 > bottom + 0.5 * (bottom - top)
 
 
 def check_settings(given):
@@ -195,6 +212,9 @@ class GoToSign:
         self.scooper_change = None  # where the scooper changed when the leg ended
         self._avoid = None       # while going around an obstacle: the turn side and the steps so far
         self._scan_toward = None  # after going around: the side the sign was left on
+        self._last_sign = None   # the sign's box in the newest picture that showed it, until a scan step
+        self._hider = None       # the label of the object the sign hid behind, while going around it
+        self._hidden_rounds = 0  # go-arounds for a hidden sign since it was last seen
 
     def __call__(self, frame):
         now = self._clock()
@@ -264,7 +284,8 @@ class GoToSign:
             if (y1 <= FLOOR_LINE or x1 <= PATH[0] or x0 >= PATH[1]
                     or of_the_robot(box["box"], self._settings["scooper_box"])
                     or (target and x0 < target["box"][2] and x1 > target["box"][0]
-                        and y0 < target["box"][3] and y1 > target["box"][1])):
+                        and y0 < target["box"][3] and y1 > target["box"][1]
+                        and not in_front_of(box["box"], target["box"]))):
                 continue
             blocking.append(box)
         if not blocking:
@@ -272,6 +293,31 @@ class GoToSign:
         nearest = max(blocking, key=lambda box: box["box"][3])
         observed["boxes"] = observed["boxes"] + [dict(nearest, label="%s in the way" % nearest["label"],
                                                       kind="obstacle")]
+        return nearest
+
+    def _hiding(self, picture, observed):
+        """The object the sign is hidden behind, marked on the page, or None."""
+        if not self._settings["avoid"] or self.obstacles is None or self._hidden_rounds >= HIDE_ROUNDS:
+            return None
+        if self._last_sign is None and self._hider is None:
+            return None
+        self.seen = self.obstacles(picture)
+        found = []
+        for box in self.seen:
+            x0, _, x1, _ = box["box"]
+            if of_the_robot(box["box"], self._settings["scooper_box"]):
+                continue
+            if self._last_sign is not None:
+                left, top, right, bottom = self._last_sign
+                if in_front_of(box["box"], (left - STEP_SHIFT, top, right + STEP_SHIFT, bottom)):
+                    found.append(box)
+            elif box["label"] == self._hider and x1 > PATH[0] and x0 < PATH[1]:
+                found.append(box)  # back in the middle while turning back: the sign is still behind it
+        if not found:
+            return None
+        nearest = max(found, key=lambda box: box["box"][3])
+        observed["boxes"] = observed["boxes"] + [dict(
+            nearest, label="%s hiding sign %d" % (nearest["label"], self._settings["marker_id"]), kind="obstacle")]
         return nearest
 
     def _go_around(self, picture, target, observed):
@@ -307,6 +353,18 @@ class GoToSign:
                 if self._misses < settings["miss_pictures"]:
                     return Decision("S", "%s (%d of %d pictures): looking again"
                                     % (missing, self._misses, settings["miss_pictures"]), observed=observed)
+            hider = self._hiding(picture, observed) if missing.endswith("not in view") else None
+            self._last_sign = None
+            if hider:
+                self._hider = hider["label"]
+                self._hidden_rounds += 1
+                x0, _, x1, _ = hider["box"]
+                turn = "R" if (x0 + x1) / 2 < 0.5 else "L"
+                self._avoid = {"turn": turn, "turns": 1, "passed": 0}
+                return self._start(turn, settings["turn_speed"], settings["turn_s"],
+                                   "%s hidden behind %s: going around it (%d of %d), turning %s" % (
+                                       missing.split(" not in view")[0], hider["label"], self._hidden_rounds,
+                                       HIDE_ROUNDS, "right" if turn == "R" else "left"), observed)
             # Only a target out of view starts a scan: two of them is not a reason to turn away.
             scan = self._scan_toward or settings["scan"]
             if missing.endswith("not in view") and scan != "none":
@@ -314,6 +372,7 @@ class GoToSign:
                                    missing + ": scanning", observed)
             return Decision("S", missing, observed=observed)
         self._scan_toward = None
+        self._last_sign, self._hider, self._hidden_rounds = list(target["box"]), None, 0
         name, (left, _, right, _) = target["label"], target["box"]
         offset = (left + right) / 2 - 0.5
         size, measure, close = self._closeness(target)
