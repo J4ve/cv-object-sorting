@@ -21,7 +21,8 @@ the profile values (defaults: `http://10.131.59.191:4747/video`, `10.131.59.242`
 and `--runs-branch` to change where runs are copied (defaults: the private repository
 `https://github.com/J4ve/harveyrobot-runs.git`, branch `main`). An existing profile or `runs.json` is
 kept unless `--force-profile` is passed. A new profile takes `speed` 160 and `stale_ms` 1000 from
-`src/robot/profile.example.json`, the values floor test 6 ran with. A profile from an earlier install
+`src/robot/profile.example.json`, the values floor test 6 ran with, and `resume_ms` 10000, which
+resumes a run when the camera's picture returns within 10 s of a pause stopping it (see `src/robot/README.md`). A profile from an earlier install
 keeps its own (150 and 500 before them) until a reinstall with `--force-profile`; a mission whose
 forward step is 160 refuses to start under a speed of 150. `--skip-weights` leaves the weights for the first run.
 `--firmware <commit>` writes the firmware version the robot was flashed with to the profile, and
@@ -92,7 +93,7 @@ the robot first, and keep the motor battery switch within reach.
   <tr><th>Tool</th><th>What it does</th></tr>
   <tr><td><code>floor_pulses.py</code></td><td>Sends a few short timed pulses (<code>--plan F:100:0.30,L:105:0.1</code>: command, speed up to 160, seconds up to 0.5) with a pause between them, and saves a camera picture before and after each. It needs a running watch on 127.0.0.1 for the camera, checks before every pulse that the robot answers <code>/health</code> within 180 ms and the watch is armed with a picture under 300 ms old, and stops at once when the watch page's Stop is pressed. Every pulse ends with a stop, retried up to three times.</td></tr>
   <tr><td><code>pulse_shift.py</code></td><td>Reads a <code>floor_pulses.py</code> log and its pictures, and prints how far each pulse slid the scene in the picture (needs OpenCV). Only points above the bottom third count: the scooper at the bottom moves with the camera.</td></tr>
-  <tr><td><code>timed_live.py</code></td><td>Runs <code>run.py live</code> with the arguments after <code>--</code>, arms once when the first picture is in, and types <code>stop</code> and <code>quit</code> after <code>--max-s</code> (at most 120 s). It never arms again after a Stop or a fault. With <code>--beep-on-arrival</code> it asks the robot to beep once when the policy first reports arrival.</td></tr>
+  <tr><td><code>timed_live.py</code></td><td>Runs <code>run.py live</code> with the arguments after <code>--</code>, arms once when the first picture is in, and types <code>stop</code> and <code>quit</code> after <code>--max-s</code> (at most 120 s). It never types <code>arm</code> again after a Stop or a fault; with <code>resume_ms</code> in the profile, the loop itself resumes after a camera pause shorter than it. With <code>--beep-on-arrival</code> it asks the robot to beep once when the policy first reports arrival.</td></tr>
 </table>
 
 The logs go to `src/robot/logs` beside the run logs, so `copy_runs.py` copies them; the pictures go

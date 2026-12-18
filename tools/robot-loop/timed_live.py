@@ -4,8 +4,9 @@
         --profile profile-floor.json --policy src.robot.goto_item:policy --test-id floor-2
 
 Everything after `--` goes to `run.py live`. This wrapper types `arm` once the loop is ready, and
-`stop` then `quit` when the time is up, so a floor test cannot run on unattended. It never arms
-again: after a Stop on the page, or a fault, the run stays stopped until the time is up. With
+`stop` then `quit` when the time is up, so a floor test cannot run on unattended. It never types
+arm again: after a Stop on the page, or a fault, the run stays stopped until the time is up, except
+that the loop resumes by itself after a camera pause shorter than the profile's resume_ms. With
 --beep-on-arrival it asks the robot to beep once, the first time the policy reports arrival.
 """
 import argparse
