@@ -527,9 +527,9 @@ Copy the keys to change into `sorting.json` beside the profile (git ignores it).
 </table>
 
 While naming, each command's `observed` carries `item` (the class, its probability, how many pictures
-in a row agree, and every class's probability) and draws `item_box` on the page labeled with the
-class, beside the mission's orange box for the item in the scooper. After the class is chosen,
-`observed["item_class"]` names it on every command and the orange box reads "Tools in scooper"
+in a row agree, and every class's probability), and the mission's orange box for the item in the
+scooper gives the class the model reads (for example "cup in scooper, naming: Tools 0.84"). After the
+class is chosen, `observed["item_class"]` names it on every command and the orange box reads "Tools in scooper"
 (or the chosen class). As for the sorting mission, the profile's `speed` must be at least the
 go-to-sign steps' own speeds (`forward_speed` is 160 by default, as is a new install's `speed`; a
 profile from an earlier install keeps 150 until a reinstall with `--force-profile`), or the start stops

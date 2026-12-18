@@ -10,8 +10,8 @@ the same class at `min_confidence` or more, the container leg goes to that class
 (`markers`). If no class is agreed within `identify_s` seconds, the robot stays stopped until the
 next arm, which names it again from new pictures, so an item the model cannot name never goes to a
 guessed sign. An arm while the named item is carried keeps its class and sign. The mission's box
-for the item in the scooper stays on the page while it is named, and from then on reads
-"<class> in scooper".
+for the item in the scooper stays on the page while it is named, its label giving the class the
+model reads, and from then on reads "<class> in scooper".
 
 Settings: `sorting.json` beside the profile may set the keys of DEFAULT_SETTINGS. The legs still
 read `mission.json`; its `marker_id` is replaced by the sign of the item's class.
@@ -161,9 +161,16 @@ class SortingMission(Mission):
             # Relabeled before the boxes are taken, so the picture that names the item already
             # shows its class on the scooper box.
             self._held = dict(self._held, label="%s in scooper" % best)
+        if not self._held:
+            boxes = [{"label": "item: %s" % best, "confidence": round(confidence, 3), "box": list(box)}]
+        elif named:
+            boxes = [self._held]
+        else:
+            # The item area lies on the scooper box (by default it is the scooper), so a box of its own
+            # would hide one of the two labels; the scooper box carries the reading instead.
+            boxes = [dict(self._held, label="%s, naming: %s %.2f" % (self._held["label"], best, confidence))]
         observed = {
-            "boxes": self._carried([{"label": "item: %s" % best, "confidence": round(confidence, 3),
-                                     "box": list(box)}]),
+            "boxes": boxes,
             "item": {"class": best, "confidence": round(confidence, 3), "agreeing": agreeing,
                      "probabilities": {k: round(v, 3) for k, v in probabilities.items()}},
         }
