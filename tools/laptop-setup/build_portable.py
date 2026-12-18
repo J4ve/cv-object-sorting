@@ -26,6 +26,7 @@ SETUP = ROOT / "tools" / "laptop-setup"
 FRAMES = ROOT / "tests" / "robot" / "frames"
 TOP = "HarveyRobotLoop"
 PORTABLE_FILES = ["HarveyRobot-watch.cmd", "HarveyRobot-live.cmd", "README.txt"]
+AI_INSTRUCTIONS = {"agents.md", "claude.md", "gemini.md", "copilot-instructions.md", ".cursorrules"}
 
 
 def run(cmd, **kwargs):
@@ -79,6 +80,8 @@ def forbidden(folder, frames, build_folders):
             why = "robot firmware source"
         elif "lsdata" in parts:
             why = "label data"
+        elif name in AI_INSTRUCTIONS or ".claude" in parts:
+            why = "an AI instruction file, which the zip's users are not handed"
         elif parts[:3] == ["src", "robot", "logs"]:
             why = "a run's log, pictures or recorded frames"
         elif name.endswith((".jpg", ".jpeg")) and parts[0] != "python":
