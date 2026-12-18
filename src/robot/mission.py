@@ -17,7 +17,12 @@ If on the way to the sign the scooper looks empty again for a second, the item i
 clears and the mission starts again from the item.
 
 Every decision also carries the boxes of everything the item detector saw in a recent picture
-(the scene), so the page shows them while the robot settles, waits or seeks the sign.
+(the scene), so the page shows them while the robot settles, waits or seeks the sign. While the
+item is carried they keep the detector's own class names: no other object is the item then.
+
+While the scooper is loaded, no other object becomes the target. An arm (watch arms again after
+each camera pause) keeps the carry and only starts the way to the sign again; once the item is out
+at the sign, or the scooper looks empty on the way, the mission starts again from the item.
 
 Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by both legs; the
 container is `marker_id`) and `classes`, `confidence`, `arrive_bottom` and `name` for the item.
@@ -158,7 +163,15 @@ class Mission:
             container._detector = ArucoSigns()
 
     def reset(self):
-        """Called at every arm: the mission starts again from the item."""
+        """Called at every arm. While an item is carried only the way to the sign starts again; the item
+        leg keeps the empty scooper's look, so an item taken out on the way is still noticed."""
+        if getattr(self, "_held", None) is not None and not self._legs[1].finished:
+            self._empty_since = None
+            self._legs[1].reset()
+            return
+        self._start_over()
+
+    def _start_over(self):
         self._leg = 0
         self._held = None
         self._empty_since = None  # the time of the first picture of an empty-looking scooper in a row
@@ -184,7 +197,7 @@ class Mission:
         if self._leg == 0 and self._legs[0].finished:
             self._leg = 1
         if self._held and self._lost_on_the_way(frame):
-            self.reset()
+            self._start_over()
             return Decision("S", "the scooper is empty again: looking for the item [item]")
         leg = self._legs[self._leg]
         decision = leg(frame)
@@ -203,7 +216,11 @@ class Mission:
         else:
             if decision.command == "S" and leg._step is None and (
                     self._scene_t is None or frame.t - self._scene_t >= SCENE_EVERY_S):
-                self._scene = self._legs[0]._look(turn_upright(frame.jpeg, self._legs[0]._rotate))[0]
+                item = self._legs[0]
+                picture = turn_upright(frame.jpeg, item._rotate)
+                # The item leg's look names its target as the item; while carrying there is none.
+                self._scene = item._look(picture)[0] if self._leg == 0 else \
+                    [box.as_json() for box in item._detector(picture)]
                 self._scene_t = frame.t
             if self._scene_t is not None and frame.t - self._scene_t <= SCENE_KEEP_S:
                 boxes += self._scene
