@@ -113,7 +113,9 @@ apart from the `GET /health` of the Swap a phone page below.
 
 A policy shows boxes by putting `{"boxes": [{"label": "cup", "confidence": 0.77, "box": [left, top,
 right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the picture as turned by
-`rotate`. Boxes from an older frame than the one shown are drawn dashed.
+`rotate`. Boxes from an older frame than the one shown are drawn dashed. A box may also carry
+`"kind": "held"` (an item carried in the scooper, drawn orange with its label alone) or
+`"kind": "obstacle"` (an object in the robot's path, drawn red); any other kind is dropped.
 
 <table>
   <tr><th>Profile setting</th><th>Meaning</th></tr>
@@ -321,6 +323,7 @@ from floor test 1c, measured from the Boards sign about 1.5 m ahead (log
   <tr><td><code>scan</code></td><td><code>none</code></td><td>Waits rather than turning blind</td></tr>
   <tr><td><code>beep_max_s</code></td><td>60 s</td><td>After arriving, beep at most this long; 0 beeps until the item is out</td></tr>
   <tr><td><code>scooper_box</code></td><td>[0.10, 0.845, 0.77, 0.995]</td><td>Where the scooper sits in the upright picture (left, top, right, bottom). Not yet measured: taken from an earlier sorting preview</td></tr>
+  <tr><td><code>avoid</code></td><td>false</td><td>Steer around objects in the path (see the sorting mission below). Needs an obstacle finder, which only the mission gives</td></tr>
 </table>
 
 ### Beep until the item is out of the scooper
@@ -347,6 +350,80 @@ A step's size is not proportional to its time: the firmware's 0.15 s full-power 
 short move. Each command's `observed` carries every marker seen as a box, the target, its `offset`
 (its center's distance from the middle, as a fraction of the width, negative to the left) and its
 `width` (as a fraction of the width).
+
+## Sorting mission (item, scooper, sign)
+
+```bash
+python src/robot/run.py watch --beep --policy src.robot.mission:policy
+python src/robot/run.py live --policy src.robot.mission:policy
+```
+
+The mission joins the two policies above in the go-to-sign short steps (a move, a stop, a look):
+
+1. The item. YOLO26n finds the largest wanted box, the robot turns toward it and steps up until the
+   box's bottom edge reaches `arrive_bottom`, then stops and beeps until the scooper changes and
+   holds still for 3 s: the item is in and the hand is away.
+2. The container. The robot looks for the sign `marker_id`, steps up to it, stops and beeps until
+   the scooper changes again: the item has been taken out.
+
+Settings go in `mission.json` beside the profile (git ignores it). It takes every go-to-sign key,
+shared by both legs, and these for the item:
+
+<table>
+  <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+  <tr><td><code>classes</code></td><td>cup, bottle, sports ball</td><td>Detector classes that count as the item. <code>["any"]</code> takes the largest box of any class that reaches below the middle of the picture and lies mostly outside the scooper (the detector boxes the scooper itself as a bowl or a sink)</td></tr>
+  <tr><td><code>confidence</code></td><td>0.5</td><td>Lowest confidence for the item, from 0.25</td></tr>
+  <tr><td><code>arrive_bottom</code></td><td>0.75</td><td>Stop line: the item's bottom edge as a fraction of the picture height</td></tr>
+  <tr><td><code>name</code></td><td>none</td><td>What the page calls the item, at most 40 characters, for an item the detector has no class for (such as a circuit board)</td></tr>
+</table>
+
+What the page shows, besides the go-to-sign boxes:
+
+<table>
+  <tr><th>Box</th><th>When</th></tr>
+  <tr><td>Green, with label and confidence</td><td>Everything the detector sees, while the robot stands still (the detector runs about 0.14 s a picture on the laptop, longer than a tick, so it never runs on a tick that starts or runs a move). A box older than 1 s is not shown</td></tr>
+  <tr><td>Orange, "<i>item</i> in scooper"</td><td>From loading until unloading: where the scooper changed when the item went in, measured once, since the scooper rides with the camera</td></tr>
+  <tr><td>Red, "<i>object</i> in the way"</td><td>With <code>avoid</code>: the nearest object in the path to the sign</td></tr>
+</table>
+
+Rules that come from floor test 5's camera-only checks:
+
+- Loading waits for 3 s of stillness. With 1 s, a hand reaching in slowly at the scooper's end was
+  taken for the item 2 s before the item went in.
+- On the way to the sign, a scooper that looks empty again (5% or fewer of its pixels changed) for
+  1 s has lost the item: the orange box clears and the mission starts again from the item.
+
+### Steering around objects (`avoid`)
+
+With `"avoid": true`, before each forward step to the sign the mission runs the item detector on the
+picture. A box is in the way when its bottom edge reaches below the middle of the picture (an object
+standing on the floor ahead; the wall and the signs end higher up), it overlaps the middle 0.3 to 0.7
+of the width, less than half of it lies in the scooper, and it does not overlap the sign.
+
+<table>
+  <tr><th>What it sees</th><th>Command</th></tr>
+  <tr><td>An object in the way</td><td>One turn step away from it: <code>R</code> if its center is left of the middle, else <code>L</code></td></tr>
+  <tr><td>Still in the way after the turn</td><td>Another turn step the same way, at most 6, then stop and hold</td></tr>
+  <tr><td>Path clear</td><td>Two forward steps past it, then a scan toward the other side until the sign is in view again</td></tr>
+</table>
+
+Known limits: only objects the detector boxes count, so a flat or unnamed object is driven into. The
+check runs only before a forward step to the sign, not on the way to the item. The 6 turns and 2
+steps are not yet measured on the floor.
+
+### Floor test results
+
+All on the laptop that drives HarveyRobot, with the robot's wheels not moving unless a row says so.
+
+<table>
+  <tr><th>Check</th><th>Result</th></tr>
+  <tr><td>Robot status after a stop (60 s, one check every 0.5 s, camera stream open)</td><td>120 of 120 answered; median 0.125 s, slowest 0.563 s, 85 under 0.2 s</td></tr>
+  <tr><td>Stop line: item 10 cm in front of the scooper</td><td>Bottom edge at 0.76 of the height: the robot stops at a 0.70 or 0.75 line</td></tr>
+  <tr><td>Camera drop (the phone left the network, watch mode)</td><td>The loop faulted on the lost camera in the same tick, which in a live run sends one stop</td></tr>
+</table>
+
+Floor test 5 ran its profiles with `stale_ms` at 1000: at 500, a watch on the laptop faulted on stale
+video five times in 44 s while the phone's frame rate varied between 7 and 30 a second.
 
 ## Safety rules
 
