@@ -50,7 +50,7 @@ After each run, either launcher also runs `make_photos.py --latest`, which makes
 <table>
   <tr><th>File</th><th>What it holds</th></tr>
   <tr><td><code>video.mp4</code></td><td>Every frame the loop decided from, upright, with its boxes and move drawn as in the run's pictures, at the pace the frames came (10 frames a second). A pause longer than 1 s, such as the camera off or the loop disarmed, shows for 1 s.</td></tr>
-  <tr><td><code>NN &lt;moment&gt;.jpg</code></td><td>The frame of each key moment the run reached, numbered in run order: item found, item reached, item in the scooper (orange box), sign found, object in the way (red box), sign reached, item taken out. Moments first reached in the same frame share one picture.</td></tr>
+  <tr><td><code>NN &lt;moment&gt;.jpg</code></td><td>The frame of each key moment the run reached, numbered in run order: item found, item reached, item in the scooper (orange box), sign found, each object steered around, named by its red box (such as bottle in the way or bottle hiding sign 20), sign reached, item taken out. Moments first reached in the same frame share one picture.</td></tr>
   <tr><td><code>moments.csv</code></td><td>Each moment's picture, log line and time.</td></tr>
 </table>
 
