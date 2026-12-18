@@ -20,8 +20,11 @@ the report, and must be worded differently:
 In the report (`docs/*.docx`, `docs/*.pdf`) the Computer Vision Project Report Format
 template overrides this: sections marked "Final Project only" in the template (2.5, 5.4, 5.5,
 6.6, 6.7, 7.4, 7.5) are removed from the Midterm report entirely, not filled in and not
-described as planned. The planned robot work is mentioned only briefly, in 1.4 (Scope and
-Limitations) and 9.2 (Recommendations).
+described as planned. The robot is named Harvs Rover in the report (the code calls it
+HarveyRobot) and appears only in 1.1, 1.4 (its "Robot work for the Final project" list), 1.5,
+2.3 (Table 2's last two rows) and 9.2, each claim traced to the code, the dataset manifest or a
+robot run log, with anything not yet run on the robot worded as planned or untried. That text
+lives in step 14b of `scripts/restyle_report.py`.
 
 ## Writing style
 
@@ -77,10 +80,12 @@ or parentheses instead. US English spelling.
 - Page fill is a captain requirement, measured against the two reference reports: they
   fill every page to 80 to 95%, with only the last page partial. The script keeps a page break after the cover and before
   REFERENCES and nowhere else, caps each figure in `FIGURE_SIZES`, sets body text to 1.15
-  line spacing, keeps figure-to-caption but not caption-to-explanation, and lets a table
-  over six rows break with its header repeated. Changing a figure's size moves every page
-  after it, so re-measure before and after: render each page with `pdftoppm -r 40 -gray`
-  and find the last row holding ink. Fix the earliest short page first; a short page is
+  line spacing, keeps figure-to-caption but not caption-to-explanation (and the Appendix A
+  intro with its tables), and lets a table over six rows break with its header repeated.
+  Changing a figure's size moves every page after it, so re-measure before and after: render
+  each page with `pdftoppm -r 40 -gray` and find the last row holding ink. While a unit still
+  opens its page (Figure 1, Figure 3, the REFERENCES break), text added before it moves only
+  the pages up to it. Fix the earliest short page first; a short page is
   caused by whatever unit starts the next one.
 - OOXML gotchas this document hit: `w:ind` values are twips, while python-docx reports them
   as EMU, so reading a value and writing it back silently indents by inches; the Google Docs
