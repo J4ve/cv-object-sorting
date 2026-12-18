@@ -237,7 +237,7 @@ class Mission_(unittest.TestCase):
         left, top, right, bottom = BOX
         middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
         ahead = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)
-        rig.items = [Box("chair", 0.8, 0.40, 0.20, 0.60, 0.45),   # at the wall, above the floor line
+        rig.items = [Box("chair", 0.8, 0.58, 0.20, 0.68, 0.45),   # at the wall, above the floor line
                      Box("bottle", 0.7, 0.75, 0.55, 0.90, 0.80)]  # on the floor, right of the path
         decision = rig.look(ahead)
         self.assertEqual((decision.command, decision.reason),
