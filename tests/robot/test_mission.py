@@ -2,12 +2,14 @@
 then go to the container", with the captain's later ask that at the container it beeps until the
 item is out of the scooper. The mission steps up to the item, beeps until the scooper shows it
 loaded, then steps to the container sign and beeps until the scooper shows it unloaded.
+Later ask (Dec 18): once the item is scooped, the box around it in the scooper looks different
+from the other boxes, so the page shows what the robot carries.
 Pictures are real sample photos (see test_scooper_beep); the item detector is a stand-in that
 reports the boxes a test sets, since no committed photo holds a cup."""
 import unittest
 
 from test_goto_sign import picture_with_sign
-from test_scooper_beep import Scene
+from test_scooper_beep import BOX, Scene
 
 from src.robot.camera import Frame
 from src.robot.goto_item import Box
@@ -38,6 +40,12 @@ class Rig:
 
 def cup(center_x, bottom, height=0.2, width=0.15):
     return Box("cup", 0.8, center_x - width / 2, bottom - height, center_x + width / 2, bottom)
+
+
+def held(decision):
+    """The decision's box for the item in the scooper, or None."""
+    boxes = (decision.observed or {}).get("boxes", [])
+    return next((box for box in boxes if box.get("kind") == "held"), None)
 
 
 class Mission_(unittest.TestCase):
@@ -75,6 +83,33 @@ class Mission_(unittest.TestCase):
         self.assertEqual(unloaded[-1].reason.split(":")[0], "done")
         self.assertFalse(unloaded[-1].observed["beep"])
 
+    def test_from_loading_until_unloading_the_item_in_the_scooper_has_a_box_of_its_own(self):
+        rig = Rig()
+        at_item, at_container = Scene(marker_id=22), Scene()  # sign 20 is the container
+        rig.items = [cup(0.5, 0.8)]
+        rig.look(at_item.empty, 0)
+        waiting = rig.hold(at_item.empty, 1.0)
+        self.assertEqual([held(d) for d in waiting], [None] * len(waiting))
+        loaded = rig.hold(at_item.loaded, 1.5)
+        first = next(d for d in loaded if held(d))
+        self.assertEqual(first.reason, "arrived: an item is in the scooper [item]")
+        box = held(first)
+        self.assertEqual(box["label"], "cup in scooper")
+        # Scene pastes the item over the middle half of the scooper's width, 0.01 in from its top
+        # and bottom; the box may spread or shrink by a few of the scooper's blurred pixels.
+        left, top, right, bottom = BOX
+        expected = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        for got, want in zip(box["box"], expected):
+            self.assertAlmostEqual(got, want, delta=0.03)
+        toward = rig.look(picture_with_sign(0.52, 0.15))
+        self.assertEqual([b["label"] for b in toward.observed["boxes"]], ["sign 20", "cup in scooper"])
+        self.assertEqual(held(toward), box)
+        at_sign = rig.hold(at_container.loaded, 2.5)
+        self.assertEqual([held(d) for d in at_sign], [box] * len(at_sign))
+        unloaded = rig.hold(at_container.empty, 1.6)
+        self.assertEqual(unloaded[-1].reason.split(":")[0], "done")
+        self.assertIsNone(held(unloaded[-1]))
+
     def test_an_arm_starts_the_mission_again_from_the_item(self):
         rig, scene = Rig(), Scene()
         rig.items = [cup(0.5, 0.8)]
@@ -85,6 +120,7 @@ class Mission_(unittest.TestCase):
         rig.items = [cup(0.5, 0.5)]
         again = rig.look(scene.loaded)
         self.assertEqual((again.command, again.reason.endswith("[item]")), ("F", True))
+        self.assertIsNone(held(again))
 
 
 if __name__ == "__main__":
