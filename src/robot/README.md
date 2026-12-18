@@ -508,7 +508,8 @@ before the container leg starts:
   <tr><td>2. Name</td><td>The five-class model (<code>item_class.py</code>, files in <code>models/five_class/</code>) gives a probability for Boards, Power, Tools, Devices and Cables. A class below <code>min_confidence</code> counts as no answer.</td></tr>
   <tr><td>3. Agree</td><td><code>agree_frames</code> pictures in a row with the same class choose it. Until then the robot is sent stop.</td></tr>
   <tr><td>4. Go</td><td>The container leg drives to the chosen class's sign (<code>markers</code>), in the go-to-sign steps, and beeps there until the item is taken out.</td></tr>
-  <tr><td>No class in time</td><td>If no class is chosen within <code>identify_s</code>, the robot stays stopped until the next <code>arm</code>, even if a later picture is sure. It never drives to a guessed sign.</td></tr>
+  <tr><td>No class in time</td><td>If no class is chosen within <code>identify_s</code>, the robot stays stopped until the next <code>arm</code>, even if a later picture is sure, and that arm names the carried item again from new pictures. It never drives to a guessed sign.</td></tr>
+  <tr><td>Arm while carrying</td><td>As the sorting mission keeps the carried item through an arm, it keeps the chosen class and its sign too: the item is not named again.</td></tr>
   <tr><td>Item lost on the way</td><td>When the sorting mission starts again from the item (the scooper looked empty on the way to the sign), the next item is named again before any sign is chosen.</td></tr>
 </table>
 
