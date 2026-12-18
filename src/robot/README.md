@@ -243,8 +243,8 @@ Each command's `observed` carries every box above 0.25 with its label and confid
 width, negative to the left) and `bottom` (its bottom edge, as a fraction of the height), the two
 numbers the rule compares with 0.08 and 0.05 and with 0.75 and 0.70 (both `null` with no target),
 whether two targets tied, the agreeing-frame count, `detector_ms` and `total_ms` (turning the
-frame, the detector and the rule). The budget is 300 ms a frame: the firmware's 600 ms
-watchdog minus the 300 ms command allowance. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
+frame, the detector and the rule). The budget is 100 ms a frame: the firmware's 600 ms
+watchdog minus the 100 ms tick and two 200 ms command allowances. A decision slower than that, on both ticks around a late reply, can let the robot's own stop timer run out first. Measured on an AMD Ryzen 7 5700G desktop (CPU only)
 over 11 frames: detector plus decision a median of 41 ms and at slowest 84 ms (the first frame),
 the detector alone a median of 37 ms and at slowest 67 ms. Not yet measured on the laptop that
 will drive.
