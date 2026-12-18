@@ -38,7 +38,8 @@ python src/robot/run.py replay path/to/frames
 ```
 
 The folder holds `.jpg` frames. An optional `frames.csv` with columns `file,t_s` gives each
-frame's time, so a real gap in the recording is replayed as a gap. Without it, frames play at
+frame's time, so a real gap in the recording is replayed as a gap: one longer than `stale_ms` faults
+as it would live, and when frames return the run resumes within `resume_ms` or stays disarmed. Without it, frames play at
 `--fps` (10). A video can be split into frames with `ffmpeg -i clip.mp4 -r 10 frames/%05d.jpg`.
 
 A folder a `live` or `watch` run recorded (next section) also holds `run.json` and a `segment`
@@ -100,6 +101,11 @@ after release (see Safety rules).
 
 If the camera stream drops, the loop stops the robot and reconnects by itself. Once a fresh picture
 is back, the fault clears to disarmed and the console prints `fault_cleared`; type `arm` to drive again.
+With `resume_ms` in the profile (`profile.example.json` has 10000), a fresh picture back within that
+time of the fault resumes the run instead: the loop sends a stop the robot must answer, prints
+`resume`, and drives on with the policy as it was, so a mission keeps its place. A stop the robot
+does not answer is sent again on each tick until `resume_ms` has passed. Later, the fault clears to
+disarmed as above. `resume_ms` 0, the default for a profile without it, never resumes.
 
 ## Dashboard and watch
 
@@ -510,7 +516,9 @@ saves them into the profile the loop was started with.
 Floor test 5 ran its profiles with `stale_ms` at 1000: at 500, a watch on the laptop faulted on stale
 video five times in 44 s while the phone's frame rate varied between 7 and 30 a second.
 `profile.example.json`, which a new install starts from, carries both floor-tested values: `speed`
-160 and `stale_ms` 1000.
+160 and `stale_ms` 1000. It also sets `resume_ms` to 10000: of the 168 camera pauses logged in the loop's
+test runs up to test 1's fourth run, 155 lasted 10 s or less, and test 1's third run stopped
+beeping for the unload on one of 6.8 s.
 
 ## Sort-by-class mission (five-class model picks the sign)
 
@@ -572,7 +580,7 @@ camera has not been measured. Check it in `watch` first, which sends nothing to 
   <tr><td>Arm</td><td>Needs a fresh picture and a stop command the robot answers. A policy with a <code>reset()</code> method is reset.</td></tr>
   <tr><td>Lost, stale or frozen video</td><td>A dropped stream, no frame for <code>stale_ms</code>, or the same picture for <code>freeze_ms</code>, is a fault.</td></tr>
   <tr><td>Robot link</td><td>One request at a time. A late or missing reply is never a fault, however many come in a row: the loop logs a <code>reply_missed</code> event (with the count in a row), sends the newest decision on the next tick, never the missed command, and logs <code>reply_back</code> when a reply arrives. The dashboard shows the count as "Robot link". Only a wrong reply (not HTTP 200 OK) is a fault. Nothing is retried or queued. There is no limit on a long outage: the firmware's stop timer is the safety net.</td></tr>
-  <tr><td>Fault</td><td>One stop is sent and the state latches. A fault from lost or stale video clears to disarmed once a fresh picture is back. Any other fault, a frozen picture included, needs <code>stop</code>. Either way no move is sent until the next <code>arm</code>.</td></tr>
+  <tr><td>Fault</td><td>One stop is sent and the state latches. A fault from lost or stale video ends once a fresh picture is back: within <code>resume_ms</code> of the fault, after a stop the robot answers, the run resumes where it was (logged as <code>resume</code>); later, it clears to disarmed. Any other fault, a frozen picture included, needs <code>stop</code>. From disarmed no move is sent until the next <code>arm</code>, and a <code>stop</code> typed during a pause is never undone.</td></tr>
   <tr><td>Firmware watchdog</td><td>The ESP32 stops the motors after 600 ms without a command, whatever this computer does.</td></tr>
   <tr><td>Drive page</td><td>While disarmed or faulted, the robot's own control page drives it as before. While armed, a press on it (a button, a key or the gamepad) takes over the wheels while held: the firmware answers the loop's commands <code>OK</code> but ignores them until 1 s after the page's last command, so the loop drives again about 1 s after release. Meanwhile the loop keeps deciding and logs its commands as sent. The page's STOP stops the wheels the same way, and the loop drives again 1 s later. A <code>stop</code> on this computer while a press is held disarms the loop at once, and the wheels stop when the press is let go.</td></tr>
 </table>

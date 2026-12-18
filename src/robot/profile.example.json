@@ -5,6 +5,7 @@
   "speed": 160,
   "stale_ms": 1000,
   "freeze_ms": 1000,
+  "resume_ms": 10000,
   "command_timeout_ms": 200,
   "tick_ms": 100,
   "rotate": 90,
