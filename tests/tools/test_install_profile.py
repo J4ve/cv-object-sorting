@@ -35,6 +35,17 @@ class Profile(unittest.TestCase):
         self.assertEqual(self.saved()["camera_url"], "http://10.0.0.5:4747/video")
         self.assertEqual((self.saved()["firmware"], self.saved()["code_version"]), ("9d6999d", "abc1234"))
 
+    def test_a_new_profile_has_the_settings_floor_test_6_ran_with(self):
+        # Must-fix of the demo test plan: the installed profile capped speed at 150, so the mission's
+        # forward step at 160 refused to start. A new profile carries the settings floor test 6 ran
+        # with, kept in src/robot/examples/floor-test-6.
+        kept = json.loads((ROOT / "src" / "robot" / "examples" / "floor-test-6" / "profile.json").read_text(
+            encoding="utf-8"))
+        del kept["firmware"]  # written only when --firmware names the flashed version
+        install.write_profile(self.dest, install.DEFAULT_CAMERA_URL, install.DEFAULT_ROBOT_ADDRESS,
+                              install.DEFAULT_ROTATE, False)
+        self.assertEqual(self.saved(), kept)
+
     def test_the_code_version_is_a_short_commit_marked_when_the_working_copy_has_edits(self):
         def git(clean):
             return lambda command, **kwargs: mock.Mock(stdout="" if clean and "status" in command else
