@@ -42,6 +42,22 @@ it decided from in `<log>-frames` (turn that off by adding `--no-record` to the 
 Either run saves about one picture a second of what it decided next to its log in
 `src/robot/logs` (see `src/robot/README.md`).
 
+## Test photos and video
+
+After each run, either launcher also runs `make_photos.py --latest`, which makes a folder for that run in
+"HarveyRobot test photos" on this computer's desktop, named by test id and start time (laptop clock):
+
+<table>
+  <tr><th>File</th><th>What it holds</th></tr>
+  <tr><td><code>video.mp4</code></td><td>Every frame the loop decided from, upright, with its boxes and move drawn as in the run's pictures, at the pace the frames came (10 frames a second). A pause longer than 1 s, such as the camera off or the loop disarmed, shows for 1 s.</td></tr>
+  <tr><td><code>NN &lt;moment&gt;.jpg</code></td><td>The frame of each key moment the run reached, numbered in run order: item found, item reached, item in the scooper (orange box), sign found, object in the way (red box), sign reached, item taken out. Moments first reached in the same frame share one picture.</td></tr>
+  <tr><td><code>moments.csv</code></td><td>Each moment's picture, log line and time.</td></tr>
+</table>
+
+For an earlier run, give its log: `python tools/robot-loop/make_photos.py src/robot/logs/<test id>.jsonl`
+(`--out` picks another folder). It needs the run's `-frames` folder, so a run started with `--no-record`
+gets none. The folder is never copied off this computer: it holds camera frames.
+
 ## Copying runs off this computer
 
 When a run ends, either launcher runs `copy_runs.py`, which pushes every run's log (`.jsonl`) and its
