@@ -239,7 +239,8 @@ class GoToItem:
         return self._side or self._settings["search"]
 
     def _search(self, t):
-        """Pause, look, turn: S for search_pause_s, S for LOOK_FRAMES frames, then search_turn_s of L or R,
+        """Pause, look, turn: S for search_pause_s, then LOOK_FRAMES look frames (the first LOOK_FRAMES - 1
+        send S, the last sends the turn or, after search_steps turns, the hold), then search_turn_s of L or R,
         repeated search_steps times. Phases run on frame.t so a replay keeps their timing."""
         settings = self._settings
         turn, steps = self._search_turn(), settings["search_steps"]
