@@ -2,6 +2,7 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <ESPmDNS.h>
+#include <DNSServer.h>
 #include "StartBoost.h"
 #include "RobotNet.h"
 
@@ -36,7 +37,7 @@ StartBoost boost;
 bool watchdogTripped = false;
 bool blueLedOn = false;
 
-// Saved on the board over USB serial, never in source.
+// Saved on the board over USB serial or the hotspot's /wifi page, never in source.
 Preferences prefs;
 String netName;                  // empty: no saved network
 String netPass;
@@ -46,6 +47,20 @@ LineReader serialLine;
 String pendingName;              // set network is waiting for its password
 unsigned long lastRetryMs = 0;
 unsigned long lastStatusMs = 0;
+DNSServer dns;                   // hotspot only: every name points at the robot
+unsigned long restartAtMs = 0;   // a setup page save restarts after its reply is sent; 0 means none
+
+// Served only on the robot's own hotspot. POST, so the password is never in a URL.
+const char SETUP_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HarveyRobot Wi-Fi</title>
+<style>body{font-family:Arial,sans-serif;background:#111;color:#eee;margin:20px}
+.box{max-width:420px;margin:auto;padding:16px;background:#1e1e1e;border-radius:12px}
+input,button{width:100%;box-sizing:border-box;font-size:18px;margin:6px 0;padding:10px;border-radius:8px;border:none}
+button{background:#1e88e5;color:#fff;font-weight:bold}</style></head><body><div class="box">
+<h2>Robot Wi-Fi</h2><p>The robot joins this network after it restarts.</p>
+<form method="POST" action="/wifi"><label>Network name<input name="ssid" maxlength="32" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+<label>Password<input name="pass" type="password" minlength="8" maxlength="64" required></label>
+<button>Save and restart</button></form><p><a href="/" style="color:#90caf9">Drive page</a></p></div></body></html>)rawliteral";
 
 const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <!DOCTYPE html>
@@ -312,6 +327,7 @@ void startNetwork() {
   }
   WiFi.mode(WIFI_AP);
   WiFi.softAP(AP_SSID, AP_PASS);
+  dns.start(53, "*", WiFi.softAPIP());  // phones then open the setup page by themselves
   Serial.print("Hotspot ready! Connect to ");
   Serial.print(AP_SSID);
   Serial.print(" and open: http://");
@@ -438,6 +454,35 @@ void setup() {
     server.send(200, "text/plain", blueLedOn ? "ON" : "OFF");
   });
 
+  // Only on the robot's own hotspot, where a device already knows its password.
+  server.on("/wifi", HTTP_GET, []() {
+    if (clientMode) { server.send(404, "text/plain; charset=utf-8", "Setup is on the HarveyRobot hotspot."); return; }
+    server.send(200, "text/html; charset=utf-8", SETUP_HTML);
+  });
+
+  server.on("/wifi", HTTP_POST, []() {
+    if (clientMode) { server.send(404, "text/plain; charset=utf-8", "Setup is on the HarveyRobot hotspot."); return; }
+    // The page declares UTF-8, so the bytes saved match what the USB tool saves.
+    String name = server.arg("ssid");
+    String pass = server.arg("pass");
+    // Same checks and keys as the USB set network command. Replies never hold the password.
+    if (!validNetworkName(name.c_str()) || !validPassword(pass.c_str())) {
+      server.send(400, "text/plain; charset=utf-8", "Name 1 to 32 bytes, password 8 to 63 characters. Nothing changed.");
+    } else if (prefs.putString("ssid", name) == 0 || prefs.putString("pass", pass) == 0) {
+      server.send(500, "text/plain; charset=utf-8", "Could not save. Nothing changed.");
+    } else {
+      server.send(200, "text/plain; charset=utf-8", String("Saved. The robot restarts and joins ") + name +
+                  ". Move this phone to that network and open http://" + robotName + ".local");
+      restartAtMs = millis() | 1;
+    }
+  });
+
+  server.onNotFound([]() {
+    if (clientMode) { server.send(404, "text/plain; charset=utf-8", "Not found"); return; }
+    server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/wifi");
+    server.send(302, "text/plain; charset=utf-8", "");
+  });
+
   server.on("/health", []() {
     char line[STATUS_LINE_MAX];
     statusLine(line, sizeof(line));
@@ -450,6 +495,11 @@ void setup() {
 
 void loop() {
   server.handleClient();
+  if (!clientMode) dns.processNextRequest();
+  if (restartAtMs && millis() - restartAtMs > 1000) {
+    restartAtMs = 0;
+    restartBoard();
+  }
 
   if (isMoving && (millis() - lastCmdTime > WATCHDOG_MS)) {
     stopMotors();
