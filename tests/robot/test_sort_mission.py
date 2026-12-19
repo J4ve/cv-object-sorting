@@ -50,13 +50,13 @@ class Namer:
 
 
 class Rig:
-    def __init__(self, answers, sorting=None):
+    def __init__(self, answers, sorting=None, **settings):
         self.now = 100.0
         self.namer = Namer(answers)
         clock = lambda: self.now  # noqa: E731
         item = GoToItemSteps(detector=lambda picture: [cup(0.5, 0.8)], rotate=0, clock=clock)
         self.mission = SortingMission(classifier=self.namer, sorting=check_sorting(sorting or {}), item=item,
-                                      settings=check_settings({"marker_id": 20}), clock=clock)
+                                      settings=check_settings(dict({"marker_id": 20}, **settings)), clock=clock)
         self.mission._legs[1]._detector = ArucoSigns()
         self.mission._legs[1]._rotate = 0
         self.mission._rotate = 0
@@ -320,7 +320,8 @@ class FreshEachItem(unittest.TestCase):
         rig.mission._legs[0]._detector = lambda picture: [feet]
         out = rig.hold(at_sign.empty, 1.6)
         self.assertEqual(out[-1].reason, "done: arrived: the item is out of the scooper")
-        self.assertEqual([box["label"] for box in out[-1].observed["boxes"]], ["person"])
+        self.assertIn("person", [box["label"] for box in out[-1].observed["boxes"]])
+        self.assertIsNone(held(out[-1]))
 
     def test_start_on_the_page_names_the_item_in_the_scooper_again_where_arm_keeps_its_name(self):
         # Ask (Dec 19): the page's Start re-arms the loop and clears the old item's name.
@@ -335,6 +336,18 @@ class FreshEachItem(unittest.TestCase):
         rig.mission.start_fresh()
         again = rig.hold(scene.loaded, 1.0)
         self.assertIn("item named Devices (0.85): container is sign 23 [naming]", [d.reason for d in again])
+
+    def test_without_the_item_search_the_robot_waits_showing_signs_until_an_item_is_put_in(self):
+        # Ask (Dec 19): the MVP names the item in the scooper and goes to its class's sign; the item search
+        # before loading waits until after the MVP, and the page boxes the signs in view at all times.
+        rig = Rig([("Boards", 0.9)], find_item=False)
+        scene = Scene(marker_id=22)  # the Tools sign in view; a cup ahead the item search would go to
+        rig.mission.use_empty_look(upright(scene.empty))
+        waiting = rig.hold(scene.empty, 1.0)
+        self.assertEqual({(d.command, d.reason) for d in waiting}, {("S", "waiting for an item in the scooper [item]")})
+        self.assertIn("sign 22", [box["label"] for box in waiting[-1].observed["boxes"]])
+        loaded = rig.hold(scene.loaded, 4.0)
+        self.assertIn("item named Boards (0.90): container is sign 20 [naming]", [d.reason for d in loaded])
 
     def test_an_item_the_detector_names_reads_with_its_name_and_class_and_the_scooper_is_no_sink(self):
         rig = Rig([("Tools", 0.95)])

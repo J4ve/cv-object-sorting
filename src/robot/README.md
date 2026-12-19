@@ -422,6 +422,7 @@ step would fault as an invalid decision on its first move.
   <tr><td><code>confidence</code></td><td>0.5</td><td>Lowest confidence for the item, from 0.25</td></tr>
   <tr><td><code>arrive_bottom</code></td><td>0.75</td><td>Stop line: the item's bottom edge as a fraction of the picture height</td></tr>
   <tr><td><code>name</code></td><td>none</td><td>What the page calls the item, at most 40 characters, for an item the detector has no class for (such as a circuit board)</td></tr>
+  <tr><td><code>find_item</code></td><td>true</td><td>false skips the item search: with the scooper empty the robot holds still, "waiting for an item in the scooper", until an item is put in and held still for 3 s (this needs the saved empty scooper photo), then goes to its sign</td></tr>
 </table>
 
 What the page shows, besides the go-to-sign boxes:
@@ -487,8 +488,10 @@ picture. A box is in the way when its bottom edge reaches below the middle of th
 standing on the floor ahead; the wall and the signs end higher up), it overlaps the middle 0.3 to 0.7
 of the width, less than half of it lies in the scooper, its bottom edge does not reach past the
 scooper's middle (the scooper hides the floor below its top edge, so such a box is the scooper, its
-load or something at the camera), and it does not overlap the sign, unless it stands in front of the
-sign: its bottom edge lower than the sign's by more than half the sign's height.
+load or something at the camera), it does not hold a whole sign the camera reads (that is the sign's
+paper or wall: in a camera-only check the detector boxed sign paper as a refrigerator), and it does
+not overlap the sign, unless it stands in front of the sign: its bottom edge lower than the sign's by
+more than half the sign's height.
 
 <table>
   <tr><th>What it sees</th><th>Command</th></tr>

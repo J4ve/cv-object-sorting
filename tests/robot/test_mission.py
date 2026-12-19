@@ -326,6 +326,18 @@ class Mission_(unittest.TestCase):
         self.assertEqual(decision.reason,
                          "bottle in the way at 0.50 of the width: turning left: L step of 0.10 s [container]")
 
+    def test_a_box_around_a_whole_sign_reaching_the_floor_is_its_paper_and_not_in_the_way(self):
+        # Ask (Dec 19): a detector box on a sign's paper never counts as in the way. In a camera-only check
+        # (watch-20261219-121704-795506) the detector boxed the paper around sign 22 as a refrigerator.
+        rig = self.loaded_rig()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        ahead = with_patch(picture_with_sign(0.5, 0.15), PHOTOS[1], *middle)  # sign 20 at y 0.33 to 0.44
+        rig.items = [Box("refrigerator", 0.6, 0.30, 0.10, 0.70, 0.60)]
+        decision = rig.look(ahead)
+        self.assertEqual((decision.command, decision.reason),
+                         ("F", "sign 20 centered, width 0.15: F step of 0.30 s [container]"))
+
     def test_the_scooper_boxed_as_a_sink_is_not_in_the_way(self):
         rig = self.loaded_rig()
         left, top, right, bottom = BOX
