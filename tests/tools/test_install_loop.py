@@ -1,7 +1,9 @@
 """Intent (the Saturday demo plan's must-fix: the demo starts from the Desktop): the launchers that
 install.py lays out run the sort-by-class mission, and the installed copy holds the five-class
-model it names items with and every script the launchers call. Only install.py's file copy runs
-here: nothing is installed or downloaded, and nothing is sent to the robot.
+model it names items with and every script the launchers call. Later ask (the robot's owner: one
+file to double-click that runs the loop from the repository's own code, not a copy): install.py
+can set the loop up in the repository itself. Only install.py's file copy runs here: nothing is
+installed or downloaded, and nothing is sent to the robot.
 
 Run from the repository root: python -m unittest tests.tools.test_install_loop
 """
@@ -53,6 +55,16 @@ class InstalledLoop(unittest.TestCase):
                 self.assertGreaterEqual(len(scripts), 3, scripts)   # run.py, copy_runs.py, make_photos.py
                 missing = [s for s in scripts if not (self.dest / s.replace("\\", "/")).is_file()]
                 self.assertEqual(missing, [])
+
+
+class InPlace(unittest.TestCase):
+    def test_setting_up_the_repository_itself_copies_nothing_and_does_not_fail(self):
+        # HarveyRobot.cmd's first run passes the repository's own folder, written with a trailing
+        # dot, as --dest; install.py's main resolves it before the copy.
+        launcher = ROOT / "tools" / "robot-loop" / "HarveyRobot-watch.cmd"
+        before = (launcher.stat().st_mtime_ns, launcher.read_bytes())
+        install.copy_loop((ROOT / ".").resolve())
+        self.assertEqual((launcher.stat().st_mtime_ns, launcher.read_bytes()), before)
 
 
 if __name__ == "__main__":
