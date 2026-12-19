@@ -13,6 +13,7 @@ import io
 import json
 import unittest
 
+import numpy
 from PIL import Image
 
 from test_goto_sign import picture_with_sign
@@ -24,7 +25,8 @@ from src.robot import run
 from src.robot.camera import Frame
 from src.robot.goto_item import Box
 from src.robot.goto_sign import ArucoSigns
-from src.robot.mission import GoToItemSteps, check_settings
+from src.robot.mission import EMPTY_SHARE, GoToItemSteps, check_settings
+from src.robot.scooper import ScooperWatch
 from src.robot.sort_mission import CLASSES, OUTLINE_SHAPE, SortingMission, check_settings as check_sorting
 
 PRINTED_SIGNS = {"Boards": 20, "Power": 21, "Tools": 22, "Devices": 23, "Cables": 24}
@@ -359,6 +361,203 @@ class FreshEachItem(unittest.TestCase):
         self.assertEqual(held(after[-1])["label"], "scissors (Tools) in scooper")
         shown = {box["label"] for d in after for box in (d.observed or {}).get("boxes", [])}
         self.assertEqual(shown & {"sink", "scissors"}, set())
+
+
+def mean_color(picture):
+    return numpy.asarray(picture.convert("RGB").resize((32, 32))).reshape(-1, 3).mean(axis=0)
+
+
+class ByLook:
+    """Names a picture by which of `items` (photo: (class, confidence)) its colors are closest to, so
+    each item in the scooper keeps its own class whatever part of the picture is cut out for it."""
+
+    def __init__(self, items):
+        self.items = [(mean_color(upright(photo)), answer) for photo, answer in items.items()]
+
+    def probabilities(self, picture):
+        seen = mean_color(picture)
+        name, confidence = min(self.items, key=lambda item: numpy.abs(item[0] - seen).sum())[1]
+        rest = (1 - confidence) / (len(CLASSES) - 1)
+        return {c: confidence if c == name else rest for c in CLASSES}
+
+
+def scooper_part(start, end):
+    """Left, top, right, bottom of the share `start` to `end` of the scooper's width."""
+    left, top, right, bottom = BOX
+    return left + (right - left) * start, top + 0.01, left + (right - left) * end, bottom - 0.01
+
+
+LEFT, RIGHT = scooper_part(0.05, 0.40), scooper_part(0.60, 0.95)
+GLASS, METAL = PHOTOS[1], PHOTOS[2]
+WAITING = "arrived: beeping until the item is out of the scooper [container]"
+DELIVERED = "done: arrived: the item is out of the scooper"
+
+
+def on(box, part):
+    """Whether a box found for an item lies on the item's part of the scooper and spans most of its
+    width. Where the photo pasted there looks like the scooper behind it, its edge reads as unchanged."""
+    return box[0] >= part[0] - 0.01 and box[2] <= part[2] + 0.01 and box[2] - box[0] >= 0.8 * (part[2] - part[0])
+
+
+def with_items(view, *placed):
+    """The view with each (photo, part) of `placed` in the scooper."""
+    for photo, part in placed:
+        view = with_patch(view, photo, *part)
+    return view
+
+
+class SeveralItems(unittest.TestCase):
+    """Intent (the captain's words, Dec 18): "if 2+ items, it picks one then delivers, then of course keeps
+    beeping at the sign if it arrived, wating for removal of the selected item then after removal of
+    selected, gonna choose one more and repeat". With the empty scooper's look saved, items lying apart
+    in the scooper are named one by one, the surest first. The items are real photos (glass and metal
+    parts) pasted into the scooper; the five-class model is a stand-in naming each by its colors."""
+
+    def setUp(self):
+        self.empty = Scene(marker_id=30).empty      # no printed sign in view
+        self.at_boards = Scene(marker_id=20).empty  # sign 20, close enough to have arrived
+        self.both = with_items(self.at_boards, (GLASS, LEFT), (METAL, RIGHT))
+        self.rest = with_items(self.at_boards, (METAL, RIGHT))
+
+    def rig(self):
+        rig = Rig([("Tools", 0.9)], scan="R")
+        rig.mission._classifier = ByLook({GLASS: ("Boards", 0.9), METAL: ("Cables", 0.8)})
+        rig.mission.use_empty_look(upright(self.empty))
+        return rig
+
+    def name_both(self, rig):
+        return rig.hold(with_items(self.empty, (GLASS, LEFT), (METAL, RIGHT)), 0.3)
+
+    def deliver_first(self, rig):
+        """Names both, then arrives at the Boards sign with both in the scooper; the decisions there."""
+        self.name_both(rig)
+        return rig.hold(self.both, 1.0)
+
+    def test_the_scooper_splits_into_one_area_per_item_lying_apart_and_touching_items_read_as_one(self):
+        watch = ScooperWatch(BOX)
+        watch.learn(numpy.asarray(upright(self.empty)))
+        cases = [((), 0), (((GLASS, LEFT),), 1), (((GLASS, LEFT), (METAL, RIGHT)), 2),
+                 (((GLASS, scooper_part(0.05, 0.50)), (METAL, scooper_part(0.50, 0.95))), 1)]
+        for placed, count in cases:
+            with self.subTest(items=len(placed), areas=count):
+                watch.look(numpy.asarray(upright(with_items(self.empty, *placed))), 0.0)
+                self.assertEqual(len(watch.item_areas(EMPTY_SHARE)), count)
+        watch.look(numpy.asarray(upright(with_items(self.empty, (GLASS, LEFT), (METAL, RIGHT)))), 0.0)
+        for area, part in zip(watch.item_areas(EMPTY_SHARE), (LEFT, RIGHT)):
+            self.assertTrue(on(area["box"], part), (area["box"], part))
+
+    def test_two_items_are_both_named_and_the_surest_goes_first_with_its_box_alone_held(self):
+        naming = self.name_both(self.rig())
+        self.assertEqual([d.reason for d in naming], [
+            "naming the item: Boards 0.90, 1 of 3 pictures agree [naming]",
+            "naming the item: Boards 0.90, 2 of 3 pictures agree [naming]",
+            "item named Boards (0.90), 1 of 2 items in the scooper: container is sign 20 [naming]"])
+        self.assertEqual({d.command for d in naming}, {"S"})
+        self.assertEqual(naming[-1].observed["item"]["others"], [{"class": "Cables", "confidence": 0.8}])
+        box = held(naming[-1])
+        self.assertEqual(box["label"], "Boards in scooper")
+        self.assertTrue(on(box["box"], LEFT), box)
+        waiting = [b for b in naming[-1].observed["boxes"] if b["label"] == "next: Cables"]
+        self.assertEqual(len(waiting), 1, naming[-1].observed["boxes"])
+        self.assertTrue(on(waiting[0]["box"], RIGHT), waiting)
+
+    def test_at_the_sign_the_beeping_goes_on_while_the_picked_item_stays_even_with_the_other_taken_out(self):
+        rig = self.rig()
+        arrived = self.deliver_first(rig)
+        self.assertTrue(arrived[0].reason.startswith("arrived: sign 20 width 0.40"), arrived[0].reason)
+        self.assertEqual(arrived[-1].reason, WAITING)
+        other_out = rig.hold(with_items(self.at_boards, (GLASS, LEFT)), 3.0)
+        self.assertEqual({(d.reason, d.observed["beep"]) for d in other_out}, {(WAITING, True)})
+
+    def test_the_beeping_ends_once_the_picked_item_is_out_for_1_s_while_the_other_stays(self):
+        rig = self.rig()
+        self.deliver_first(rig)
+        hand = with_items(self.at_boards, (GLASS, LEFT), (METAL, RIGHT), (PHOTOS[3], scooper_part(0.0, 0.45)))
+        reaching = rig.hold(hand, 1.5)   # a hand over the picked item's place
+        self.assertEqual({(d.reason, d.observed["beep"]) for d in reaching}, {(WAITING, True)})
+        out = rig.hold(self.rest, 1.2)
+        beeps = [d.observed.get("beep") for d in out]
+        self.assertTrue(all(beeps[:9]), [d.reason for d in out])   # 1 s of its place matching the empty look
+        self.assertEqual(out[-1].reason, DELIVERED)
+        self.assertFalse(beeps[-1])
+        self.assertIsNone(held(out[-1]))
+
+    def test_once_the_scooper_holds_still_for_3_s_the_next_item_is_named_and_its_sign_looked_for(self):
+        rig = self.rig()
+        self.deliver_first(rig)
+        rig.hold(self.rest, 1.2)
+        # A hand moving at the scooper: the next item is not named while it moves.
+        hand = Scene(marker_id=20).hand_at
+        moving = [rig.look(with_items(hand(s / 40), (METAL, RIGHT))) for s in range(10)]
+        self.assertEqual({d.reason.split(":")[0] for d in moving}, {"the item is out"})
+        self.assertFalse(any(d.observed.get("beep") for d in moving))
+        still = rig.hold(self.rest, 3.5)
+        reasons = [d.reason for d in still]
+        self.assertTrue(all(r.startswith("the item is out: naming the next item") for r in reasons[:29]), reasons)
+        self.assertIn("item named Cables (0.80): container is sign 24 [naming]", reasons)
+        self.assertEqual({d.command for d in still}, {"S"})
+        # Sign 24 is not in view at the Boards sign: after three pictures that miss it, the scan turns.
+        looking = rig.hold(self.rest, 0.4)
+        self.assertIn("sign 24 not in view: scanning: R step of 0.10 s [container]", [d.reason for d in looking])
+        self.assertEqual(looking[-1].observed["item_class"], "Cables")
+        self.assertEqual(held(looking[-1])["label"], "Cables in scooper")
+
+    def test_the_next_item_goes_to_its_own_sign_and_beeps_there_until_it_is_out(self):
+        rig = self.rig()
+        self.deliver_first(rig)
+        rig.hold(self.rest, 5.0)
+        toward = rig.hold(with_items(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Cables"]), (METAL, RIGHT)), 1.0)
+        self.assertIn(("F", "sign 24 centered, width 0.15: F step of 0.30 s [container]"),
+                      [(d.command, d.reason) for d in toward])
+        at_cables = Scene(marker_id=24).empty
+        there = rig.hold(with_items(at_cables, (METAL, RIGHT)), 1.5)
+        self.assertEqual((there[-1].reason, there[-1].observed["beep"]), (WAITING, True))
+        out = rig.hold(at_cables, 1.5)
+        self.assertEqual(out[-1].reason, DELIVERED)
+        self.assertFalse(out[-1].observed.get("beep"))
+
+    def test_the_rest_taken_out_with_the_picked_item_ends_the_run_without_naming(self):
+        rig = self.rig()
+        self.deliver_first(rig)
+        out = rig.hold(self.at_boards, 3.0)
+        reasons = [d.reason for d in out]
+        self.assertIn(DELIVERED, reasons)
+        self.assertEqual(reasons[-1], "done: the scooper is empty: every item is delivered")
+        self.assertFalse(any(r.startswith(("naming", "item named")) for r in reasons), reasons)
+        # Done holds still until the next Start, even with an item put back in.
+        again = rig.hold(self.rest, 4.0)
+        self.assertEqual({(d.command, d.reason) for d in again},
+                         {("S", "done: the scooper is empty: every item is delivered")})
+
+    def test_a_replay_through_the_loop_delivers_two_items_one_after_the_other(self):
+        # The loop (run.py) hands the policy its own clock; a replay sends nothing to the robot.
+        rig = self.rig()
+        at_cables = Scene(marker_id=24).empty
+        pictures = ([self.both] * 20 + [self.rest] * 15 + [with_items(at_cables, (METAL, RIGHT))] * 50
+                    + [at_cables] * 20)
+        recording = [(round(i * 0.1, 1), unique(jpeg, i)) for i, jpeg in enumerate(pictures)]
+        stream = io.StringIO()
+        run.replay(recording, rig.mission, stream, dict(run.load_profile(None, False), rotate=0, speed=255))
+        commands = [json.loads(line) for line in stream.getvalue().splitlines()]
+        commands = [line for line in commands if line.get("event") == "command"]
+        self.assertEqual({line["command"] for line in commands}, {"S"})
+        firsts = []
+        for line in commands:
+            reason = line["reason"]
+            if reason.startswith(("item named", "arrived: sign", "done:", "the item is out")) \
+                    and (not firsts or firsts[-1] != reason):
+                firsts.append(reason)
+        self.assertEqual(firsts, [
+            "item named Boards (0.90), 1 of 2 items in the scooper: container is sign 20 [naming]",
+            "arrived: sign 20 width 0.40 [container]",
+            DELIVERED,
+            "the item is out: naming the next item once the scooper holds still for 3 s [container]",
+            "item named Cables (0.80): container is sign 24 [naming]",
+            "arrived: sign 24 width 0.40 [container]",
+            DELIVERED])
+        beeps = [line["reason"] for line in commands if (line.get("observed") or {}).get("beep")]
+        self.assertEqual(set(beeps), {"arrived: sign 20 width 0.40 [container]",
+                                      "arrived: sign 24 width 0.40 [container]", WAITING})
 
 
 if __name__ == "__main__":

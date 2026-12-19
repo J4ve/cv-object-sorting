@@ -563,6 +563,25 @@ before the container leg starts:
   <tr><td>Item lost on the way</td><td>When the sorting mission starts again from the item (the scooper looked empty on the way to the sign), the next item is named again before any sign is chosen.</td></tr>
 </table>
 
+### Several items from one Start
+
+With the empty scooper's look saved (`save_empty_scooper.py`), a scooper holding two or more items
+lying apart delivers them one at a time:
+
+<table>
+  <tr><th>Step</th><th>What happens</th></tr>
+  <tr><td>1. Split</td><td>Where the scooper differs from its empty look is split into separate patches, one per item. Patches up to 6 of the scooper's 160 columns apart count as one item; a patch under 0.05 of the scooper is no item.</td></tr>
+  <tr><td>2. Pick</td><td>The model names each patch. The surest reading picks the item; the class picked in the picture before keeps the pick while an item still reads it at <code>min_confidence</code>. The reason reads, for example, "item named Boards (0.90), 1 of 2 items in the scooper: container is sign 20". The orange box sits on the picked item; the others show as "next: Cables" boxes while it is named.</td></tr>
+  <tr><td>3. Deliver</td><td>The container leg drives to the picked item's sign and beeps there. The beeping ends once that item's own place has matched the empty look for 1 s; taking out another item instead keeps it beeping.</td></tr>
+  <tr><td>4. Next</td><td>The robot holds still without beeping until the scooper, with items left, holds still for 3 s (the hand is away). It then names the next item and looks for its sign, turning as <code>scan</code> in <code>mission.json</code> says (with <code>"none"</code> it waits until the sign is in view).</td></tr>
+  <tr><td>5. End</td><td>The last item's unload ends the run as for one item. A scooper that matches its empty look for 1 s at step 4 ends it too ("every item is delivered"). Either way the robot holds still until the next Start or arm.</td></tr>
+</table>
+
+Two items touching, or closer than the join distance, read as one item, so the model names them
+together. A hand held still over the scooper for 3 s at step 4 is named like an item. The split, the
+6-column join and the 0.05 floor were set on test pictures with sample photos pasted into the
+scooper, not on the robot's camera; check them in `watch` with two real items first.
+
 Copy the keys to change into `sorting.json` beside the profile (git ignores it). The legs still read
 `mission.json`; its `marker_id` is replaced by the chosen class's sign.
 
