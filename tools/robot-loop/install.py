@@ -1,9 +1,10 @@
-"""Installs the robot loop (camera in, guarded drive out, go-to-item policy) into a folder of its own.
+"""Installs the robot loop (camera in, guarded drive out, sort-by-class mission) into a folder of its own.
 
-Copies the loop's files from this repository into `--dest` in the same layout, creates a Python
-environment there at the versions pinned in requirements-detector.txt (CPU PyTorch and Ultralytics),
-downloads the YOLO26n weights, writes profile.json and runs.json (where copy_runs.py pushes each run's
-log and pictures), and writes the two launchers into `--launchers`.
+Copies the loop's files and the five-class item model from this repository into `--dest` in the same
+layout, creates a Python environment there at the versions pinned in requirements-detector.txt (CPU
+PyTorch, torchvision and Ultralytics), downloads the YOLO26n weights, checks that the five-class model
+loads, writes profile.json and runs.json (where copy_runs.py pushes each run's log and pictures), and
+writes the two launchers into `--launchers`.
 Run it while online, from the repository root.
 
 Run with Python 3.12: python tools/robot-loop/install.py --dest C:\\Users\\<you>\\Desktop\\HarveyRobotLoop --launchers C:\\Users\\<you>\\Desktop
@@ -20,7 +21,9 @@ PINNED = "requirements-detector.txt"
 LOOP_FILES = ["src/robot/README.md", "src/robot/profile.example.json", "src/robot/goto_item.example.json",
               "src/robot/figure8.example.json", "tools/robot-loop/README.md",
               "tools/robot-loop/HarveyRobot-watch.cmd", "tools/robot-loop/HarveyRobot-live.cmd",
-              "tools/robot-loop/copy_runs.py"]
+              "tools/robot-loop/copy_runs.py", "tools/robot-loop/make_photos.py",
+              # The sort-by-class mission's item model; src/robot/item_class.py reads it from here.
+              "models/five_class/five_class_efficientnet_b0.pt", "models/five_class/five_class.json"]
 LAUNCHERS = ["HarveyRobot-watch.cmd", "HarveyRobot-live.cmd"]
 WEIGHTS_NAME = "yolo26n.pt"
 DEFAULT_CAMERA_URL = "http://10.131.59.191:4747/video"
@@ -111,7 +114,7 @@ def main(argv=None) -> int:
     if not py.exists():
         print("Creating the Python environment")
         run([sys.executable, "-m", "venv", dest / ".venv-detector"])
-    print("Installing the pinned CPU PyTorch and Ultralytics")
+    print("Installing the pinned CPU PyTorch, torchvision and Ultralytics")
     run([py, "-m", "pip", "install", "--disable-pip-version-check",
          "--index-url", "https://download.pytorch.org/whl/cpu", "--extra-index-url", "https://pypi.org/simple",
          "-r", dest / PINNED])
@@ -122,6 +125,12 @@ def main(argv=None) -> int:
         check = ("import sys; from ultralytics import YOLO; "
                  "YOLO(sys.argv[1]); print('YOLO26n loads from', sys.argv[1])")
         run([py, "-c", check, weights], cwd=dest)
+
+    print("Checking that the five-class item model loads")
+    check = ("from PIL import Image; from src.robot import item_class; c = item_class.ItemClassifier(); "
+             "c.probabilities(Image.new('RGB', (64, 64))); "
+             "print('Five-class model runs:', ', '.join(c.classes), 'from', item_class.MODEL_DIR)")
+    run([py, "-c", check], cwd=dest)
 
     write_profile(dest, args.camera_url, args.robot_address, args.rotate, args.force_profile,
                   args.firmware, code_version() if args.code_version else None)

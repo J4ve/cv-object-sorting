@@ -1,0 +1,221 @@
+"""Intent (the captain's words, Dec 18: "we need 5 classes to work"; the task's goal: the robot
+picks the sign that matches the item's class): once the item is in the scooper, the sorting
+mission names it from the item area of the upright picture and takes it to its class's printed
+sign (Boards 20, Power 21, Tools 22, Devices 23, Cables 24). An item it cannot name with enough
+agreement goes to no sign. Pictures are real sample photos (see test_mission); the five-class
+model is a stand-in that names the class a test sets, since the exported model's accuracy is
+measured on held-out pictures (results/five_class)."""
+import io
+import json
+import unittest
+
+from PIL import Image
+
+from test_goto_sign import picture_with_sign
+from test_mission import cup, held
+from standins import PHOTOS
+from test_scooper_beep import BOX, Scene, with_patch
+
+from src.robot import run
+from src.robot.camera import Frame
+from src.robot.goto_sign import ArucoSigns
+from src.robot.mission import GoToItemSteps, check_settings
+from src.robot.sort_mission import CLASSES, SortingMission, check_settings as check_sorting
+
+PRINTED_SIGNS = {"Boards": 20, "Power": 21, "Tools": 22, "Devices": 23, "Cables": 24}
+
+
+class Namer:
+    """Names each picture with the next (class, confidence) of `answers`, the last one repeating."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.sizes = []
+
+    def probabilities(self, picture):
+        self.sizes.append(picture.size)
+        name, confidence = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        rest = (1 - confidence) / (len(CLASSES) - 1)
+        return {c: confidence if c == name else rest for c in CLASSES}
+
+
+class Rig:
+    def __init__(self, answers, sorting=None):
+        self.now = 100.0
+        self.namer = Namer(answers)
+        clock = lambda: self.now  # noqa: E731
+        item = GoToItemSteps(detector=lambda picture: [cup(0.5, 0.8)], rotate=0, clock=clock)
+        self.mission = SortingMission(classifier=self.namer, sorting=check_sorting(sorting or {}), item=item,
+                                      settings=check_settings({"marker_id": 20}), clock=clock)
+        self.mission._legs[1]._detector = ArucoSigns()
+        self.mission._legs[1]._rotate = 0
+        self.mission._rotate = 0
+        self.seq = 0
+
+    def look(self, jpeg, seconds=0.1):
+        self.now += seconds
+        self.seq += 1
+        return self.mission(Frame(self.seq, self.now, jpeg, 0.0))
+
+    def hold(self, jpeg, seconds):
+        return [self.look(jpeg) for _ in range(round(seconds / 0.1))]
+
+    def load(self):
+        """Arrives at the item and has it put in the scooper; the decisions after it is loaded."""
+        scene = Scene(marker_id=30)
+        self.look(scene.empty, 0)
+        self.hold(scene.empty, 1.0)
+        return self.hold(scene.loaded, 4.0)   # loading waits for 3 s of a still scooper
+
+
+class Sorting(unittest.TestCase):
+    def test_each_class_goes_to_its_own_printed_sign(self):
+        for name in CLASSES:
+            with self.subTest(name):
+                rig = Rig([(name, 0.9)])
+                after = rig.load()
+                named = [d for d in after if d.reason.startswith("item named")]
+                self.assertEqual(len(named), 1, [d.reason for d in after])
+                self.assertIn("container is sign %d" % PRINTED_SIGNS[name], named[0].reason)
+                toward = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS[name]))
+                self.assertEqual((toward.command, toward.reason.endswith("[container]")), ("F", True))
+                self.assertEqual(toward.observed["item_class"], name)
+
+    def test_another_class_sign_alone_does_not_move_the_robot(self):
+        rig = Rig([("Tools", 0.9)])
+        rig.load()
+        decision = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Boards"]))
+        self.assertEqual(decision.command, "S")
+        self.assertEqual(decision.reason, "sign 22 not in view [container]")
+
+    def test_a_class_is_chosen_only_after_three_pictures_agree_at_the_confidence(self):
+        # Low confidence, then a change of class: neither may pick a sign.
+        rig = Rig([("Power", 0.5), ("Power", 0.9), ("Power", 0.9), ("Cables", 0.9), ("Cables", 0.9),
+                   ("Cables", 0.9)])
+        after = rig.load()
+        reasons = [d.reason for d in after]
+        first = next(i for i, r in enumerate(reasons) if r.startswith("naming the item"))
+        self.assertTrue(all(r.startswith("naming the item") for r in reasons[first:first + 5]), reasons)
+        self.assertIn("container is sign 24", reasons[first + 5])
+
+    def test_a_picture_seen_twice_counts_once(self):
+        rig = Rig([("Devices", 0.9)])
+        rig.mission._legs[0].finished = True    # the item leg is over: the item is in the scooper
+        loaded = Scene(marker_id=30).loaded
+        same = [rig.mission(Frame(100, rig.now, loaded, 0.0)) for _ in range(4)]
+        self.assertTrue(all(d.reason.startswith("naming the item") for d in same), [d.reason for d in same])
+        self.assertEqual(same[-1].observed["item"]["agreeing"], 1)
+        rig.look(loaded)
+        self.assertIn("container is sign 23", rig.look(loaded).reason)
+
+    def test_an_item_not_named_in_time_stays_stopped_until_the_next_arm_names_it_again(self):
+        rig = Rig([("Boards", 0.4)], sorting={"identify_s": 2})
+        after = rig.load() + rig.hold(Scene(marker_id=30).loaded, 2.0)
+        self.assertTrue(after[-1].reason.startswith("item not named within 2 s"), after[-1].reason)
+        rig.namer.answers = [("Boards", 0.9)]   # sure only after the time is up: still no sign
+        later = rig.hold(Scene(marker_id=30).loaded, 1.0) + [rig.look(picture_with_sign(0.52, 0.15, 20))]
+        self.assertTrue(all(d.command == "S" and d.reason.startswith("item not named") for d in later),
+                        [d.reason for d in later])
+        rig.mission.reset()
+        # The item is still carried (the mission keeps it through an arm), so it is named again.
+        again = rig.hold(Scene(marker_id=30).loaded, 0.3)
+        self.assertEqual([d.reason.split(":")[0] for d in again],
+                         ["naming the item", "naming the item", "item named Boards (0.90)"])
+
+    def test_an_arm_while_the_named_item_is_carried_keeps_its_class_and_sign(self):
+        # The mission's later ask (test_mission): while the scooper is loaded, an arm keeps the carry.
+        rig = Rig([("Tools", 0.9)])
+        rig.load()
+        asked = len(rig.namer.sizes)
+        rig.mission.reset()
+        rig.namer.answers = [("Boards", 0.9)]   # were it named again, it would go to sign 20
+        toward = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Tools"]))
+        self.assertEqual((toward.command, toward.reason),
+                         ("F", "sign 22 centered, width 0.15: F step of 0.30 s [container]"))
+        self.assertEqual(toward.observed["item_class"], "Tools")
+        self.assertEqual(len(rig.namer.sizes), asked)
+
+    def test_the_model_sees_only_the_scooper_of_the_upright_picture(self):
+        # The captain's ask, Dec 18 ("we need to fix that the arduiono isnt a tool"): on a recorded
+        # watch run the area above the scooper made the model name an Arduino in the scooper Tools.
+        rig = Rig([("Tools", 0.9)])
+        rig.mission._rotate = 90
+        rig.mission._legs[0].finished = True
+        scene = Scene(marker_id=30)
+        sideways = io.BytesIO()
+        with Image.open(io.BytesIO(scene.loaded)) as picture:
+            picture.transpose(Image.Transpose.ROTATE_90).save(sideways, "JPEG")  # 640 x 480, as the phone sends
+        rig.look(sideways.getvalue())
+        # Scooper [0.10, 0.845, 0.77, 0.995] of the upright 480 x 640 picture: x 48 to 370, y 541 to 637.
+        self.assertEqual(rig.namer.sizes, [(322, 96)])
+
+    def test_the_carried_items_box_stays_while_it_is_named_then_carries_its_class(self):
+        # The mission's later ask (test_mission): from loading until unloading the item in the
+        # scooper has a box of its own on the page.
+        rig = Rig([("Tools", 0.9)])
+        after = rig.load()
+        naming = [d for d in after if d.reason.endswith("[naming]")]
+        self.assertEqual(len(naming), 3, [d.reason for d in after])
+        box = held(naming[0])
+        self.assertEqual(box["label"], "cup in scooper, naming: Tools 0.90")
+        # The item area lies on the scooper box: a box of its own there would hide one of the labels.
+        self.assertEqual([len(d.observed["boxes"]) for d in naming], [1, 1, 1])
+        named = dict(box, label="Tools in scooper")
+        # The third agreeing picture names it, and its page already shows the class.
+        self.assertEqual([held(d) for d in naming], [box, box, named])
+        toward = rig.look(picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Tools"]))
+        self.assertEqual(held(toward), named)
+
+
+def unique(jpeg, n):
+    """The picture with one corner pixel set by n: a live camera never sends the same bytes for
+    long, and the loop stops on a picture that stays the same (video frozen)."""
+    with Image.open(io.BytesIO(jpeg)) as picture:
+        picture = picture.convert("RGB")
+    picture.putpixel((0, 0), (n % 256, 0, 0))
+    out = io.BytesIO()
+    picture.save(out, "JPEG", quality=95)
+    return out.getvalue()
+
+
+class LostOnTheWay(unittest.TestCase):
+    def test_an_item_lost_on_the_way_is_named_again_and_the_next_goes_to_its_own_sign(self):
+        # The mission starts again from the item when the scooper looks empty on the way to the
+        # sign (test_mission); the next item must go to its own class's sign, not the lost one's.
+        rig = Rig([("Tools", 0.9)])
+        rig.load()
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        far = picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Tools"])
+        on_the_way = rig.hold(with_patch(far, PHOTOS[1], *middle), 1.0)
+        self.assertIn("F", [d.command for d in on_the_way])
+        emptied = rig.hold(far, 1.5)
+        self.assertIn("the scooper is empty again: looking for the item [item]", [d.reason for d in emptied])
+        rig.namer.answers = [("Cables", 0.9)]
+        named = [d.reason for d in rig.load() if d.reason.startswith("item named")]
+        self.assertEqual(named, ["item named Cables (0.90): container is sign 24 [naming]"])
+
+
+class InTheLoop(unittest.TestCase):
+    def test_a_replay_through_the_loop_names_the_item_and_heads_for_its_sign(self):
+        # The task's goal: the change is wired into the laptop loop (run.py), which hands the
+        # policy its own clock and sleep. A replay sends nothing to the robot.
+        rig = Rig([("Cables", 0.9)])
+        scene = Scene(marker_id=30)
+        sign = picture_with_sign(0.52, 0.15, PRINTED_SIGNS["Cables"])
+        pictures = [scene.empty] * 11 + [scene.loaded] * 40 + [sign] * 5
+        recording = [(round(i * 0.1, 1), unique(jpeg, i)) for i, jpeg in enumerate(pictures)]
+        stream = io.StringIO()
+        # The profile's speed cap must allow the sign steps' own speeds (forward 160 by default).
+        run.replay(recording, rig.mission, stream, dict(run.load_profile(None, False), rotate=0, speed=255))
+        lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+        reasons = [line.get("reason", "") for line in lines]
+        named = next(i for i, r in enumerate(reasons + ["item named"]) if r.startswith("item named"))
+        self.assertEqual(reasons[named:named + 1], ["item named Cables (0.90): container is sign 24 [naming]"],
+                         reasons)
+        self.assertIn(("F", "[container]"), [(line.get("command"), line.get("reason", "")[-11:])
+                                             for line in lines[named:]])
+
+
+if __name__ == "__main__":
+    unittest.main()
