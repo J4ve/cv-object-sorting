@@ -24,8 +24,9 @@ Sources of the numbers below:
 - robot rules: src/robot/mission.py, goto_sign.py, sort_mission.py, item_class.py
   and firmware/HarveyRobot/;
 - floor trials: the robot loop's own decision logs, one line per decision, named in
-  TRIALS. Response times are the loop's latency_ms, policy_ms and frame_age_ms
-  fields, measured on the same laptop.
+  TRIALS and SORT_TRIALS. Response times are the loop's latency_ms, policy_ms and
+  frame_age_ms fields, measured on the same laptop. The item in each of SORT_TRIALS is
+  the one in the scoop in that run's saved pictures.
 """
 
 from __future__ import annotations
@@ -140,6 +141,49 @@ TRIALS = [
      "The same, after the detector stopped running during moves",
      "Passed: turned away from the bottle, drove past it, arrived at width 0.46 and "
      "confirmed the unloading at 21.2 s.", "9.9 s"),
+]
+
+# The sort trials of December 19: log name, start of the trial on the laptop clock (UTC+8;
+# several trials share a log), code version, the item in the scoop at Start, the category
+# the robot named and when, what happened, and the time from Start to the arrival. Trial 9's
+# log holds a second start, cut after 2 s when the live session was closed; it is not a trial.
+SORT_TRIALS = [
+    ("live-20261219-131031-039486", "2026-12-19 13:10", "888e116 to 2f7a1b6", "Arduino board",
+     "Boards (0.62), 0.9 s",
+     "Drove toward sign 20 until it filled 0.26 of the picture width, then turned away from "
+     "an object the detector called a refrigerator. A video stall stopped the run at 14.2 s.",
+     "No"),
+    ("live-20261219-131642-663514", "2026-12-19 13:17", "2f7a1b6", "Scissors",
+     "Tools (1.00), 0.9 s",
+     "Sign 22 out of view: 2 scan steps found it at 3.2 s. Beeped at the sign until the "
+     "operator's Stop, with the item still in the scoop.", "13.7 s"),
+    ("live-20261219-131642-663514", "2026-12-19 13:19", "2f7a1b6", "Computer mouse",
+     "Devices (1.00), 0.7 s",
+     "Sign 23 out of view: 25 scan steps found it at 41.5 s. Named the item again 3 times on "
+     "the way, Devices each time. The video stalled 4 times, and the run went on each time.",
+     "63.9 s"),
+    ("live-20261219-131642-663514", "2026-12-19 13:20", "2f7a1b6", "Computer mouse",
+     "Devices (0.95), 1.4 s",
+     "6 scan steps found sign 23 at 8.3 s. 17 commands got no reply, and neither did the "
+     "operator's Stop at 54.0 s, after the robot had stopped at the sign.", "15.3 s"),
+    ("live-20261219-131642-663514", "2026-12-19 13:23", "2f7a1b6", "Computer mouse",
+     "Devices (0.99), 1.0 s",
+     "Turned right away from an object the detector called a suitcase, at 0.30 of the width, "
+     "and drove past it. At the sign it beeped for 60 s, then stopped beeping.", "13.3 s"),
+    ("live-20261219-131642-663514", "2026-12-19 13:28", "2f7a1b6", "Computer mouse",
+     "Devices (0.97), 0.8 s",
+     "3 scan steps found sign 23. At 15.5 s it turned right away from a bottle at 0.17 of the "
+     "width, drove past it and found the sign again. Named the item again once on the way.",
+     "22.4 s"),
+    ("live-20261219-134852-647901", "2026-12-19 13:49", "2f7a1b6", "Cable",
+     "Cables (0.66), 1.2 s",
+     "Sign 24 lay flat on the floor. 38 scan steps in 45 s did not find it, and the operator "
+     "stopped the run.", "No"),
+    ("live-20261219-134852-647901", "2026-12-19 13:52", "2f7a1b6", "Cable",
+     "Tools (0.84), 13.7 s: wrong",
+     "Named while a hand was still over the scoop. 18 scan steps found sign 22. The beeping "
+     "stopped 1.2 s after the item was lifted out, then started again 3 times while "
+     "something was in front of the scoop.", "54.1 s"),
 ]
 
 # References kept from the Midterm report (the paragraphs are copied with their links)
@@ -449,9 +493,10 @@ def build(src: Path, dst: Path) -> None:
              "others by the imbalance."),
         labeled("Objects/targets.",
                 "One item at a time: in a dataset image, one kind of item per photo; on the "
-                "robot, one item on the floor in front of it and then in its scoop. The "
-                "container signs stand on the floor, and other objects on the floor are "
-                "obstacles on the way to a sign."),
+                "robot, one item on the floor in front of it and then in its scoop (several "
+                "items from one Start are not yet run on the robot; Section 5.4). The "
+                "container signs stand upright on the floor, and other objects on the floor "
+                "are obstacles on the way to a sign."),
         labeled("Visual tasks.",
                 "Image classification to name the item's category with a confidence score "
                 "(the five-class model); object detection to find the item and any object in "
@@ -479,12 +524,14 @@ def build(src: Path, dst: Path) -> None:
                "(Section 6.7)."),
         bullet("The wheels have no encoders. Every move is a timed step, so the size of a "
                "turn depends on the floor, the battery and the timing of the laptop's commands (Section 8)."),
-        bullet("The Wi-Fi link and the phone's video can drop; the robot then stops and waits "
-               "(Section 5.5)."),
-        bullet("The five-class model has been tested on its test set and on recorded robot "
-               "video, but has not yet named an item during a live sorting run, and the "
-               "Figure-8 rule for Test 1 has not yet been run on the course track (Sections "
-               "6.6 and 6.7)."),
+        bullet("The Wi-Fi link and the phone's video can drop; the robot then stops, and goes "
+               "on only if the video returns within 10 s (Section 5.5)."),
+        bullet("The container signs must stand upright. A sign laid flat on the floor was read "
+               "in only 1 of 292 pictures, and the robot did not find it (Section 6.7)."),
+        bullet("The five-class model named the item in the scoop right in seven of eight live "
+               "trials, but the complete sort, starting from a loose item on the floor, has not "
+               "yet been run in one trial, and the Figure-8 rule for Test 1 has not yet been run "
+               "on the course track (Sections 6.6 and 6.7)."),
         h2("1.5 Group Project Specialization"),
         para("The group's assigned specialization is ", ("Object Sorting", True, False),
              ". The required Computer Vision task is to recognize the selected object "
@@ -537,8 +584,9 @@ def build(src: Path, dst: Path) -> None:
         ["Load",
          "The item's box stays in the scoop zone for three frames; its class is the "
          "category.",
-         "The scoop region must change from its empty look and then hold still for 3 s; "
-         "the five-class model then has 10 s to name the item."],
+         "The scoop must differ from a photo of it taken empty and then hold still for 3 s, "
+         "or hold the item already at Start; the robot then stays stopped until the "
+         "five-class model names the item."],
         ["Deliver",
          "Steer to the category's marker with the same rule; scan when it is not "
          "visible; stop at the stop line.",
@@ -548,7 +596,7 @@ def build(src: Path, dst: Path) -> None:
          "An HTTP request to the ESP32 after each fresh result; yellow light for motion, "
          "red for stop; a Stop button on the laptop page.",
          "The same: one command every 0.1 s, a buzzer and a blue light while a person is "
-         "needed, and a Stop button on the laptop's page (Section 5.5)."],
+         "needed, and Start and Stop buttons on the laptop's page (Section 5.5)."],
     ]
     emit(
         h1("2. SYSTEM DESIGN AND ARCHITECTURE"),
@@ -684,10 +732,12 @@ def build(src: Path, dst: Path) -> None:
         para("Figure [phases] shows the phases a sorting run moves through. In the build, "
              "search and approach form one leg toward the item, load is a wait for the scoop "
              "to change and then hold still, and deliver is a second leg toward the container "
-             "sign. When the scoop already holds an item at the start, the robot skips the "
-             "item leg and goes straight to the sign. Once the item is taken out at the sign, "
-             "the robot holds still and the run is done; if the scoop looks empty again on "
-             "the way, the robot starts over from the item."),
+             "sign. When the scoop already holds an item at the start, the robot names it and "
+             "goes straight to its sign. With the item search switched off, as in trials 10 to "
+             "14 (Section 6.7), the robot holds still until a person puts an item in the "
+             "scoop. Once the item is taken out at the sign, the robot holds "
+             "still and the run is done; if the scoop looks empty again on the way, the robot "
+             "starts over from the item."),
         figure("harvs-rover-phases.png"),
         caption("Figure [phases]. The four phases of a sorting run, from Laboratory Activity "
                 "7."),
@@ -804,7 +854,7 @@ def build(src: Path, dst: Path) -> None:
                    ["Augmentation", "2 copies per training image", "crop, flip, turn, color, blur"],
                    ["Random seed", "42", "used for the split and the training"],
                    ["Acceptance on the robot", "score ≥ 0.6 on 3 pictures in a row",
-                    "within 10 s; Section 4.6"]]
+                    "no time limit; Section 4.6"]]
     emit(
         h1("4. COMPUTER VISION METHODOLOGY"),
         h2("4.1 Computer Vision Approach"),
@@ -829,7 +879,8 @@ def build(src: Path, dst: Path) -> None:
              "trained on its own. On the robot, the scoop region of the upright picture (from "
              "10% to 77% of its width and from 84.5% to 99.5% of its height) is cut out "
              "first, because the floor above the scoop changed the model's answer on "
-             "recorded robot video."),
+             "recorded robot video. When a photo of the empty scoop has been saved, the cut "
+             "is the part of the scoop that differs from it instead (Section 4.6)."),
         h2("4.3 Model / Algorithm"),
         para("The model (build_model() in src/robot/item_class.py) is EfficientNet-B0 from "
              "torchvision (TorchVision maintainers and contributors, 2016), with ImageNet "
@@ -873,15 +924,17 @@ def build(src: Path, dst: Path) -> None:
              "finds the container signs' markers and gives each sign's center and width as "
              "fractions of the picture."),
         para("Once a person has placed the item in the scoop: camera picture, then cut out "
-             "the scoop region, then resize to 224 × 224 and normalize, then the five-class "
+             "the part of the scoop that differs from a photo of it taken empty, made at "
+             "least 0.75 as tall as it is wide so that an item standing above the scoop is "
+             "read whole, then resize to 224 × 224 and normalize, then the five-class "
              "model, then take the category with the highest probability; if that "
              "probability is at least 0.6 and the same category wins on three pictures in a "
-             "row within 10 s, the category is accepted and its marker number (20 for "
-             "Boards, 21 Power, 22 Tools, 23 Devices, 24 Cables) becomes the target of the "
-             "deliver leg. If no category is accepted within 10 s, the robot stays stopped "
-             "until the operator starts it again, which names the item again from new "
-             "pictures, so an item the model cannot name is never taken to a guessed "
-             "container (Section 5.3 describes what the laptop shows meanwhile)."),
+             "row, the category is accepted and its marker number (20 for Boards, 21 Power, "
+             "22 Tools, 23 Devices, 24 Cables) becomes the target of the deliver leg. Until "
+             "then the robot stays stopped and keeps naming; after 10 s the reason says it is "
+             "still trying. An item the model cannot name is therefore never taken to a "
+             "guessed container (Section 5.3 describes what the laptop shows meanwhile). "
+             "Without the empty photo, the robot reads a fixed region over the scoop."),
     )
 
     # ==============================================================================
@@ -903,19 +956,26 @@ def build(src: Path, dst: Path) -> None:
          "settling: waiting for a picture taken after the stop"],
         ["Item's bottom edge at 0.70 of the picture height or lower",
          "S; beep about once a second; blue light", "arrived: arduino bottom 0.74"],
-        ["Scoop changed from its empty look and still for 3 s", "S; naming starts",
-         "arrived: an item is in the scooper"],
+        ["An item already in the scoop at Start", "S; naming starts before any move",
+         "naming the item: Devices 1.00, 1 of 3 pictures agree"],
+        ["Scoop differs from its empty photo (14% or more of its pixels) and still for 3 s",
+         "S; naming starts", "arrived: an item is in the scooper"],
         ["Fewer than 3 pictures in a row agree at 0.6 or more", "S",
          "naming the item: Devices 0.64, 2 of 3 pictures agree"],
+        ["Still no category after 10 s", "S; naming goes on",
+         "item not named after 10 s: still trying, Tools 0.55"],
         ["3 pictures in a row agree at 0.6 or more", "Deliver leg to that category's sign",
-         "item named Devices (0.62): container is sign 23"],
+         "item named Tools (1.00): container is sign 22"],
+        ["The scoop's look changes on the way to the sign", "S; name the item again",
+         "another item is in the scooper: naming it again"],
         ["Object in the path: bottom edge below the middle of the picture, inside the "
          "middle 0.3 to 0.7 of the width",
          "Turn steps away from it, then 2 forward steps, then look for the sign",
          "bottle in the way at 0.24 of the width: turning right: R step of 0.10 s"],
         ["Object still in the path after 6 turn steps", "S, hold",
          "bottle still in the way after 6 turns: holding"],
-        ["Sign at least 0.36 of the picture width", "S; beep until the scoop is empty for 1 s",
+        ["Sign at least 0.36 of the picture width",
+         "S; beep until the scoop matches its empty photo for 1 s, for at most 60 s",
          "arrived: sign 20 width 0.46"],
         ["Item out of the scoop at the sign", "S; the run is done",
          "done: arrived: the item is out of the scooper"],
@@ -947,9 +1007,10 @@ def build(src: Path, dst: Path) -> None:
              "checked on the robot's own video (Section 6.5)."),
         h2("5.3 Visual Output"),
         para("The laptop serves a page that shows the live picture with the detector's boxes "
-             "drawn on it: the target thicker and in yellow, an object in the way in red, "
-             "and the item carried in the scoop in orange. Beside the picture the page shows "
-             "the command, its reason and a Stop button. While the item is named, the box "
+             "drawn on it: the target thicker and in yellow, the other signs in green, an "
+             "object in the way in red, and the item carried in the scoop in orange. Beside "
+             "the picture the page shows the command, its reason, a Start button that begins "
+             "a fresh run and a Stop button. While the item is named, the box "
              "over the scoop is labeled with the category the model reads, and the reason "
              "gives its score and how many pictures agree, for example \"naming the item: "
              "Devices 0.64, 2 of 3 pictures agree\". Every run also saves about one picture a "
@@ -969,7 +1030,17 @@ def build(src: Path, dst: Path) -> None:
              "item leg. When the sign disappears behind an object it was just seen past, the "
              "robot goes around that object, at most three times. A box counts as part of the "
              "robot, never as an item or an obstacle, when at least half of it lies in the "
-             "scoop region or its bottom edge is below 0.92 of the picture height."),
+             "scoop region or its bottom edge is below 0.92 of the picture height, and a box "
+             "that holds a whole sign the camera reads is that sign's paper, never an "
+             "obstacle."),
+        para("The newest build can also deliver several items from one Start. It splits the "
+             "part of the scoop that differs from the empty photo into separate patches, one "
+             "per item, names each, and delivers the surest reading first. At the sign the "
+             "beeping ends once that item's own place matches the empty photo for 1 s; when "
+             "the scoop then holds still for 3 s with items left, the robot names the next "
+             "item and looks for its sign. Items touching each other read as one. This was "
+             "checked on test pictures and in a replay of the loop, not yet with real items "
+             "on the robot."),
         h2("5.5 Robot Control and Safety"),
         para("The ESP32 serves a small web interface on the shared Wi-Fi network. The "
              "laptop's command is GET /cmd?d=X&s=N, where d is L, R, F or S and s is a speed "
@@ -981,13 +1052,16 @@ def build(src: Path, dst: Path) -> None:
              "sound the buzzer (/beep), switch the blue light (/blue), report the robot's "
              "state (/health) and set its Wi-Fi network (/wifi)."),
         para("Safety and emergency stop.", keep_next=True),
-        bullet("Stop button on the laptop's page: ends the run and sends S at once."),
+        bullet("Stop button on the laptop's page: ends the run and sends S at once. The Start "
+               "button begins a run only while the loop is stopped."),
         bullet("Motor battery switch on the robot: cuts the motors by hand, whatever the "
                "software does."),
         bullet("Watchdog on the ESP32: the motors stop when no command arrives for 0.6 s, so "
                "a crashed or closed laptop program, or a Wi-Fi drop, stops the robot."),
         bullet("Stale video: the laptop sends S when the newest picture is more than 1 s old "
-               "or the picture freezes."),
+               "or the picture freezes. When a lost or late picture is followed by a fresh one "
+               "within 10 s and the robot answers a stop, the run goes on where it was; "
+               "otherwise the robot stays stopped until the operator starts it again."),
         bullet("Short steps: no move lasts longer than 0.30 s before the robot stops and "
                "looks again."),
         bullet("Lights: green when the robot is ready on Wi-Fi, yellow while driving, red when "
@@ -1004,6 +1078,11 @@ def build(src: Path, dst: Path) -> None:
     trial_rows = [["Trial", "What was tried", "What happened", "Arrived"]]
     trial_rows += [[str(i), what, result, arrived]
                    for i, (_, _, what, result, arrived) in enumerate(TRIALS, 1)]
+    sort_rows = [["Trial", "Item in the scoop", "Named (confidence, time after Start)",
+                  "What happened", "Arrived"]]
+    sort_rows += [[str(i), item, named, what, arrived]
+                  for i, (_, _, _, item, named, what, arrived)
+                  in enumerate(SORT_TRIALS, len(TRIALS) + 1)]
     emit(
         h1("6. TESTING AND EVALUATION"),
         h2("6.1 Computer Vision Testing"),
@@ -1062,12 +1141,13 @@ def build(src: Path, dst: Path) -> None:
              "confident mistake is not enough to send an item to the wrong container."),
         h2("6.5 Unseen Situations"),
         para("The 897 test images are unseen samples: neither they nor any near copy of them "
-             "was used in training (Section 3.5). Beyond them, the robot was tested in three "
+             "was used in training (Section 3.5). Beyond them, the robot was tested in four "
              "scenarios that no part of the system was trained or tuned on:"),
         labeled("Obstacle in the path.",
-                "A bottle standing between the robot and the sign, in trials 7 and 8 "
-                "(Section 6.7). The robot turned away from it, drove past it and found the "
-                "sign again both times."),
+                "An object standing between the robot and the sign: a bottle in trials 7, 8 "
+                "and 14, and an object the detector called a suitcase in trial 13 (Section "
+                "6.7). The robot turned away from it, drove past it and found the sign again "
+                "each time."),
         labeled("Other signs beside the target.",
                 "In trial 3 the Tools and Boards signs stood beside the target Power sign. "
                 "The robot scanned past both and stopped at the Power sign."),
@@ -1077,7 +1157,14 @@ def build(src: Path, dst: Path) -> None:
                 "the picture height, and the model named the board Tools (0.70): the floor "
                 "above the scoop reads as Tools even with the scoop empty. With the region cut "
                 "to the scoop alone, a replay of the same recorded pictures named it Boards "
-                "(0.84) on the third picture, and the robot now uses that region."),
+                "(0.84) on the third picture. The robot now names only what lies in the scoop "
+                "(Section 4.6). In the live trials 9 to 16 it named an Arduino board, "
+                "scissors, a computer mouse and a cable right in seven of eight trials; the "
+                "wrong one came while a hand was still over the scoop."),
+        labeled("A sign lying flat.",
+                "In trial 15 the target sign lay flat on the floor instead of standing. The "
+                "marker detector read it in 1 of the run's 292 pictures, and the robot did "
+                "not find it (Section 6.7)."),
         h2("6.6 Test 1: Figure-8 Line Detection and Tracking"),
         para("Test 1 asks the robot to detect and follow a figure-8 line. The laptop loop has "
              "a line-following rule for it (src/robot/figure8.py): it traces the line from "
@@ -1087,13 +1174,16 @@ def build(src: Path, dst: Path) -> None:
              "stay provisional until the taped track is filmed, and it has not yet been run "
              "on the course's figure-8 track, so this report has no Test 1 result."),
         h2("6.7 Test 2: Object Sorting"),
-        para("Test 2 is the Object Sorting task. The group ran eight logged floor trials on "
-             "December 18 and 19, 2026, building up from the sign leg alone to the whole "
-             "deliver phase (Table [trials]). Appendix D names each trial's log."),
+        para("Test 2 is the Object Sorting task. The group ran sixteen logged floor trials on "
+             "December 18 and 19, 2026, in two sets. The first eight built up from the sign "
+             "leg alone to the whole deliver phase (Table [trials]). In the other eight, the "
+             "five-class model named the item in the scoop and the robot drove to that "
+             "category's sign (Table [sort-trials]). Appendix D names each trial's log."),
         table(trial_rows, [700, 3000, 4560, 1100]),
-        caption("Table [trials]. Floor trials of Harvs Rover, December 18 and 19, 2026."),
-        para("The sign leg reached its sign in all six trials that drove to one (1 to 4, 7 "
-             "and 8). Trials 5 and 6 started with an Arduino board already in the scoop, and "
+        caption("Table [trials]. Floor trials 1 to 8 of Harvs Rover, December 18 and 19, "
+                "2026."),
+        para("In trials 1 to 8 the sign leg reached its sign in all six trials that drove to "
+             "one (1 to 4, 7 and 8). Trials 5 and 6 started with an Arduino board already in the scoop, and "
              "the item finder, which accepts any object, took a storage bin and then a bottle "
              "on the floor for the item, as the group found in each trial's saved pictures. "
              "The robot since skips the item search when the first picture shows the scoop "
@@ -1101,14 +1191,35 @@ def build(src: Path, dst: Path) -> None:
              "whole: the robot turned right away from the bottle at 0.24 of the picture "
              "width, drove two steps past it, found the sign again, reached it at 9.9 s and "
              "waited until the item was lifted out at 21.2 s."),
-        para("The complete sort, in which the robot finds a loose item, is loaded and names "
-             "the item before delivering it, has not yet been run in one trial. In a "
-             "camera-only check of that sequence with the motors off, the laptop found the "
-             "item, saw the scoop change and named it Devices (0.62), choosing sign 23. The "
-             "group's review of the saved pictures found that the scoop's empty look had been "
-             "taken with the item already inside, so the change it saw was the item being "
-             "taken out, and the model named the empty scoop. The naming is therefore not yet "
-             "shown correct in a live run."),
+        table(sort_rows, [700, 1300, 2200, 4060, 1100]),
+        caption("Table [sort-trials]. Sort trials of Harvs Rover, December 19, 2026. Time "
+                "is counted from the Start of each trial."),
+        para("In trials 9 to 16 the item was in the scoop at Start, as each trial's saved "
+             "pictures show, and in trials 10 to 14 the item search was switched off. The "
+             "robot named the item in all eight trials and named it right in seven. Seven "
+             "names came 0.7 to 1.4 s after Start. In trial 16 a hand was still over the "
+             "scoop, and the model named the cable Tools (0.84) after 13.7 s of answers that "
+             "changed between Tools and Devices."),
+        para("The robot reached the named category's sign in six of the eight trials. In "
+             "trial 9 a video stall stopped the run first. In trial 15 the Cables sign lay "
+             "flat on the floor. The marker detector read it in only 1 of the run's 292 "
+             "pictures, at 13:50:28 on the laptop clock, squashed to 0.26 of the picture's "
+             "width and 0.06 of its height, about 4 to 1. The sign leg decides from the "
+             "picture in front of it, and the pictures after that one missed the sign, so "
+             "the robot kept scanning until the operator stopped it. In the same pictures "
+             "the upright signs 21, 22 and 23 were read 8, 36 and 25 times. With looser "
+             "detector settings a replay of the 292 pictures read the flat sign in 2, and "
+             "with the pictures enlarged twice, in none. The signs must stand upright "
+             "(Section 8)."),
+        para("The unloading check ran in trial 16: the beeping stopped 1.2 s and the blue "
+             "light 2.1 s after the cable was lifted out of the scoop, as timed from the "
+             "run's saved pictures. In trials 10 to 14 the log shows no unloading: the "
+             "operator stopped each run at the sign."),
+        para("The complete sort, in which the robot finds a loose item on the floor, is "
+             "loaded and names the item before delivering it, has not yet been run in one "
+             "trial: in every trial that carried an item, a person put it in the scoop. "
+             "Several "
+             "items from one Start (Section 5.4) have not yet been run on the robot."),
     )
 
     # ==============================================================================
@@ -1144,26 +1255,35 @@ def build(src: Path, dst: Path) -> None:
              "Devices; Section 6.3), not random errors, and most wrong answers are uncertain "
              "(Section 6.4). The two most confident mistakes are a battery photo named "
              "Devices (0.92) and an Open Images tool photo named Cables (0.86)."),
-        para("On the robot, both wrong namings recorded so far came from what the model was "
-             "shown: a naming region that included the floor above the scoop (Section 6.5), "
-             "and an empty scoop taken for a loaded one (Section 6.7). On the floor the "
-             "arrivals were reliable but slow when the sign had to be found: trials 2 and 3 "
-             "took about 38 s, most of it scanning, against 9.7 to 13.1 s in the other four."),
+        para("On the robot, all three wrong namings recorded so far came from what the model "
+             "was shown: a naming region that included the floor above the scoop (Section "
+             "6.5), an empty scoop taken for a loaded one (Section 8), and a hand over the "
+             "scoop in trial 16 (Section 6.7). On the floor the arrivals were slow when the "
+             "sign had to be found: trials 2, 3, 11 and 16 took 37.9 to 63.9 s, most of it "
+             "scanning, against 9.7 to 22.4 s in the other eight arrivals."),
         h2("7.4 Robot Performance Results"),
         para("Table [robot] sums up the floor trials of Section 6.7."),
         table([["Measure", "Result", "Trials"],
-               ["Reached the target sign", "6 of 6", "1 to 4, 7, 8"],
-               ["Time to reach the sign", "9.7, 9.9, 12.0, 13.1, 37.9 and 38.4 s",
-                "1, 8, 7, 4, 3, 2"],
+               ["Reached the target sign", "12 of 14", "1 to 4, 7 to 16; missed 9, 15"],
+               ["Time from Start to the sign", "median 14.5 s, 9.7 to 63.9 s",
+                "the 12 arrivals"],
                ["Steps to reach the sign in view", "11", "1"],
-               ["Passed the obstacle in the path", "2 of 2", "7, 8"],
-               ["Deliver phase with the unloading confirmed", "1 of 2", "7, 8"],
+               ["Passed an object in the path", "4 of 4", "7, 8, 13, 14"],
+               ["Named the item in the scoop; named it right", "8 of 8; 7 of 8",
+                "9 to 16; wrong in 16"],
+               ["Time from Start to the name", "0.7 to 1.4 s; 13.7 s in trial 16",
+                "9 to 16"],
+               ["Deliver phase with the unloading confirmed", "2 of 3",
+                "7, 8, 16; 10 to 14 stopped at the sign"],
                ["Item search chose the intended item", "0 of 2", "5, 6"],
+               ["Found a sign lying flat", "0 of 1", "15"],
+               ["Several items from one Start", "not yet run", "none"],
                ["Complete sort (find, load, name, deliver)", "not yet run", "none"]],
-              [4200, 3200, 1960]),
+              [4200, 3000, 2160]),
         caption("Table [robot]. Results of Harvs Rover's floor trials."),
-        para("The deliver phase works; the find and name phases are the ones still to be "
-             "shown on the floor."),
+        para("The name and deliver phases work with the item in the scoop at Start and the "
+             "signs standing; finding a loose item is the phase still to be shown on the "
+             "floor."),
         h2("7.5 Real-Time Response and Integration"),
         para("Every command, every decision and the age of every picture the robot acted on "
              "are timed in the run logs on the laptop, an AMD Ryzen 5 PRO 5650U laptop. Table "
@@ -1174,18 +1294,24 @@ def build(src: Path, dst: Path) -> None:
                ["The same, trial 8", "31 ms", "78 ms", "187 ms", "573 answered commands"],
                ["Decision time per tick", "15 ms", "141 ms", "469 ms", "trial 8"],
                ["Age of the picture decided from", "31 ms", "171 ms", "500 ms", "trial 8"],
+               ["Robot's reply to a command", "16 ms", "47 ms", "94 ms",
+                "2,305 answered commands, trials 9 to 16"],
+               ["Decision time per tick", "63 ms", "438 ms", "1,000 ms", "trials 9 to 16"],
+               ["Age of the picture decided from", "94 ms", "454 ms", "1,000 ms",
+                "trials 9 to 16"],
                ["Five-class model, one picture", "62 ms", "117 ms", "262 ms",
                 "897 test images"]],
               [3060, 1100, 1300, 1300, 2600]),
         caption("Table [latency]. Response times of Harvs Rover's loop, measured on the "
                 "laptop."),
         para("A reply cannot take longer than 200 ms, because the laptop stops waiting then: "
-             "in the eight trials 208 of 2,330 commands (8.9%) got no reply in time, 113 of "
-             "them in trial 4 after its Wi-Fi link dropped, and in trial 8 only 10 of 583. A "
-             "missed reply costs one tick, and the ESP32's 0.6 s watchdog stops the wheels if "
-             "the commands stay away. The robot's pace is set by its steps, not by the "
-             "vision: each 0.10 s or 0.30 s move is followed by a 0.5 s settling stop, while a "
-             "decision takes a median of 15 ms."),
+             "in trials 1 to 8, 208 of 2,330 commands (8.9%) got no reply in time, 113 of "
+             "them in trial 4 after its Wi-Fi link dropped, and in trial 8 only 10 of 583. In "
+             "trials 9 to 16, 28 of 2,333 commands (1.2%) got no reply, 17 of them in trial "
+             "12. A missed reply costs one tick, and the ESP32's 0.6 s watchdog stops the "
+             "wheels if the commands stay away. The robot's pace is set by its steps, not by "
+             "the vision: each 0.10 s or 0.30 s move is followed by a 0.5 s settling stop. A "
+             "decision took a median of 15 ms in trial 8 and 63 ms in trials 9 to 16."),
     )
 
     # ==============================================================================
@@ -1195,19 +1321,31 @@ def build(src: Path, dst: Path) -> None:
         h1("8. PROBLEMS ENCOUNTERED AND LIMITATIONS"),
         para("The dataset was assembled from public sources, so its labels come from folder "
              "names and search terms and were not checked by hand, and none of its pictures "
-             "come from the robot's own camera; the recorded robot video (Section 6.5) is the "
-             "only check of the model on the robot's view. Tools rests on one source, Open "
+             "come from the robot's own camera; the recorded robot video and the eight live "
+             "trials (Section 6.5) are the only checks of the model on the robot's view. "
+             "Tools rests on one source, Open "
              "Images, and Cables on 192 images, so these two categories are the least "
              "certain. The model also names exactly one of the five categories; an item "
              "outside them is only held back when its score stays below the robot's "
              "acceptance level. On the robot, the group met these problems:"),
         labeled("Wi-Fi and video drops.",
-                "The video went stale and stopped trials 1 and 7, and in a camera-only "
+                "The video went stale and stopped trials 1, 7 and 9, and in a camera-only "
                 "session of 55 starts the video went stale 53 times. In trial 4 the Wi-Fi "
-                "link dropped after the arrival and 113 commands got no reply. Each of these "
-                "drops came while the robot stood still, and the laptop held it stopped in a "
-                "fault state until the video came back; a run cannot finish without the "
-                "video."),
+                "link dropped after the arrival and 113 commands got no reply. The robot now "
+                "goes on by itself when the video returns within 10 s (Section 5.5): in "
+                "trials 11, 13 and 16 the video stalled 4, 1 and 6 times, and each time the "
+                "run went on within 0.1 s. In trial 9 the video also came back at once, but "
+                "the run stayed stopped; its log does not record the setting for going on, so "
+                "the cause is not known. In trial 12, 17 commands and the operator's Stop got "
+                "no reply. A run cannot finish without the video."),
+        labeled("A sign lying flat.",
+                "Laid flat on the floor in trial 15, the Cables sign was read in 1 of 292 "
+                "pictures, and the robot scanned for 45 s without finding it (Section 6.7). "
+                "The container signs must stand upright."),
+        labeled("Hand over the scoop.",
+                "In trial 16 the robot named the cable while a hand was still over the scoop, "
+                "and named it Tools (0.84) after 13.7 s of answers that changed between Tools "
+                "and Devices."),
         labeled("Turn overshoot.",
                 "Without wheel encoders a turn is a timed step. In a floor test of single "
                 "steps, a 0.10 s turn moved the sign 0.19 to 0.20 of the picture width. In "
@@ -1216,19 +1354,24 @@ def build(src: Path, dst: Path) -> None:
                 "the view 0.42 to 0.49 of its width, and the robot swung past the sign from "
                 "side to side eight times. The detector now runs only while the robot stands "
                 "still; in trial 8 one turn step still swung the sign from 0.29 left to 0.24 "
-                "right of the middle, and the next one centered it."),
+                "right of the middle, and the next one centered it. In trials 11 and 16 the "
+                "robot still turned from side to side 13 and 8 times while centering on the "
+                "sign, with the sign 0.10 to 0.36 of the width off the middle."),
         labeled("Item finder.",
                 "The detector knows everyday objects, not the five categories, so the item "
                 "finder accepts any object; it took a storage bin and a bottle in trials 5 "
-                "and 6. The robot now skips the search when it starts loaded."),
+                "and 6. The robot now skips the search when it starts loaded, and the search "
+                "can be switched off, as in trials 10 to 14."),
         labeled("Naming region.",
                 "The first region the model named reached above the scoop, and the floor there "
                 "reads as Tools; an Arduino board was named Tools until the region was cut to "
                 "the scoop alone (Section 6.5)."),
         labeled("Scoop reference.",
-                "The loading check compares the scoop with its empty look. When that look "
-                "was taken with an item already inside, an empty scoop read as changed and "
-                "was named Devices (Section 6.7)."),
+                "The loading check compares the scoop with its empty look. In a camera-only "
+                "check with the motors off, that look was learned at the arrival with the item "
+                "already inside, so taking the item out read as loading, and the model named "
+                "the empty scoop Devices (0.62). The robot now compares the scoop with a photo "
+                "of it taken empty before the run (Section 4.6)."),
         labeled("Blurred pictures.",
                 "A picture blurred by a turn can hide the sign; in trial 2 this made the "
                 "scan turn a full circle before the robot found the sign again. The robot now "
@@ -1268,21 +1411,28 @@ def build(src: Path, dst: Path) -> None:
              f"group's 90% target."),
         para("The group connected this vision to Harvs Rover through a SEE, DECIDE and ACT "
              "loop on the laptop that follows the Laboratory Activity 7 design, and an ESP32 "
-             "controller that stops by itself when commands stop. In the floor trials the "
-             "robot reached its target sign every time it drove to one and carried an item "
-             "around an obstacle to its sign. The complete sort, with the robot finding a "
-             "loose item and naming it before delivery, and the Figure-8 test remain to be "
-             "shown."),
-        para("The vision keeps up with the robot on a laptop processor alone: the five-class "
-             "model names a picture in a median of 62 ms and a decision takes a median of "
-             "15 ms, while the robot's replies over Wi-Fi take a median of 31 ms. The robot's "
+             "controller that stops by itself when commands stop. In sixteen floor trials "
+             "the robot reached its target sign in 12 of the 14 it drove to, and four times "
+             "carried an item past an object in its path to the sign. With the item in the "
+             "scoop at Start, the five-class model named it right in seven of eight live "
+             "trials, and the robot drove to that category's sign. A sign laid flat on the "
+             "floor was not found, so the signs must stand upright. The complete sort, with "
+             "the robot finding a loose item on the floor, and the Figure-8 test remain to "
+             "be shown."),
+        para("The vision keeps up with the robot on a laptop processor alone, an AMD Ryzen 5 "
+             "PRO 5650U: the five-class model names a picture in a median of 62 ms, and in "
+             "the sort trials a decision took a median of 63 ms and the robot's replies over "
+             "Wi-Fi a median of 16 ms. The robot's "
              "pace is set by its short steps and settling stops, which keep each decision on "
              "a picture taken while the robot stands still."),
         h2("9.2 Recommendations"),
         labeled("Finish the complete sort.",
-                "Run the find, load, name and deliver sequence in one trial, with the "
-                "scoop's empty look learned before loading, and count the items delivered to "
-                "the right container.", t_recommend),
+                "Run the find, load, name and deliver sequence in one trial, starting from "
+                "a loose item on the floor, then with several items from one Start (Section "
+                "5.4), and count the items delivered to the right container.", t_recommend),
+        labeled("Stand every sign upright.",
+                "Stand each container sign facing the robot's path; a sign laid flat on the "
+                "floor was read in 1 of 292 pictures (Section 6.7).", t_recommend),
         labeled("Train a detector on the five categories.",
                 "As planned in Laboratory Activity 7, so that boxes, bins and bottles are no "
                 "longer taken for the item and the category is known before loading.",
@@ -1394,16 +1544,27 @@ def build(src: Path, dst: Path) -> None:
         para("Each floor trial in Section 6.7 wrote a log with one line per decision and "
              "command, kept with the group's run records. The table names each trial's log, "
              "its start on the laptop's clock (UTC+8) and the version of the laptop code that "
-             "ran it.", keep_next=True),
+             "ran it. Trials 10 to 14 share one log, and trials 15 and 16 another.",
+             keep_next=True),
         table([["Trial", "Log", "Started (laptop clock)", "Code version"]]
               + [[str(i), name,
                   f"{name[5:9]}-{name[9:11]}-{name[11:13]} {name[14:16]}:{name[16:18]}", code]
-                 for i, (name, code, *_rest) in enumerate(TRIALS, 1)],
+                 for i, (name, code, *_rest) in enumerate(TRIALS, 1)]
+              + [[str(i), name, started, code]
+                 for i, (name, started, code, *_rest)
+                 in enumerate(SORT_TRIALS, len(TRIALS) + 1)],
               [900, 4260, 2400, 1800]),
         caption("Table [trial-logs]. The logs of the floor trials."),
         para("Every log also records the firmware version declared for the robot, eb2d136, "
-             "and the ArUco and OpenCV versions of Table [software]; the logs of trials 5 to 8 "
-             "also record the YOLO26n weights and the Ultralytics version."),
+             "and the ArUco and OpenCV versions of Table [software]; the logs of trials 5 to 16 "
+             "also record the YOLO26n weights and the Ultralytics version, and those of trials "
+             "9 to 16 a fingerprint of the five-class weights, which matches the trained "
+             "model of Appendix E. The logs of trials 9 to 16 name d1e989a as the "
+             "code version, a label kept in the laptop's settings file and not updated, so the "
+             "table gives the version of the laptop's code files instead. Those files matched "
+             "2f7a1b6 for trials 10 to 16; trial 9 started 2 minutes before two of them were "
+             "changed to their 2f7a1b6 contents, so it ran a version between 888e116 and "
+             "2f7a1b6."),
         appendix("Appendix E. Project materials"),
         para("The training script, the trained model, the robot software and the results cited "
              "in this report are published in the project repository."),
