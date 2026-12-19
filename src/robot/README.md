@@ -110,7 +110,8 @@ disarmed as above. `resume_ms` 0, the default for a profile without it, never re
 ## Dashboard and watch
 
 `live` and `watch` print `Page: http://127.0.0.1:8765/` and `Main dashboard:
-http://harvs.localhost:8765/`, and serve both on this computer only. The page (the live view, also
+http://harvs.localhost:8765/`, and serve both on this computer only. With `--open`, which the
+launchers pass, they also open the page in this computer's browser once it serves. The page (the live view, also
 at `/live`) draws the loop's own camera connection (the phone app serves one viewer at a time, so
 no second connection is opened), so it needs no second viewer.
 
@@ -547,7 +548,7 @@ beeping for the unload on one of 6.8 s.
 .venv-detector/Scripts/python src/robot/run.py live --policy src.robot.sort_mission:policy
 ```
 
-The Desktop launchers (`tools/robot-loop`) run this mission. It runs the sorting mission above
+The launchers (`HarveyRobot.cmd` and those in `tools/robot-loop`) run this mission. It runs the sorting mission above
 (`mission.py`) up to loading, unchanged.
 Once the scooper shows the item put in and the hand away, the robot holds still and names the item
 before the container leg starts:

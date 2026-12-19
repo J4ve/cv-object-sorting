@@ -15,7 +15,7 @@ rem The id goes to run.py in an environment variable, so nothing typed here is p
 set "HARVEYROBOT_TEST_ID="
 set /p "HARVEYROBOT_TEST_ID=Test id for this run (letters, digits, - _ . ; Enter skips): "
 pushd "%ROOT%"
-"%PY%" src\robot\run.py watch --policy src.robot.sort_mission:policy
+"%PY%" src\robot\run.py watch --policy src.robot.sort_mission:policy --open
 echo.
 echo Copying the run's log and pictures off this computer (its recorded frames stay here)...
 "%PY%" tools\robot-loop\copy_runs.py

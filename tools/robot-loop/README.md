@@ -7,6 +7,24 @@ the scooper with the five-class model, and goes to that class's sign), and drive
 through its guarded `/cmd` route. It is a tool for the robot work planned for the Final project and is not part
 of the Midterm deliverable.
 
+## Run it from the repository: HarveyRobot.cmd
+
+`HarveyRobot.cmd`, at the top of the repository, runs the loop from the repository's own files, with
+no copy elsewhere. Double-click it, or a Desktop shortcut to it (right-click the file, then Send to,
+Desktop (create shortcut)).
+
+<table>
+  <tr><th>When</th><th>What it does</th></tr>
+  <tr><td>First run on a computer</td><td>Runs <code>install.py</code> with the repository itself as <code>--dest</code>, so nothing is copied: it creates <code>.venv-detector</code> in the repository, installs the pinned versions, downloads <code>yolo26n.pt</code> into <code>src/robot</code>, checks that the five-class model runs, and writes <code>src/robot/profile.json</code> and <code>src/robot/runs.json</code>, keeping either if it exists. It needs Python 3.12 (<code>py -3.12</code>, or <code>python</code> at 3.12) and the Internet once. It runs again while <code>.venv-detector</code> or the profile is missing, so a setup cut short starts over.</td></tr>
+  <tr><td>Every run</td><td>Shows the commit it runs from and asks for the mode. Enter starts watch, which sends the robot nothing. Typing <code>live</code> starts live, which can move the wheels, after the motor warning. Anything else starts watch. It then runs <code>HarveyRobot-watch.cmd</code> or <code>HarveyRobot-live.cmd</code> below, from this folder.</td></tr>
+</table>
+
+On the live view, Start starts a fresh run and Stop stops it; in the console, `arm`, `stop` and `quit`
+do the same as in the launchers below. A new profile has install.py's default camera and robot
+addresses: when the page shows no picture, set the phones' addresses with Swap a phone on the main
+dashboard. The mission's own settings, `src/robot/mission.json` and `src/robot/sorting.json`, are read
+when they exist, and git ignores both.
+
 ## Install (while online)
 
 On a laptop with no Python, use [`tools/laptop-setup`](../laptop-setup/README.md) instead: one
@@ -40,8 +58,8 @@ laptop, the installer says so: runs then stay on the laptop.
 
 <table>
   <tr><th>Launcher</th><th>What it does</th><th>Can move the wheels?</th></tr>
-  <tr><td><code>HarveyRobot-watch.cmd</code></td><td>Runs <code>watch</code> with the sort-by-class mission. It opens the camera and the page on this computer, and shows each move as "would send".</td><td>No. It opens no connection to the robot.</td></tr>
-  <tr><td><code>HarveyRobot-live.cmd</code></td><td>Prints the motor warning, waits for a key, then runs <code>live</code> with the sort-by-class mission. Nothing moves until you type <code>arm</code>.</td><td>Yes.</td></tr>
+  <tr><td><code>HarveyRobot-watch.cmd</code></td><td>Runs <code>watch</code> with the sort-by-class mission. It opens the camera and the page on this computer, opens the page in the browser, and shows each move as "would send".</td><td>No. It opens no connection to the robot.</td></tr>
+  <tr><td><code>HarveyRobot-live.cmd</code></td><td>Prints the motor warning, waits for a key, then runs <code>live</code> with the sort-by-class mission and opens the page in the browser. Nothing moves until you type <code>arm</code> or press Start on the page.</td><td>Yes.</td></tr>
 </table>
 
 The portable zip (see [`tools/laptop-setup`](../laptop-setup/README.md)) has no `.venv-detector`: its

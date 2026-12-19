@@ -5,7 +5,8 @@ layout, creates a Python environment there at the versions pinned in requirement
 PyTorch, torchvision and Ultralytics), downloads the YOLO26n weights, checks that the five-class model
 loads, writes profile.json and runs.json (where copy_runs.py pushes each run's log and pictures), and
 writes the two launchers into `--launchers`.
-Run it while online, from the repository root.
+Run it while online, from the repository root. With `--dest` naming this repository itself, nothing is
+copied: the loop is set up to run from the repository's own files, as HarveyRobot.cmd does on its first run.
 
 Run with Python 3.12: python tools/robot-loop/install.py --dest C:\\Users\\<you>\\Desktop\\HarveyRobotLoop --launchers C:\\Users\\<you>\\Desktop
 """
@@ -40,6 +41,9 @@ def run(cmd: list, cwd=None) -> None:
 
 
 def copy_loop(dest: Path) -> None:
+    if dest.exists() and dest.samefile(ROOT):
+        print(f"Setting up the loop to run from this repository, {dest}: nothing to copy")
+        return
     print(f"Copying the loop into {dest}")
     for rel in [PINNED] + LOOP_FILES:
         target = dest / rel
