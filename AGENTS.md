@@ -31,7 +31,7 @@ classifier, and RealWaste's landfill origin is stated once, in 3.1.
 
 The Final report (`docs/Final - *.docx`, `.pdf`) is the exception: it describes the five-class
 dataset (Boards, Power, Tools, Devices, Cables) and its EfficientNet-B0 model as the project's
-work, names RealWaste only once (1.1, as the Midterm's dataset), and fills the seven
+work, mentions the Midterm's earlier dataset once (1.1) without naming it, and fills the seven
 Final-only sections with the robot work, following Laboratory Activity 7. Every robot claim
 cites code, a run log or a results file; what has not run on the robot (Test 1, naming in a live
 run) is said to be unrun.
