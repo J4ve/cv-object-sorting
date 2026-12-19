@@ -62,3 +62,4 @@ tools/camera-guess/camera-address.txt
 
 # The five-class item model is committed (about 16 MB, under the 50 MB limit)
 !models/five_class/*.pt
+!models/five_class/*/*.pt
