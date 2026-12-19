@@ -561,6 +561,7 @@ before the container leg starts:
   <tr><td>No class in time</td><td>The robot stays stopped and keeps naming the item until the pictures agree; after <code>identify_s</code> the reason says it is still trying. It never drives to a guessed sign.</td></tr>
   <tr><td>Arm while carrying</td><td>As the sorting mission keeps the carried item through an arm, it keeps the chosen class and its sign too: the item is not named again.</td></tr>
   <tr><td>Item lost on the way</td><td>When the sorting mission starts again from the item (the scooper looked empty on the way to the sign), the next item is named again before any sign is chosen.</td></tr>
+  <tr><td>Scooper changed on the way</td><td>With the empty scooper's look saved, a scooper that changes by 0.14 or more and holds still for 3 s (a change of light, or another item swapped in) is named again while the robot stands between steps, without stopping it. <code>agree_frames</code> pictures of the same class keep the sign; 5 pictures in a row of another class change it. The sign changes this way at most once per item, so an item the model reads two ways cannot turn the robot from sign to sign.</td></tr>
 </table>
 
 ### Several items from one Start

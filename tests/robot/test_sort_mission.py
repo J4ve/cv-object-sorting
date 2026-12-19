@@ -320,6 +320,50 @@ class FreshEachItem(unittest.TestCase):
         self.assertTrue(any("checked the item again: still Tools 0.95" in reason for reason in reasons), reasons)
         self.assertFalse([reason for reason in reasons if reason.endswith("[naming]")], reasons)
 
+    def carrying_tools_toward_its_sign(self):
+        """A rig carrying an item named Tools with the Tools sign far ahead, and two looks of the scooper
+        that differ by more than LOADED_SHARE, as the light changes them on the way; the rig shows the first."""
+        rig = Rig([("Tools", 0.95)])
+        far = picture_with_sign(0.5, 0.15, 22)
+        left, top, right, bottom = BOX
+        width = right - left
+        first = with_patch(far, PHOTOS[1], left + width * 0.25, top + 0.01, left + width * 0.75, bottom - 0.01)
+        second = with_patch(far, PHOTOS[0], left + width * 0.1, top + 0.01, right - width * 0.1, bottom - 0.01)
+        rig.mission.use_empty_look(upright(far))
+        rig.look(far, 0)
+        named = [d.reason for d in rig.hold(first, 4.0)]
+        self.assertIn("item named Tools (0.95): container is sign 22 [naming]", named)
+        return rig, first, second
+
+    def test_an_item_read_two_ways_changes_its_sign_once_and_keeps_it(self):
+        # The captain on Dec 19, on the re-check above: "be careful, it might go on a perpetual changing loop
+        # and cannot get into the sign". An item read as Cables on one look and Tools on the other changed
+        # its sign on every change of look, 8 times in 48 s, and never reached a sign.
+        rig, first, second = self.carrying_tools_toward_its_sign()
+        reasons = []
+        for _ in range(3):
+            for look, answer in ((second, ("Cables", 0.9)), (first, ("Tools", 0.9))):
+                rig.namer.answers = [answer]
+                reasons += [d.reason for d in rig.hold(look, 6.0)]
+        changes = [r for r in reasons if r.startswith("another item is in the scooper")]
+        self.assertEqual(changes, ["another item is in the scooper: named Cables (0.90), container is sign 24 [naming]"])
+        after = reasons[reasons.index(changes[0]) + 1:]
+        self.assertFalse([r for r in after if "checking the item again" in r], after)
+        self.assertEqual(rig.look(first).observed["item_class"], "Cables")
+
+    def test_on_the_way_another_class_changes_the_sign_only_after_five_pictures_agree(self):
+        rig, first, second = self.carrying_tools_toward_its_sign()
+        rig.namer.answers = [("Cables", 0.9)] * 4 + [("Tools", 0.9)]
+        reasons = [d.reason for d in rig.hold(second, 6.0)]
+        self.assertFalse([r for r in reasons if r.endswith("[naming]")], reasons)
+        self.assertTrue(any("checked the item again: still Tools 0.90" in r for r in reasons), reasons)
+        rig.namer.answers = [("Cables", 0.9)]
+        reasons = [d.reason for d in rig.hold(first, 6.0)]
+        change = "another item is in the scooper: named Cables (0.90), container is sign 24 [naming]"
+        self.assertIn(change, reasons)
+        before = reasons[:reasons.index(change)]
+        self.assertEqual(len([r for r in before if "checking the item again: Cables 0.90" in r]), 4, before)
+
     def test_with_the_empty_scooper_saved_an_item_moved_at_the_sign_keeps_the_beeping_until_it_is_out(self):
         # Bug from the camera-only check of Dec 19 (watch-20261219-mvp-arduino2): at the Devices sign a
         # remote still in the scooper read as taken out once it shifted, and the page then drew no boxes.

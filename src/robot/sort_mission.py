@@ -18,8 +18,10 @@ item detector also names the item there (NOT_ITEMS lists the names it gives the 
 item taken out while it is named clears the box, and the mission starts again from the item.
 With the empty look saved, a scooper that differs from its look when the item was named by
 LOADED_SHARE or more, held still for LOAD_STILL_S and not empty, is named again while the robot
-stands between steps, without stopping it: the same item moved or lit differently keeps its sign,
-and another item swapped in with no empty moment between them turns the robot to that item's sign.
+stands between steps, without stopping it: `agree_frames` pictures of the same class keep its sign,
+and RENAME_FRAMES pictures in a row of another class (another item swapped in with no empty moment
+between them) turn the robot to that class's sign. The sign changes this way at most once per item:
+after that the item keeps its sign until it is out, and it is not named again on the way.
 
 Several items in the scooper, with the empty look saved: where the changed patches lie apart
 (ScooperWatch.item_areas), each is named and the surest reading picks the item to deliver; the others
@@ -52,6 +54,11 @@ SETTINGS_NAME = "sorting.json"
 NOT_ITEMS = ("sink", "suitcase", "surfboard", "bowl", "toilet", "person")
 DETECTOR_NAME_CONFIDENCE = 0.5
 OUTLINE_SHAPE = 0.75   # the outline crop's least height, as a share of its width in pixels
+# Pictures in a row of another class that change the sign on the way (with agree_frames, if more).
+# One item can read two classes: in manual run 2 of Dec 19 (manual-live-20261219-134852) a
+# cable read Devices 0.82 and 0.71 between Tools readings. With three pictures and no limit, each change
+# of light named it again and could turn the robot from sign to sign without reaching one.
+RENAME_FRAMES = 5
 CLASSES = ("Boards", "Power", "Tools", "Devices", "Cables")
 DEFAULT_SETTINGS = {
     # The printed station signs: the sign generator's categories.json gives these marker IDs.
@@ -157,6 +164,7 @@ class SortingMission(Mission):
         self._others = 0           # how many other items lay apart from it when it was named
         self._checking = None      # votes while the item is named again on the way, else None
         self._checked_seq = None   # the last picture those votes read
+        self._renamed = False      # the sign changed on the way once: the item keeps it until it is out
 
     def __call__(self, frame):
         if self._all_out:
@@ -254,7 +262,8 @@ class SortingMission(Mission):
         # Arduino with a hand over the scooper between them and no empty moment, so the empty check
         # never ran and the Arduino kept the scissors' class. Against the scissors' look the Arduino
         # changed 0.77 to 0.86 of the scooper; the scissors themselves changed 0.000 for 80 s.
-        if self._chosen is None or self._named_look is None or self._legs[1].arrived_label is not None:
+        if self._chosen is None or self._named_look is None or self._legs[1].arrived_label is not None \
+                or self._renamed:
             return False
         picture = numpy.asarray(turn_upright(frame.jpeg, self._rotate))
         if scooper_edges(picture, self._settings["scooper_box"]) is None:
@@ -279,16 +288,21 @@ class SortingMission(Mission):
         pick = max(kept or readings, key=lambda r: r["confidence"])
         best, confidence = pick["class"], pick["confidence"]
         agree = self._sorting["agree_frames"]
-        self._checking = (self._checking + [best if confidence >= self._sorting["min_confidence"] else None])[-agree:]
-        if not (len(self._checking) == agree and len(set(self._checking)) == 1 and self._checking[0]):
+        change = max(RENAME_FRAMES, agree)
+        self._checking = (self._checking + [best if confidence >= self._sorting["min_confidence"] else None])[-change:]
+        kept_class = self._checking[-agree:] == [self._chosen[0]] * agree
+        other_class = len(self._checking) == change and len(set(self._checking)) == 1 \
+            and self._checking[0] not in (None, self._chosen[0])
+        if not (kept_class or other_class):
             return Decision(decision.command, "%s; checking the item again: %s %.2f" % (
                 decision.reason, best, confidence), speed=decision.speed, observed=decision.observed)
         self._checking = None
         self._named_look = ScooperWatch(self._settings["scooper_box"], still_s=LOAD_STILL_S)
         self._named_look.learn(numpy.asarray(picture))
-        if best == self._chosen[0]:
+        if kept_class:
             return Decision(decision.command, "%s; checked the item again: still %s %.2f" % (
                 decision.reason, best, confidence), speed=decision.speed, observed=decision.observed)
+        self._renamed = True
         marker = self._sorting["markers"][best]
         self._chosen = (best, marker)
         self._picked = pick.get("mask")
