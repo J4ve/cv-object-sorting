@@ -173,6 +173,7 @@ class GoToSign:
         self._words = words
         self._still_s = still_s  # how long the changed scooper holds still before the leg ends
         self.obstacles = None    # with "avoid": a function from a picture to the boxes of what it shows
+        self.empty_look = None   # an upright picture of the empty scooper, the look an arrival compares against
         self.seen = None         # the boxes it gave for the newest picture, until the caller takes them
         self.reset()
 
@@ -382,6 +383,8 @@ class GoToSign:
             self._arrived_at = self._clock()
             self.arrived_label = name
             self._scooper = ScooperWatch(settings["scooper_box"], still_s=self._still_s)
+            if self.empty_look is not None:
+                self._scooper.learn(self.empty_look)
             observed["beep"] = True
             return Decision("S", "arrived: %s %s %.2f" % (name, measure, size), observed=observed)
         if round(abs(offset), 6) > settings["center"]:

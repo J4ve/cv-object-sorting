@@ -27,6 +27,12 @@ at the sign, or the scooper looks empty on the way, the mission starts again fro
 A start whose first picture shows the scooper already holding something (see LOADED_EDGES) skips the
 item: the mission goes straight to the sign, and objects in the path are obstacles, never the item.
 
+With a saved picture of the empty scooper (EMPTY_LOOK_NAME beside the profile, made by
+save_empty_scooper.py), every scooper check compares against that look instead: the start, the
+arrival at the item, the way to the sign, and the search for an item, where an item put in the
+scooper and held still for LOAD_STILL_S counts as a start with the item in. The box for the item in
+the scooper is then where the scooper differs from its empty look.
+
 Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by both legs; the
 container is `marker_id`) and `classes`, `confidence`, `arrive_bottom` and `name` for the item.
 `classes` ["any"] takes a box of any class as the item, and `name` is what the page calls it: an
@@ -42,6 +48,7 @@ from src.robot.controller import Decision
 from src.robot.goto_item import TIE_RATIO, WEIGHTS, YoloDetector, turn_upright
 from src.robot.goto_sign import ArucoSigns, GoToSign, check_settings as check_sign_settings, check_speeds, \
     of_the_robot
+from src.robot.scooper import ScooperWatch
 
 SETTINGS_NAME = "mission.json"
 ITEM_DEFAULTS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5,
@@ -73,6 +80,13 @@ EMPTY_EDGES = 0.015
 # have a strip mean under 30, all others over 45: a strip darker than this shows no scooper at all,
 # and a start waits for a picture that does before the search may move.
 DARK_MEAN = 40
+# The camera-only check of Dec 19 (watch-20261219-mvp-items) learned the look at arrival with the USB
+# cable already in the scooper: no empty scooper matched it afterward, so the cable's box and class
+# stayed through a battery, scissors, a mouse and an ultrasonic board. Against a saved picture of the
+# empty scooper, the share of changed pixels read 0.000 to 0.013 empty, and 0.19 (the battery) to 1.0
+# (the mouse) with an item in. An item reads as in at the scooper watch's own share, LOADED_SHARE.
+EMPTY_LOOK_NAME = "scooper_empty.png"
+LOADED_SHARE = 0.14
 # The detector takes about 0.14 s a picture on the laptop, longer than a 0.1 s tick, so it runs for
 # the scene only while the robot stands still: on a tick that starts, runs or ends a move it would end
 # a short step late. Test 1's third floor run (live-20261219-062651-472081) ran it on the tick that
@@ -156,6 +170,9 @@ class Mission:
         self._legs = [item or GoToItemSteps(clock=clock), container or GoToSign(clock=clock)]
         self._settings = settings
         self._preset = None
+        self._empty_look = None   # the empty scooper as an upright RGB picture, or None
+        self._empty_file = None   # where it is saved, read again at each arm when it changed
+        self._empty_stamp = None
         if settings:
             self._give(settings)
         self.reset()
@@ -196,10 +213,37 @@ class Mission:
             item._detector = YoloDetector(str(WEIGHTS))
         if container._detector is None:
             container._detector = ArucoSigns()
+        self._empty_file = Path(folder) / EMPTY_LOOK_NAME
+        self._read_empty_look()
+
+    def use_empty_look(self, rgb):
+        """The empty scooper's look from an upright RGB picture, or None to learn it at each arrival."""
+        self._empty_look = None if rgb is None else numpy.asarray(rgb)
+        self._legs[0].empty_look = self._empty_look
+
+    def _read_empty_look(self):
+        if self._empty_file is None:
+            return
+        stamp = self._empty_file.stat().st_mtime_ns if self._empty_file.exists() else None
+        if stamp == self._empty_stamp:
+            return
+        self._empty_stamp = stamp
+        if stamp is None:
+            self.use_empty_look(None)
+            return
+        from PIL import Image
+        with Image.open(self._empty_file) as picture:
+            self.use_empty_look(picture.convert("RGB"))
+
+    def _watch_from_empty(self, still_s=LOAD_STILL_S):
+        watch = ScooperWatch(self._settings["scooper_box"], still_s=still_s)
+        watch.learn(self._empty_look)
+        return watch
 
     def reset(self):
         """Called at every arm. While an item is carried only the way to the sign starts again; the item
         leg keeps the empty scooper's look, so an item taken out on the way is still noticed."""
+        self._read_empty_look()
         if getattr(self, "_held", None) is not None and not self._legs[1].finished:
             self._empty_since = None
             self._legs[1].reset()
@@ -212,6 +256,8 @@ class Mission:
         self._empty_since = None  # the time of the first picture of an empty-looking scooper in a row
         self._check_start = True  # no picture of this start has shown the scooper yet
         self._started_loaded = False
+        self._put_in_watch = None  # while looking for an item: the scooper against its saved empty look
+        self._loaded_box = None    # where the scooper differed from its empty look when an item was found in it
         self._scene = []          # the item detector's boxes for the newest picture it saw
         self._scene_t = None      # that picture's time
         for leg in self._legs:
@@ -221,10 +267,14 @@ class Mission:
         """Whether the scooper has looked empty for EMPTY_S by now: like its look learned before loading,
         or, after a start with the item already in, as plain as an empty scooper."""
         item, container = self._legs
-        if self._leg != 1 or container.arrived_label is not None:
+        if self._held is None or container.arrived_label is not None:
             return False
         picture = numpy.asarray(turn_upright(frame.jpeg, item._rotate))
-        if self._started_loaded:
+        if self._empty_look is not None:
+            if scooper_edges(picture, self._settings["scooper_box"]) is None:
+                return False
+            empty = self._watch_from_empty().look(picture, frame.t)["changed"] <= EMPTY_SHARE
+        elif self._started_loaded:
             edges = scooper_edges(picture, self._settings["scooper_box"])
             if edges is None:
                 return False
@@ -242,20 +292,44 @@ class Mission:
         """Whether the scooper holds something on the first picture of a fresh start that shows it, or
         None while the pictures are too dark to show it."""
         item = self._legs[0]
-        edges = scooper_edges(numpy.asarray(turn_upright(frame.jpeg, item._rotate)), self._settings["scooper_box"])
+        picture = numpy.asarray(turn_upright(frame.jpeg, item._rotate))
+        edges = scooper_edges(picture, self._settings["scooper_box"])
         if edges is None:
             return None
         self._check_start = False
-        return edges >= LOADED_EDGES
+        if self._empty_look is None:
+            return edges >= LOADED_EDGES
+        watch = self._watch_from_empty()
+        if watch.look(picture, frame.t)["changed"] < LOADED_SHARE:
+            return False
+        self._loaded_box = watch.changed_box()
+        return True
+
+    def _put_in(self, frame):
+        """Whether, while the robot looks for an item, one has been put in the scooper: it differs from
+        the saved empty look and has held still for LOAD_STILL_S, so the hand is away."""
+        if self._empty_look is None or self._leg != 0 or self._held is not None \
+                or self._legs[0]._arrived_at is not None:
+            return False
+        picture = numpy.asarray(turn_upright(frame.jpeg, self._legs[0]._rotate))
+        if scooper_edges(picture, self._settings["scooper_box"]) is None:
+            return False  # a dark picture differs from any look
+        if self._put_in_watch is None:
+            self._put_in_watch = self._watch_from_empty()
+        if self._put_in_watch.look(picture, frame.t)["item"] != "out":
+            return False
+        self._loaded_box = self._put_in_watch.changed_box()
+        return True
 
     def __call__(self, frame):
         started_loaded = self._check_start and self._loaded_at_start(frame)
         if started_loaded is None:
             return Decision("S", "picture too dark to see the scooper: waiting [item]")
-        if started_loaded:
+        put_in = not started_loaded and self._put_in(frame)
+        if started_loaded or put_in:
             self._leg, self._started_loaded = 1, True
             self._held = {"label": "%s in scooper" % (self._settings["name"] or "item"), "confidence": 1.0,
-                          "kind": "held", "box": list(self._settings["scooper_box"])}
+                          "kind": "held", "box": self._loaded_box or list(self._settings["scooper_box"])}
         if self._leg == 0 and self._legs[0].finished:
             self._leg = 1
         if self._held and self._lost_on_the_way(frame):
@@ -290,12 +364,19 @@ class Mission:
                 self._scene_t = frame.t
             if self._scene_t is not None and frame.t - self._scene_t <= SCENE_KEEP_S:
                 boxes += self._scene
+        # The detector takes the scooper itself for a sink, a suitcase or a surfboard, and the item in it
+        # for whatever it resembles (watch-20261219-mvp-items); the held box alone stands for the scooper.
+        boxes = [box for box in boxes if box.get("kind") or box["label"].startswith("sign ")
+                 or not of_the_robot(box["box"], self._settings["scooper_box"])]
         if self._held:
             boxes.append(self._held)
         if boxes:
             observed["boxes"] = boxes
+        elif "boxes" in observed:
+            del observed["boxes"]
         observed = observed or decision.observed
-        reason = decision.reason + ("; the scooper held an item at the start" if started_loaded else "")
+        reason = decision.reason + ("; the scooper held an item at the start" if started_loaded else
+                                    "; an item was put in the scooper" if put_in else "")
         # The leg goes last, so a reason still starts with "arrived" where run.py counts arrivals.
         return Decision(decision.command, "%s [%s]" % (reason, ("item", "container")[self._leg]),
                         speed=decision.speed, observed=observed)
