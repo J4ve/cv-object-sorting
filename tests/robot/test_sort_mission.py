@@ -4,7 +4,11 @@ mission names it from the item area of the upright picture and takes it to its c
 sign (Boards 20, Power 21, Tools 22, Devices 23, Cables 24). An item it cannot name with enough
 agreement goes to no sign. Pictures are real sample photos (see test_mission); the five-class
 model is a stand-in that names the class a test sets, since the exported model's accuracy is
-measured on held-out pictures (results/five_class)."""
+measured on held-out pictures (results/five_class).
+Bug from the camera-only check of Dec 19 (watch-20261219-mvp-items), the captain's "not resetting":
+the scooper's empty look, learned at arrival, held the USB cable, so after the cable came out the
+page kept "Cables in scooper" through a battery, scissors, a mouse and an ultrasonic board, and boxed
+the empty scooper as a sink. The captain's pick for the label: "scissors (Tools) in scooper"."""
 import io
 import json
 import unittest
@@ -18,11 +22,17 @@ from test_scooper_beep import BOX, Scene, with_patch
 
 from src.robot import run
 from src.robot.camera import Frame
+from src.robot.goto_item import Box
 from src.robot.goto_sign import ArucoSigns
 from src.robot.mission import GoToItemSteps, check_settings
 from src.robot.sort_mission import CLASSES, SortingMission, check_settings as check_sorting
 
 PRINTED_SIGNS = {"Boards": 20, "Power": 21, "Tools": 22, "Devices": 23, "Cables": 24}
+
+
+def upright(jpeg):
+    with Image.open(io.BytesIO(jpeg)) as picture:
+        return picture.convert("RGB")
 
 
 class Namer:
@@ -234,6 +244,37 @@ class InTheLoop(unittest.TestCase):
                          reasons)
         self.assertIn(("F", "[container]"), [(line.get("command"), line.get("reason", "")[-11:])
                                              for line in lines[named:]])
+
+
+class FreshEachItem(unittest.TestCase):
+    def test_with_the_empty_scooper_saved_an_item_taken_out_clears_and_the_next_item_is_named_fresh(self):
+        rig = Rig([("Cables", 0.9)])
+        scene = Scene(marker_id=30)  # no printed sign in view
+        rig.mission.use_empty_look(upright(scene.empty))
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        rig.look(scene.empty, 0)  # arrives at the cup; the item is in the scooper from the next picture on
+        first = rig.hold(scene.loaded, 4.0)
+        self.assertIn("item named Cables (0.90): container is sign 24 [naming]", [d.reason for d in first])
+        self.assertEqual(held(first[-1])["label"], "Cables in scooper")
+        emptied = rig.hold(scene.empty, 1.5)
+        self.assertIn("the scooper is empty again: looking for the item [item]", [d.reason for d in emptied])
+        self.assertIsNone(held(emptied[-1]))
+        rig.namer.answers = [("Tools", 0.95)]
+        second = rig.hold(with_patch(scene.empty, PHOTOS[2], *middle), 4.0)
+        self.assertIn("item named Tools (0.95): container is sign 22 [naming]", [d.reason for d in second])
+        self.assertEqual(held(second[-1])["label"], "Tools in scooper")
+
+    def test_an_item_the_detector_names_reads_with_its_name_and_class_and_the_scooper_is_no_sink(self):
+        rig = Rig([("Tools", 0.95)])
+        # The detector's boxes in the camera-only check: the scissors in the scooper, and the empty
+        # scooper itself as a sink.
+        rig.mission._legs[0]._detector = lambda picture: [
+            cup(0.5, 0.8), Box("scissors", 0.93, 0.09, 0.79, 0.88, 1.0), Box("sink", 0.541, 0.0, 0.81, 1.0, 1.0)]
+        after = rig.load()
+        self.assertEqual(held(after[-1])["label"], "scissors (Tools) in scooper")
+        shown = {box["label"] for d in after for box in (d.observed or {}).get("boxes", [])}
+        self.assertEqual(shown & {"sink", "scissors"}, set())
 
 
 if __name__ == "__main__":

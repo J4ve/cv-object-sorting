@@ -12,7 +12,9 @@ the same class at `min_confidence` or more, the container leg goes to that class
 next arm, which names it again from new pictures, so an item the model cannot name never goes to a
 guessed sign. An arm while the named item is carried keeps its class and sign. The mission's box
 for the item in the scooper stays on the page while it is named, its label giving the class the
-model reads, and from then on reads "<class> in scooper".
+model reads, and from then on reads "<class> in scooper", or "<name> (<class>) in scooper" when the
+item detector also names the item there (NOT_ITEMS lists the names it gives the scooper itself). An
+item taken out while it is named clears the box, and the mission starts again from the item.
 
 Settings: `sorting.json` beside the profile may set the keys of DEFAULT_SETTINGS. The legs still
 read `mission.json`; its `marker_id` is replaced by the sign of the item's class.
@@ -23,9 +25,15 @@ from pathlib import Path
 
 from src.robot.controller import Decision
 from src.robot.goto_item import turn_upright
+from src.robot.goto_sign import of_the_robot
 from src.robot.mission import Mission
 
 SETTINGS_NAME = "sorting.json"
+# The item detector's names for the scooper itself and for a hand at it, in the camera-only check of
+# Dec 19 (watch-20261219-mvp-items): with the scooper empty or holding a cable or a battery it gave
+# sink, suitcase or surfboard, and person for a hand. Only the scissors got a name of their own.
+NOT_ITEMS = ("sink", "suitcase", "surfboard", "bowl", "toilet", "person")
+DETECTOR_NAME_CONFIDENCE = 0.5
 CLASSES = ("Boards", "Power", "Tools", "Devices", "Cables")
 DEFAULT_SETTINGS = {
     # The printed station signs: the sign generator's categories.json gives these marker IDs.
@@ -128,6 +136,9 @@ class SortingMission(Mission):
 
     def __call__(self, frame):
         if self._naming_due():
+            if self._lost_on_the_way(frame):
+                self._start_over()
+                return Decision("S", "the scooper is empty again: looking for the item [item]")
             return self._name(frame)
         decision = super().__call__(frame)
         if self._naming_due():
@@ -170,7 +181,8 @@ class SortingMission(Mission):
         if named and self._held:
             # Relabeled before the boxes are taken, so the picture that names the item already
             # shows its class on the scooper box.
-            self._held = dict(self._held, label="%s in scooper" % best)
+            seen = self._detector_name(picture)
+            self._held = dict(self._held, label="%s in scooper" % ("%s (%s)" % (seen, best) if seen else best))
         if not self._held:
             boxes = [{"label": "item: %s" % best, "confidence": round(confidence, 3), "box": list(box)}]
         elif named:
@@ -201,6 +213,18 @@ class SortingMission(Mission):
                                 % (best, confidence, agreeing, self._sorting["agree_frames"]), observed=observed)
         self._last = (frame.seq, decision)
         return decision
+
+    def _detector_name(self, picture):
+        """The item detector's name for the item in the scooper, or None: its most confident box there
+        that is not one of NOT_ITEMS."""
+        detector = self._legs[0]._detector
+        if detector is None:
+            return None
+        scooper = self._settings["scooper_box"]
+        named = [box for box in detector(picture) if box.label not in NOT_ITEMS
+                 and box.confidence >= DETECTOR_NAME_CONFIDENCE
+                 and of_the_robot((box.left, box.top, box.right, box.bottom), scooper)]
+        return max(named, key=lambda box: box.confidence).label if named else None
 
     def _carried(self, boxes):
         """The boxes with the mission's box for the item in the scooper, which the page keeps

@@ -37,6 +37,11 @@ class ScooperWatch:
         # A blur, so the camera's noise and a one-pixel shake are not counted as change.
         return self._cv2.GaussianBlur(place, (7, 7), 0).astype(numpy.float32)
 
+    def learn(self, rgb):
+        """Takes the place's look from one upright RGB picture instead of learning it from the next ones."""
+        self.reset()
+        self._learned = self._place(rgb)
+
     def look(self, rgb, t):
         """Judges one upright RGB picture taken at time `t` (seconds). Returns what it saw."""
         place = self._place(rgb)
@@ -54,7 +59,7 @@ class ScooperWatch:
         difference -= numpy.clip(numpy.median(difference, axis=(0, 1)), -18, 18)
         self._changed = numpy.abs(difference).max(axis=2) > self._pixel_change
         changed = float(self._changed.mean())
-        moving = float(numpy.abs(place - self._previous).mean())
+        moving = 0.0 if self._previous is None else float(numpy.abs(place - self._previous).mean())
         self._previous = place
         if not self._out:
             if changed >= self._changed_share and moving <= self._still_change:
