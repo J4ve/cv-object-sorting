@@ -174,6 +174,8 @@ class GoToSign:
         self._still_s = still_s  # how long the changed scooper holds still before the leg ends
         self.obstacles = None    # with "avoid": a function from a picture to the boxes of what it shows
         self.empty_look = None   # an upright picture of the empty scooper, the look an arrival compares against
+        self.emptied = None      # (rgb, t) -> the scooper's reading, "out" once it is empty; replaces the
+                                 # arrival's own look for the unload
         self.seen = None         # the boxes it gave for the newest picture, until the caller takes them
         self.reset()
 
@@ -242,7 +244,8 @@ class GoToSign:
         return self._scooper.look(rgb, t)
 
     def _unload(self, frame, now):
-        seen = self._scooper.look(numpy.asarray(turn_upright(frame.jpeg, self._rotate)), frame.t)
+        rgb = numpy.asarray(turn_upright(frame.jpeg, self._rotate))
+        seen = self._scooper.look(rgb, frame.t) if self.emptied is None else self.emptied(rgb, frame.t)
         limit = self._settings["beep_max_s"]
         if seen["item"] == "out":
             if not self.finished:

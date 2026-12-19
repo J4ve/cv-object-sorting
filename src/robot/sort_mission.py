@@ -16,6 +16,9 @@ for the item in the scooper stays on the page while it is named, its label givin
 model reads, and from then on reads "<class> in scooper", or "<name> (<class>) in scooper" when the
 item detector also names the item there (NOT_ITEMS lists the names it gives the scooper itself). An
 item taken out while it is named clears the box, and the mission starts again from the item.
+With the empty look saved, an item swapped for another on the way to the sign, with no empty moment
+between them, is named again: the scooper differs from its look when the item was named by
+LOADED_SHARE or more, held still for LOAD_STILL_S, and is not empty.
 
 Settings: `sorting.json` beside the profile may set the keys of DEFAULT_SETTINGS. The legs still
 read `mission.json`; its `marker_id` is replaced by the sign of the item's class.
@@ -29,7 +32,8 @@ import numpy
 from src.robot.controller import Decision
 from src.robot.goto_item import turn_upright
 from src.robot.goto_sign import of_the_robot
-from src.robot.mission import Mission
+from src.robot.mission import LOAD_STILL_S, LOADED_SHARE, Mission, scooper_edges
+from src.robot.scooper import ScooperWatch
 
 SETTINGS_NAME = "sorting.json"
 # The item detector's names for the scooper itself and for a hand at it, in the camera-only check of
@@ -136,8 +140,15 @@ class SortingMission(Mission):
         self._votes = []
         self._naming_since = None
         self._last = None          # (frame seq, decision), so one picture counts once
+        self._named_look = None    # the scooper's look in the picture that named the item
 
     def __call__(self, frame):
+        if self._swapped(frame):
+            self._chosen, self._started_loaded = None, True
+            self._restart_naming()
+            self._held = dict(self._held, label="%s in scooper" % (self._settings["name"] or "item"))
+            return Decision("S", "another item is in the scooper: naming it again [naming]",
+                            observed={"boxes": self._carried([])})
         if self._naming_due():
             if self._lost_on_the_way(frame):
                 self._start_over()
@@ -152,6 +163,21 @@ class SortingMission(Mission):
             return decision
         observed = dict(decision.observed or {}, item_class=self._chosen[0])
         return Decision(decision.command, decision.reason, speed=decision.speed, observed=observed)
+
+    def _swapped(self, frame):
+        """Whether another item has taken the named one's place on the way to the sign."""
+        # In the camera-only check of Dec 19 (watch-20261219-mvp-arduino) scissors were swapped for an
+        # Arduino with a hand over the scooper between them and no empty moment, so the empty check
+        # never ran and the Arduino kept the scissors' class. Against the scissors' look the Arduino
+        # changed 0.77 to 0.86 of the scooper; the scissors themselves changed 0.000 for 80 s.
+        if self._chosen is None or self._named_look is None or self._legs[1].arrived_label is not None:
+            return False
+        picture = numpy.asarray(turn_upright(frame.jpeg, self._rotate))
+        if scooper_edges(picture, self._settings["scooper_box"]) is None:
+            return False
+        if self._named_look.look(picture, frame.t)["item"] != "out":
+            return False
+        return self._watch_from_empty().look(picture, frame.t)["changed"] >= LOADED_SHARE
 
     def _naming_due(self):
         if self._chosen is not None:
@@ -213,6 +239,9 @@ class SortingMission(Mission):
         if named:
             marker = self._sorting["markers"][best]
             self._chosen = (best, marker)
+            if self._empty_look is not None:
+                self._named_look = ScooperWatch(self._settings["scooper_box"], still_s=LOAD_STILL_S)
+                self._named_look.learn(numpy.asarray(picture))
             self._legs[1]._settings = dict(self._settings, marker_id=marker)
             if self._started_loaded:
                 self._legs[1].reset()  # it saw the first picture while looking for the default sign
