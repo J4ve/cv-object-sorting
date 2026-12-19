@@ -81,9 +81,10 @@ or parentheses instead. US English spelling.
   "docs/Final - ...docx"`. It keeps the Midterm's cover, styles and paragraph formats, deletes
   the body and writes it again from the constants at its top, each one naming its source file.
   Captions use `Table [label]` and `Figure [label]` placeholders, numbered in document order
-  at the end. Its two
-  figures are the group's Laboratory Activity 7 diagrams, copied unaltered; every result is a
-  table. Table rows never split, and a table of up to eight rows stays on one page.
+  at the end. Its figures are the group's two Laboratory Activity 7 diagrams and pictures the
+  robot loop saved in its floor trials (`docs/images/runs/<log>/`), all copied unaltered; every
+  measured result is a table. Table rows never split, and a table of up to eight rows stays on
+  one page.
 - Regenerate the PDF with
   `soffice -env:UserInstallation=file://<scratch>/lo_profile --headless --convert-to pdf`.
   Without the private profile a desktop LibreOffice session makes the headless convert

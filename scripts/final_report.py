@@ -26,7 +26,10 @@ Sources of the numbers below:
 - floor trials: the robot loop's own decision logs, one line per decision, named in
   TRIALS and SORT_TRIALS. Response times are the loop's latency_ms, policy_ms and
   frame_age_ms fields, measured on the same laptop. The item in each of SORT_TRIALS is
-  the one in the scoop in that run's saved pictures.
+  the one in the scoop in that run's saved pictures;
+- pictures of the robot's view: the annotated pictures the robot loop saved in those runs,
+  copied unaltered into docs/images/runs/ and named in OUTPUT_PICTURES, TRIAL8_PICTURES and
+  FAILURE_PICTURES.
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from restyle_report import (  # noqa: E402
     BODY_SIZE, CAPTION_SIZE, H1_SIZE, H2_SIZE, ROOT, TABLE_SIZE, TEXT_WIDTH_EMU,
     add_picture_paragraph, body, el, normalize, paragraph_text, replace_in_text,
-    set_run_props, set_text, style_table,
+    set_ppr, set_run_props, set_text, style_table,
 )
 
 IMAGES = ROOT / "docs" / "images"
@@ -186,6 +189,32 @@ SORT_TRIALS = [
      "something was in front of the scoop.", "54.1 s"),
 ]
 
+# Pictures the robot loop saved in the runs above: its boxes drawn on the upright camera
+# picture, under a strip naming the command, its reason and its timing (clock in UTC). Each
+# is copied unaltered to docs/images/runs/<log>/<name>, where the name's number is the log
+# line it belongs to; each label is read from that line, and a time counts from the run's
+# Start. A label's "\n" starts its second line.
+RUN_PICTURES = IMAGES / "runs"
+OUTPUT_PICTURES = [
+    ("live-20261218-235942-266471", "000248-F.jpg",
+     "Trial 3: the target sign 21 (Power) in yellow, sign 20 (Boards) in green"),
+    ("live-20261219-065755-477164", "000014-R.jpg",
+     "Trial 8: a bottle in the way in red, the Arduino board in the scoop in orange"),
+]
+TRIAL8_PICTURES = [
+    ("live-20261219-065755-477164", "000006-F.jpg", "(a) 0.5 s\nsign 20 centered: forward"),
+    ("live-20261219-065755-477164", "000014-R.jpg", "(b) 1.5 s\nbottle in the way: turn right"),
+    ("live-20261219-065755-477164", "000020-F.jpg", "(c) 2.8 s\npath clear: forward past it"),
+    ("live-20261219-065755-477164", "000063-F.jpg", "(d) 8.9 s\nsign 20 centered: forward"),
+    ("live-20261219-065755-477164", "000077-S.jpg", "(e) 10.3 s\nat the sign: beeping"),
+    ("live-20261219-065755-477164", "000169-S.jpg", "(f) 21.9 s\nitem out of the scoop: done"),
+]
+FAILURE_PICTURES = [
+    ("live-20261219-054401-288136", "000019-R.jpg", "(a) Trial 6\na bottle boxed as the item"),
+    ("watch-20261219-test2-items", "000391-S.jpg", "(b) Camera-only check\nthe first naming region"),
+    ("watch-20261219-test2-items", "000398-R.jpg", "(c) The same check\nthe board named Tools"),
+]
+
 # References kept from the Midterm report (the paragraphs are copied with their links)
 KEPT_REFERENCES = ["Bradski, G.", "Deng, J.", "Garrido-Jurado, S.", "Geifman, Y.", "Kuznetsova, A.",
                    "Python Software Foundation", "Sayed, A."]
@@ -310,6 +339,62 @@ def build(src: Path, dst: Path) -> None:
             aspect = img.width / img.height
         width = min(TEXT_WIDTH_EMU, int(3.0 * 914400 * aspect))   # at most 3 in tall
         return add_picture_paragraph(doc, path, width)
+
+    def pictures(entries, width_in):
+        """Run pictures side by side, up to three to a row, each label under its picture, in a
+        table without borders that moves with its caption as one block."""
+        from docx.shared import Emu
+
+        per_row = min(3, len(entries))
+        cell_twips = int(width_in * 1440) + 144
+        groups = [entries[i:i + per_row] for i in range(0, len(entries), per_row)]
+        tbl = doc.add_table(rows=2 * len(groups), cols=per_row)
+        tbl_pr = tbl._tbl.tblPr
+        for tag in ("w:tblStyle", "w:tblW", "w:jc", "w:tblBorders", "w:tblLayout",
+                    "w:tblCellMar", "w:tblLook"):
+            for node in tbl_pr.findall(qn(tag)):
+                tbl_pr.remove(node)
+        tbl_pr.append(el("w:tblW", w=cell_twips * per_row, type="dxa"))
+        tbl_pr.append(el("w:jc", val="center"))
+        borders = el("w:tblBorders")
+        for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            borders.append(el(f"w:{side}", val="nil"))
+        tbl_pr.append(borders)
+        tbl_pr.append(el("w:tblLayout", type="fixed"))
+        margins = el("w:tblCellMar")
+        for side, value in (("top", 0), ("left", 72), ("bottom", 0), ("right", 72)):
+            margins.append(el(f"w:{side}", w=value, type="dxa"))
+        tbl_pr.append(margins)
+        for col in tbl._tbl.tblGrid.findall(qn("w:gridCol")):
+            col.set(qn("w:w"), str(cell_twips))
+        for g, group in enumerate(groups):
+            for kind, row in (("picture", tbl.rows[2 * g]), ("label", tbl.rows[2 * g + 1])):
+                row._tr.get_or_add_trPr().append(el("w:cantSplit"))
+                for c, cell in enumerate(row.cells):
+                    tc_pr = cell._tc.get_or_add_tcPr()
+                    for old in tc_pr.findall(qn("w:tcW")):
+                        tc_pr.remove(old)
+                    tc_pr.append(el("w:tcW", w=cell_twips, type="dxa"))
+                    # The strips above the camera views differ in height, so the pictures
+                    # sit on the bottom of their cells and the views line up.
+                    tc_pr.append(el("w:vAlign", val="bottom" if kind == "picture" else "top"))
+                    p = cell.paragraphs[0]
+                    if c < len(group):
+                        log, name, label = group[c]
+                        if kind == "picture":
+                            p.add_run().add_picture(str(RUN_PICTURES / log / name),
+                                                    width=Emu(int(width_in * 914400)))
+                        else:
+                            run = p.add_run()
+                            for i, line in enumerate(label.split("\n")):
+                                if i:
+                                    run.add_break()
+                                run.add_text(line)
+                    set_ppr(p, align="center", before=120 if kind == "picture" else 40,
+                            after=0 if kind == "picture" else 60, keep_next=True,
+                            keep_lines=True)
+                    set_run_props(p, size=CAPTION_SIZE)
+        return tbl._tbl
 
     def table(rows, widths):
         """A table in the report's style; widths in twips, summing to the text width."""
@@ -1015,7 +1100,12 @@ def build(src: Path, dst: Path) -> None:
              "gives its score and how many pictures agree, for example \"naming the item: "
              "Devices 0.64, 2 of 3 pictures agree\". Every run also saves about one picture a "
              "second, and one at each change of move, with the same boxes and a strip naming "
-             "the command and its reason, and the log records every decision."),
+             "the command and its reason, and the log records every decision. Figure [output] "
+             "shows two of these pictures, from the floor trials of Section 6.7."),
+        pictures(OUTPUT_PICTURES, 2.2),
+        caption("Figure [output]. Two pictures saved by the robot, with the laptop's "
+                "annotations. The strip above each picture names the command, its reason and "
+                "the timing of the decision; its clock is UTC."),
         h2("5.4 Decision Logic"),
         para("Each tick, the policy for the current leg turns what it sees into one command. "
              "Table [rules] lists the rules in the order a sorting run meets them, each with a "
@@ -1139,6 +1229,10 @@ def build(src: Path, dst: Path) -> None:
                 "the effect of the robot's 0.6 acceptance level on single images."),
         para("The robot also waits for three pictures in a row to agree, so a single "
              "confident mistake is not enough to send an item to the wrong container."),
+        para("On the robot, the detectors' results are drawn on every picture it saves. "
+             "Figure [output] and Figure [trial8] show the signs, an object in the path and "
+             "the item in the scoop as the robot found them, and Figure [failures] (Appendix F) "
+             "shows two of its mistakes."),
         h2("6.5 Unseen Situations"),
         para("The 897 test images are unseen samples: neither they nor any near copy of them "
              "was used in training (Section 3.5). Beyond them, the robot was tested in four "
@@ -1191,6 +1285,12 @@ def build(src: Path, dst: Path) -> None:
              "whole: the robot turned right away from the bottle at 0.24 of the picture "
              "width, drove two steps past it, found the sign again, reached it at 9.9 s and "
              "waited until the item was lifted out at 21.2 s."),
+        para("Figure [trial8] follows trial 8 through six of the pictures the robot saved. "
+             "Each shows what the robot saw (SEE), the command it chose and the reason "
+             "(DECIDE), and that the command was sent to the robot (ACT)."),
+        pictures(TRIAL8_PICTURES, 1.85),
+        caption("Figure [trial8]. Trial 8 in six pictures saved by the robot, each with its "
+                "time from Start."),
         table(sort_rows, [700, 1300, 2200, 4060, 1100]),
         caption("Table [sort-trials]. Sort trials of Harvs Rover, December 19, 2026. Time "
                 "is counted from the Start of each trial."),
@@ -1365,7 +1465,8 @@ def build(src: Path, dst: Path) -> None:
         labeled("Naming region.",
                 "The first region the model named reached above the scoop, and the floor there "
                 "reads as Tools; an Arduino board was named Tools until the region was cut to "
-                "the scoop alone (Section 6.5)."),
+                "the scoop alone (Section 6.5). Appendix F shows both of these problems in the "
+                "robot's own pictures."),
         labeled("Scoop reference.",
                 "The loading check compares the scoop with its empty look. In a camera-only "
                 "check with the motors off, that look was learned at the arrival with the item "
@@ -1574,6 +1675,16 @@ def build(src: Path, dst: Path) -> None:
              "results are in results/five_class/, the dataset's credits are in "
              "dataset/five-classes/, the robot's laptop software is in src/robot/ and the "
              "ESP32 firmware is in firmware/HarveyRobot/."),
+        appendix("Appendix F. Problems in the robot's pictures"),
+        para("Figure [failures] shows two of the problems of Section 8, the item finder and "
+             "the first naming region, in pictures the robot saved with the annotations of "
+             "Section 5.3.", keep_next=True),
+        pictures(FAILURE_PICTURES, 1.85),
+        caption("Figure [failures]. Problems in pictures saved by the robot: (a) in trial 6 the "
+                "item finder boxed a bottle as the item (yellow, labeled with the name the run "
+                "gave the item) while the Arduino board sat in the scoop; (b) in a camera-only "
+                "check the first naming region (green) reached above the scoop; (c) the model "
+                "then named the board Tools."),
     )
 
     # -- number tables and figures in document order -----------------------------
