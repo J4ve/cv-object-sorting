@@ -1050,8 +1050,9 @@ def restyle(in_path: Path, out_path: Path) -> None:
          "1,452, Tools 804, Devices 2,297 and Cables 192. Of these, 5,055 come from the "
          "E-Tadweer Image Dataset (Sayed et al., 2026), mapped from its Battery (Power), "
          "PCB (Boards), Mobile and Mouse (Devices) and Cable (Cables) folders, and 914 "
-         "from Open Images (Kuznetsova et al., 2020) and Wikimedia Commons, each credited "
-         "in the project repository. The E-Tadweer labels come from its folder names and "
+         "from Open Images (Kuznetsova et al., 2020) and Wikimedia Commons. The project "
+         "repository credits 5,343 photos one by one (Tools 33 of them); the 794 Open "
+         "Images tool photos in the Tools count above are not yet in that list. The E-Tadweer labels come from its folder names and "
          "the Commons labels from search terms, neither checked by hand, while the Open "
          "Images tool photos carry that dataset's human-verified labels; the images have "
          "no bounding boxes. Appendix G lists the five most common kinds of photo in each "
@@ -1229,6 +1230,21 @@ def restyle(in_path: Path, out_path: Path) -> None:
         ("than RealWaste's own landfill photography", "than RealWaste's own photography"),
         ("from a single landfill facility and camera setup",
          "from a single site and camera setup"),
+        # 6.5, 7.2, 7.3: the wrong guesses and the most reliable classes as
+        # Figure 11 (TrashNet confusion matrix) and Table 8 show them.
+        ("and Cardboard is also the most common wrong guess for Glass, Metal, and "
+         "Plastic images (28, 23, and 25 respectively); Cardboard itself",
+         "and Cardboard is also the most common wrong guess for Glass and Metal "
+         "images (28 and 23), while Plastic images go to Glass (28) nearly as often "
+         "as to Cardboard (25); Cardboard itself"),
+        ("Paper (recall 94.7%) and Plastic (precision 90.0%) are the most reliably "
+         "recognized classes.",
+         "Metal (F1 0.8936) and Paper (F1 0.8875, recall 94.7%) are the most reliably "
+         "recognized classes."),
+        ("and most other classes' errors also land on Cardboard (Glass 28, Plastic 25, "
+         "Metal 23), rather than",
+         "and Glass and Metal errors also land mostly on Cardboard (28 and 23), while "
+         "Plastic errors split between Glass (28) and Cardboard (25), rather than"),
         # 9.1
         ("a 5-class waste-image classifier", "a 5-class image classifier"),
     ]:
@@ -1573,8 +1589,9 @@ def restyle(in_path: Path, out_path: Path) -> None:
                          "test set, repeated from Figure 11.")
         appendix_body(
             "The error pattern is different from the one in Appendix B. On images from "
-            "outside RealWaste the model falls back on Cardboard for every other class, "
-            "most sharply for Paper, which is the domain shift discussed in Section 6.5."
+            "outside RealWaste the model falls back on Cardboard for Paper, Glass and Metal, "
+            "most sharply for Paper, while Plastic splits between Glass and Cardboard. "
+            "This is the domain shift discussed in Section 6.5."
         )
 
         # Appendix D ---------------------------------------------------------
@@ -1733,6 +1750,19 @@ def restyle(in_path: Path, out_path: Path) -> None:
             children.sort(key=lambda c: index.get(c.tag.split("}")[1], len(order)))
             for child in children:
                 element.append(child)
+
+    # The group's Google Docs export carries a reviewer's comment on the cover
+    # title. Drop its anchors and the comments part so no copy of the report
+    # ships with it; the comments part is its only remaining trace.
+    for tag in ("w:commentRangeStart", "w:commentRangeEnd"):
+        for node in list(doc.element.iter(qn(tag))):
+            node.getparent().remove(node)
+    for ref in list(doc.element.iter(qn("w:commentReference"))):
+        run = ref.getparent()
+        run.getparent().remove(run)
+    for rid, rel in list(doc.part.rels.items()):
+        if rel.reltype.endswith("/relationships/comments"):
+            del doc.part.rels[rid]
 
     normalize(doc.element)
     normalize(doc.part.numbering_part.element)
