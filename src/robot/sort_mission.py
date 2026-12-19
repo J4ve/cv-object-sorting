@@ -4,7 +4,8 @@
     python src/robot/run.py live --policy src.robot.sort_mission:policy
 
 The item leg runs as in mission.py and ends once the scooper shows the item put in and the hand
-away. The robot then holds still and names the item: it cuts `item_box` out of each new upright
+away; a start with the item already in the scooper skips it. The robot then holds still and names
+the item: it cuts `item_box` out of each new upright
 picture and runs the five-class model (item_class.py). Once `agree_frames` pictures in a row give
 the same class at `min_confidence` or more, the container leg goes to that class's sign
 (`markers`). If no class is agreed within `identify_s` seconds, the robot stays stopped until the
@@ -126,13 +127,22 @@ class SortingMission(Mission):
         self._last = None          # (frame seq, decision), so one picture counts once
 
     def __call__(self, frame):
-        if self._leg == 0 and self._legs[0].finished and self._chosen is None:
+        if self._naming_due():
             return self._name(frame)
         decision = super().__call__(frame)
+        if self._naming_due():
+            # A start with the item already in the scooper moves to the sign leg on its first picture.
+            # That leg's decision is dropped, so nothing moves toward a sign before the item is named.
+            return self._name(frame)
         if self._chosen is None:
             return decision
         observed = dict(decision.observed or {}, item_class=self._chosen[0])
         return Decision(decision.command, decision.reason, speed=decision.speed, observed=observed)
+
+    def _naming_due(self):
+        if self._chosen is not None:
+            return False
+        return (self._leg == 0 and self._legs[0].finished) or (self._leg == 1 and self._started_loaded)
 
     def _name(self, frame):
         if self._last and self._last[0] == frame.seq:
@@ -178,6 +188,8 @@ class SortingMission(Mission):
             marker = self._sorting["markers"][best]
             self._chosen = (best, marker)
             self._legs[1]._settings = dict(self._settings, marker_id=marker)
+            if self._started_loaded:
+                self._legs[1].reset()  # it saw the first picture while looking for the default sign
             decision = Decision("S", "item named %s (%.2f): container is sign %d [naming]"
                                 % (best, confidence, marker), observed=observed)
         elif now - self._naming_since >= self._sorting["identify_s"]:
