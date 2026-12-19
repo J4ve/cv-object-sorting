@@ -702,7 +702,7 @@ def build(src: Path, dst: Path) -> None:
         para("The Computer Vision system is developed and evaluated on a dataset the group "
              "assembled for Harvs Rover's five categories: 5,969 openly licensed photographs "
              "of small electronic and workshop items. 5,055 come from the E-Tadweer Image "
-             "Dataset (Sayed et al., 2026), a public image set of discarded electronic "
+             "Dataset (Sayed et al., 2026), a public image set of electronic "
              "items; 794 are tool photos from Open Images (Kuznetsova et al., 2020); and 120 "
              "come from Wikimedia Commons and Open Images searches. Each image carries one "
              "category label for the whole image, and the photographs vary in camera, "
