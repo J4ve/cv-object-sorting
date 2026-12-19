@@ -56,6 +56,12 @@ FLOOR_LINE = 0.5
 PATH = (0.3, 0.7)
 AVOID_TURNS = 6
 PASS_STEPS = 2
+# Floor run 9 of Dec 19 (live-20261219-131642-663514, 9:19 PM) turned left and right 8 times in
+# 8 s near the Devices sign: each 0.1 s turn moved the sign about 0.24 of the width, past the
+# other side of +-center (offsets 0.10 to 0.16 each way). Once a centering turn would go back the
+# way the last one came, the target counts as centered within OVERSHOOT times center until the
+# leg starts again or loses it.
+OVERSHOOT = 2
 # A sign can hide behind an object standing in front of it (floor test 6's camera-only check: a
 # bottle in front of the Boards sign hid its marker, and the scan would have circled). When the sign
 # vanishes behind an object it was just seen past, the robot goes around that object, and again if
@@ -218,6 +224,8 @@ class GoToSign:
         self._last_sign = None   # the sign's box in the newest picture that showed it, until a scan step
         self._hider = None       # the label of the object the sign hid behind, while going around it
         self._hidden_rounds = 0  # go-arounds for a hidden sign since it was last seen
+        self._last_turn = None   # "L" or "R": the last turn that centered the target
+        self._overshot = False   # a turn back was skipped: the wider center holds
 
     def __call__(self, frame):
         now = self._clock()
@@ -367,6 +375,7 @@ class GoToSign:
                                     % (missing, self._misses, settings["miss_pictures"]), observed=observed)
             hider = self._hiding(picture, observed) if missing.endswith("not in view") else None
             self._last_sign = None
+            self._last_turn, self._overshot = None, False
             if hider:
                 self._hider = hider["label"]
                 self._hidden_rounds += 1
@@ -398,11 +407,15 @@ class GoToSign:
                 self._scooper.learn(self.empty_look)
             observed["beep"] = True
             return Decision("S", "arrived: %s %s %.2f" % (name, measure, size), observed=observed)
-        if round(abs(offset), 6) > settings["center"]:
+        band = settings["center"] * (OVERSHOOT if self._overshot else 1)
+        if round(abs(offset), 6) > band:
             command = "L" if offset < 0 else "R"
-            return self._start(command, settings["turn_speed"], settings["turn_s"],
-                               "%s %s of the middle by %.2f" % (name, "left" if offset < 0 else "right", abs(offset)),
-                               observed)
+            if self._last_turn not in (None, command) and round(abs(offset), 6) <= settings["center"] * OVERSHOOT:
+                self._overshot = True
+            else:
+                self._last_turn = command
+                return self._start(command, settings["turn_speed"], settings["turn_s"], "%s %s of the middle by %.2f"
+                                   % (name, "left" if offset < 0 else "right", abs(offset)), observed)
         blocking = self._in_the_way(picture, target, observed)
         if blocking:
             x0, _, x1, _ = blocking["box"]
@@ -411,8 +424,9 @@ class GoToSign:
             return self._start(turn, settings["turn_speed"], settings["turn_s"],
                                "%s in the way at %.2f of the width: turning %s" % (
                                    blocking["label"], (x0 + x1) / 2, "right" if turn == "R" else "left"), observed)
-        return self._start("F", settings["forward_speed"], settings["forward_s"],
-                           "%s centered, %s %.2f" % (name, measure, size), observed)
+        return self._start("F", settings["forward_speed"], settings["forward_s"], "%s centered%s, %s %.2f" % (
+            name, " within %.2f" % (settings["center"] * OVERSHOOT) if self._overshot else "", measure, size),
+            observed)
 
     def _start(self, command, speed, seconds, why, observed):
         why = "%s: %s step of %.2f s" % (why, command, seconds)
