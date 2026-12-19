@@ -24,6 +24,9 @@ While the scooper is loaded, no other object becomes the target. An arm (watch a
 each camera pause) keeps the carry and only starts the way to the sign again; once the item is out
 at the sign, or the scooper looks empty on the way, the mission starts again from the item.
 
+A start whose first picture shows the scooper already holding something (see LOADED_EDGES) skips the
+item: the mission goes straight to the sign, and objects in the path are obstacles, never the item.
+
 Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by both legs; the
 container is `marker_id`) and `classes`, `confidence`, `arrive_bottom` and `name` for the item.
 `classes` ["any"] takes a box of any class as the item, and `name` is what the page calls it: an
@@ -55,9 +58,26 @@ LOAD_STILL_S = 3.0
 # close to its empty look (share of its pixels still changed) for this long has lost the item.
 EMPTY_SHARE = 0.05
 EMPTY_S = 1.0
+# Test 1's floor runs of Dec 19 (live-20261219-053540-654239, live-20261219-054401-288136) began with
+# the Arduino already in the scooper, and the item search took a storage bin, then a bottle, for the
+# item. A start whose first picture of the scooper shows something in it skips the search and goes to
+# the sign. The measure is the share of edge pixels in the scooper strip: 0.006 to 0.010 on the plain
+# empty scooper in floor tests 5 and 6, and 0.04 to 0.08 with the Arduino in it.
+LOADED_EDGES = 0.03
+# A carry that started that way learned no empty look at loading: on the way, a strip this plain for
+# EMPTY_S has lost the item.
+EMPTY_EDGES = 0.015
+# The first picture of both test 1 runs was nearly black (strip mean gray 16 and 17) while the camera
+# woke: its strip read as plain as an empty scooper, and in the second run the detector still boxed an
+# object at 0.26 in it, which the search turned toward. Of 3265 recorded pictures, the 33 dark ones
+# have a strip mean under 30, all others over 45: a strip darker than this shows no scooper at all,
+# and a start waits for a picture that does before the search may move.
+DARK_MEAN = 40
 # The detector takes about 0.14 s a picture on the laptop, longer than a 0.1 s tick, so it runs for
-# the scene only while the robot stands still: on a tick that starts or runs a move it would end a
-# short step late. Scene boxes older than SCENE_KEEP_S are not shown.
+# the scene only while the robot stands still: on a tick that starts, runs or ends a move it would end
+# a short step late. Test 1's third floor run (live-20261219-062651-472081) ran it on the tick that
+# stops a step: five of its 0.1 s turn steps ran at least 125 ms, and six turned the view 0.42 to 0.49
+# of its width. Scene boxes older than SCENE_KEEP_S are not shown.
 SCENE_EVERY_S = 0.3
 SCENE_KEEP_S = 1.0
 
@@ -80,6 +100,21 @@ def check_settings(given):
             raise ValueError("%s %s must be a number from %s to %s" % (SETTINGS_NAME, key, low, high))
     sign = check_sign_settings({k: v for k, v in given.items() if k not in ITEM_DEFAULTS})
     return dict(sign, **item)
+
+
+def scooper_edges(rgb, box):
+    """Share of edge pixels in the scooper strip `box` (fractions) of an upright RGB picture, or None
+    when the strip is too dark to show the scooper."""
+    import cv2
+    height, width = rgb.shape[:2]
+    left, top, right, bottom = (round(f * s) for f, s in zip(box, (width, height, width, height)))
+    # A fixed size, so the share is the same at any camera resolution.
+    strip = cv2.resize(numpy.ascontiguousarray(rgb[top:bottom, left:right]), (320, 72),
+                       interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(strip, cv2.COLOR_RGB2GRAY)
+    if gray.mean() < DARK_MEAN:
+        return None
+    return float((cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 60, 150) > 0).mean())
 
 
 class GoToItemSteps(GoToSign):
@@ -175,31 +210,59 @@ class Mission:
         self._leg = 0
         self._held = None
         self._empty_since = None  # the time of the first picture of an empty-looking scooper in a row
+        self._check_start = True  # no picture of this start has shown the scooper yet
+        self._started_loaded = False
         self._scene = []          # the item detector's boxes for the newest picture it saw
         self._scene_t = None      # that picture's time
         for leg in self._legs:
             leg.reset()
 
     def _lost_on_the_way(self, frame):
-        """Whether the scooper has looked empty, as learned before loading, for EMPTY_S by now."""
+        """Whether the scooper has looked empty for EMPTY_S by now: like its look learned before loading,
+        or, after a start with the item already in, as plain as an empty scooper."""
         item, container = self._legs
         if self._leg != 1 or container.arrived_label is not None:
             return False
-        seen = item.scooper_look(numpy.asarray(turn_upright(frame.jpeg, item._rotate)), frame.t)
-        if seen["changed"] > EMPTY_SHARE:
+        picture = numpy.asarray(turn_upright(frame.jpeg, item._rotate))
+        if self._started_loaded:
+            edges = scooper_edges(picture, self._settings["scooper_box"])
+            if edges is None:
+                return False
+            empty = edges < EMPTY_EDGES
+        else:
+            empty = item.scooper_look(picture, frame.t)["changed"] <= EMPTY_SHARE
+        if not empty:
             self._empty_since = None
             return False
         if self._empty_since is None:
             self._empty_since = frame.t
         return frame.t - self._empty_since >= EMPTY_S
 
+    def _loaded_at_start(self, frame):
+        """Whether the scooper holds something on the first picture of a fresh start that shows it, or
+        None while the pictures are too dark to show it."""
+        item = self._legs[0]
+        edges = scooper_edges(numpy.asarray(turn_upright(frame.jpeg, item._rotate)), self._settings["scooper_box"])
+        if edges is None:
+            return None
+        self._check_start = False
+        return edges >= LOADED_EDGES
+
     def __call__(self, frame):
+        started_loaded = self._check_start and self._loaded_at_start(frame)
+        if started_loaded is None:
+            return Decision("S", "picture too dark to see the scooper: waiting [item]")
+        if started_loaded:
+            self._leg, self._started_loaded = 1, True
+            self._held = {"label": "%s in scooper" % (self._settings["name"] or "item"), "confidence": 1.0,
+                          "kind": "held", "box": list(self._settings["scooper_box"])}
         if self._leg == 0 and self._legs[0].finished:
             self._leg = 1
         if self._held and self._lost_on_the_way(frame):
             self._start_over()
             return Decision("S", "the scooper is empty again: looking for the item [item]")
         leg = self._legs[self._leg]
+        moving = leg._step is not None  # this tick runs a step or ends it with a stop
         decision = leg(frame)
         if self._leg == 1 and leg.finished:
             return Decision("S", "done: %s" % decision.reason, observed=decision.observed)
@@ -217,7 +280,7 @@ class Mission:
             marked = [box["box"] for box in boxes if box.get("kind") == "obstacle"]
             boxes += [box for box in self._scene if box["box"] not in marked]
         else:
-            if decision.command == "S" and leg._step is None and (
+            if decision.command == "S" and not moving and leg._step is None and (
                     self._scene_t is None or frame.t - self._scene_t >= SCENE_EVERY_S):
                 item = self._legs[0]
                 picture = turn_upright(frame.jpeg, item._rotate)
@@ -232,8 +295,9 @@ class Mission:
         if boxes:
             observed["boxes"] = boxes
         observed = observed or decision.observed
+        reason = decision.reason + ("; the scooper held an item at the start" if started_loaded else "")
         # The leg goes last, so a reason still starts with "arrived" where run.py counts arrivals.
-        return Decision(decision.command, "%s [%s]" % (decision.reason, ("item", "container")[self._leg]),
+        return Decision(decision.command, "%s [%s]" % (reason, ("item", "container")[self._leg]),
                         speed=decision.speed, observed=observed)
 
 

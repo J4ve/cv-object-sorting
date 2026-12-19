@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.robot.camera import LatestFrame, MjpegReader, load_recording  # noqa: E402
-from src.robot.controller import CAMERA_LOST, FAULT, Controller, hold_still  # noqa: E402
+from src.robot.controller import CAMERA_LOST, DISARMED, FAULT, Controller, hold_still  # noqa: E402
 from src.robot.dashboard import NAMED_HOST, ROTATIONS, Dashboard  # noqa: E402
 from src.robot.drive import DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
@@ -39,7 +39,7 @@ from src.robot.uptime import RobotUptime  # noqa: E402
 HERE = Path(__file__).resolve().parent
 # Provisional: the site logs set the real camera-age and stop-time budgets.
 DEFAULTS = {"robot_port": 80, "speed": 150, "stale_ms": 500, "freeze_ms": 1000,
-            "command_timeout_ms": 200, "tick_ms": 100, "rotate": 90, "dashboard_port": 8765}
+            "command_timeout_ms": 200, "tick_ms": 100, "rotate": 90, "dashboard_port": 8765, "resume_ms": 0}
 
 
 def load_profile(path, need_addresses):
@@ -50,7 +50,7 @@ def load_profile(path, need_addresses):
 
 
 def check_profile(profile, need_addresses):
-    for key, low, high in (("speed", 0, 255), ("stale_ms", 1, 1000), ("freeze_ms", 1, 5000),
+    for key, low, high in (("speed", 0, 255), ("stale_ms", 1, 1000), ("freeze_ms", 1, 5000), ("resume_ms", 0, 30000),
                            ("tick_ms", 20, 300), ("command_timeout_ms", 20, 500), ("robot_port", 1, 65535),
                            ("dashboard_port", 0, 65535)):
         if type(profile[key]) is not int or not low <= profile[key] <= high:
@@ -256,7 +256,7 @@ def make_controller(camera, drive, policy, log, clock, profile, on_command=None,
     if hasattr(policy, "use_clock"):
         policy.use_clock(clock, sleep)
     return Controller(camera, drive, policy, log, clock, profile["speed"],
-                      profile["stale_ms"] / 1000, profile["freeze_ms"] / 1000, on_command)
+                      profile["stale_ms"] / 1000, profile["freeze_ms"] / 1000, on_command, profile["resume_ms"] / 1000)
 
 
 def replay(recording, policy, stream, profile, segments=None, session=None, lines=None):
@@ -265,7 +265,8 @@ def replay(recording, policy, stream, profile, segments=None, session=None, line
     No connection is opened. `segments` gives each frame's segment: the controller stops and arms
     again where it changes, as the run did, so the policy forgets as it did live, and each row is
     decided at its own time. Without it the recording is one segment on a fixed tick grid, armed
-    once, and a fault stays latched to the end.
+    once: a gap faults as it would live, and when frames return the run resumes within the
+    profile's resume_ms, as live does, or stays disarmed to the end.
     `session` adds fields to the session line; each line written is appended to `lines`.
     Returns the controller and the commands that would have been sent.
     """
@@ -296,6 +297,7 @@ def replay(recording, policy, stream, profile, segments=None, session=None, line
             while index < len(recording) and recording[index][0] <= now[0] + 1e-9:
                 camera.put(recording[index][1], recording[index][0])
                 index += 1
+            controller.recover()
             if not armed:
                 armed, _ = controller.arm()
             controller.step()
@@ -373,13 +375,14 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     def loop():
         tick = profile["tick_ms"] / 1000
         wait = tick
-        # Watch arms itself on the first picture, and again when a camera drop's fault clears:
-        # with no motors there is nothing to guard. Live stays disarmed until arm is typed.
+        # Watch arms itself on the first picture, and again when a camera drop's fault clears to
+        # disarmed: with no motors there is nothing to guard. Live stays disarmed until arm is typed,
+        # unless the controller resumes a short pause itself (profile resume_ms).
         pending_arm = mode == "watch"
         while not quitting.wait(wait):
             began = clock()
             try:
-                if controller.recover() and mode == "watch":
+                if controller.recover() == DISARMED and mode == "watch":
                     pending_arm = True
                 if pending_arm and camera.latest() is not None:
                     pending_arm = not controller.arm()[0]

@@ -3,7 +3,10 @@ authority, never act on stale or frozen video, latch faults, re-arm only on purp
 Later ask: ride out short camera drops, clearing their fault when video returns without
 ever arming or sending a move by itself.
 Later ask (catch-up): one late robot reply no longer faults the loop, which sends the newest
-decision next; two in a row still fault, stop and need arm."""
+decision next; two in a row still fault, stop and need arm.
+Later ask (the robot's owner, after floor runs ended on short camera pauses): a short camera pause
+holds the wheels and the run resumes when fresh pictures return, keeping the stop on the pause
+itself and resuming only within a bounded wait."""
 import io
 import json
 import unittest
@@ -17,16 +20,17 @@ from src.robot.events import EventLog
 
 
 class Rig:
-    def __init__(self):
+    def __init__(self, resume_s=0.0):
         self.now = 100.0
         self.camera = LatestFrame()
         self.drive = NoMotionDrive()
         self.stream = io.StringIO()
         self.frames = 0
         self.policy = lambda frame: Decision("F", "test drive")
+        self.resets = 0
         log = EventLog(self.stream, lambda: self.now, "recording")
-        self.controller = Controller(self.camera, self.drive, lambda f: self.policy(f), log,
-                                     lambda: self.now, speed=150, stale_s=0.5, freeze_s=1.0)
+        self.controller = Controller(self.camera, self.drive, Policy(self), log,
+                                     lambda: self.now, speed=150, stale_s=0.5, freeze_s=1.0, resume_s=resume_s)
 
     def see(self):
         self.camera.put(PHOTOS[self.frames % len(PHOTOS)], self.now)
@@ -40,6 +44,19 @@ class Rig:
 
     def events(self):
         return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+
+
+class Policy:
+    """The rig's current policy, counting the resets an arm asks of a policy that remembers."""
+
+    def __init__(self, rig):
+        self._rig = rig
+
+    def __call__(self, frame):
+        return self._rig.policy(frame)
+
+    def reset(self):
+        self._rig.resets += 1
 
 
 class Arming(unittest.TestCase):
@@ -326,17 +343,18 @@ class Recovery(unittest.TestCase):
         def refuse(command, speed):
             raise DriveError("no reply from the robot")
 
-        frozen = Rig()
+        # Even with a resume window: only a camera drop resumes.
+        frozen = Rig(resume_s=5.0)
         frozen.camera.put(PHOTOS[0], frozen.now)
         frozen.controller.arm()
         for _ in range(12):
             frozen.now += 0.1
             frozen.camera.put(PHOTOS[0], frozen.now)
             frozen.controller.step()
-        broken = Rig().armed()
+        broken = Rig(resume_s=5.0).armed()
         broken.policy = crash
         broken.controller.step()
-        unanswered = Rig().armed()
+        unanswered = Rig(resume_s=5.0).armed()
         unanswered.drive.send = refuse
         unanswered.controller.step()
         for rig, reason in ((frozen, "video frozen"), (broken, "policy failed: RuntimeError"),
@@ -345,6 +363,84 @@ class Recovery(unittest.TestCase):
             rig.camera.put(PHOTOS[1], rig.now)
             self.assertFalse(rig.controller.recover(), reason)
             self.assertEqual(rig.controller.state, "fault", reason)
+
+
+class Resume(unittest.TestCase):
+    """The pauses measured on the floor: test 1's third run lost the camera for 6.8 s, and 155 of the
+    168 camera pauses logged in the test runs up to its fourth run lasted 10 s or less."""
+
+    def paused(self, resume_s, seconds):
+        rig = Rig(resume_s=resume_s).armed()
+        rig.now += 0.6
+        rig.controller.step()
+        self.assertEqual(rig.controller.state, "fault")
+        rig.now += seconds
+        self.assertIsNone(rig.controller.recover())  # no fresh picture yet
+        rig.see()
+        return rig
+
+    def test_a_pause_inside_the_window_stops_then_resumes_without_forgetting(self):
+        rig = self.paused(10.0, 6.2)
+        self.assertEqual(rig.controller.recover(), "armed")
+        line = rig.events()[-1]
+        self.assertEqual((line["event"], line["state"], line["reason"], line["paused_s"]),
+                         ("resume", "armed", "video back 6.2 s after video stale", 6.2))
+        rig.now += 0.1
+        rig.controller.step()
+        # The pause's own stop, the resume's stop, then the policy drives again.
+        self.assertEqual(rig.drive.sent, [("S", 0), ("S", 0), ("F", 150)])
+        self.assertEqual(rig.resets, 1)  # only the arm before the pause reset the policy
+
+    def test_a_pause_longer_than_the_window_ends_disarmed_and_sends_nothing(self):
+        rig = self.paused(10.0, 10.5)
+        self.assertEqual(rig.controller.recover(), "disarmed")
+        self.assertEqual(rig.events()[-1]["event"], "fault_cleared")
+        rig.now += 0.1
+        rig.controller.step()
+        self.assertEqual(rig.drive.sent, [("S", 0)])
+
+    def test_without_a_window_a_short_pause_still_ends_disarmed(self):
+        rig = self.paused(0.0, 0.5)
+        self.assertEqual(rig.controller.recover(), "disarmed")
+        self.assertEqual(rig.drive.sent, [("S", 0)])
+
+    def test_a_robot_that_does_not_answer_the_resume_stop_is_asked_again_inside_the_window(self):
+        rig = self.paused(10.0, 2.0)
+
+        def silent(command, speed):
+            raise NoReply("no reply from the robot (TimeoutError)")
+
+        rig.drive.send = silent
+        self.assertIsNone(rig.controller.recover())
+        self.assertEqual(rig.controller.state, "fault")
+        del rig.drive.send  # the robot answers again
+        rig.now += 1.0
+        rig.see()
+        self.assertEqual(rig.controller.recover(), "armed")
+        self.assertEqual(rig.drive.sent, [("S", 0), ("S", 0)])
+
+    def test_a_robot_still_silent_when_the_window_ends_leaves_the_run_disarmed(self):
+        rig = self.paused(3.0, 1.0)
+
+        def silent(command, speed):
+            raise NoReply("no reply from the robot (TimeoutError)")
+
+        rig.drive.send = silent
+        self.assertIsNone(rig.controller.recover())
+        rig.now += 2.5
+        rig.see()
+        self.assertEqual(rig.controller.recover(), "disarmed")
+        rig.controller.step()
+        self.assertEqual(rig.controller.state, "disarmed")
+
+    def test_a_stop_typed_during_the_pause_is_never_undone(self):
+        rig = self.paused(10.0, 1.0)
+        rig.controller.stop()
+        self.assertIsNone(rig.controller.recover())
+        rig.now += 0.1
+        rig.controller.step()
+        self.assertEqual(rig.controller.state, "disarmed")
+        self.assertEqual(rig.drive.sent, [("S", 0), ("S", 0)])  # the pause's stop and the typed one
 
 if __name__ == "__main__":
     unittest.main()

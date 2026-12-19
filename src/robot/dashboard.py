@@ -39,7 +39,7 @@ LOCAL_NAMES = ("127.0.0.1", "localhost", NAMED_HOST)
 PHONE_ACTIONS = ("test-camera", "save-camera", "test-robot", "find-robot", "save-robot", "save-devices")
 MAX_BODY = 2048
 RECENT = 40  # decisions and events kept for the page; consecutive identical decisions count as one
-EVENTS_SHOWN = ("arm", "arm_refused", "stop", "fault", "fault_cleared", "camera_lost", "camera_up")
+EVENTS_SHOWN = ("arm", "arm_refused", "stop", "fault", "fault_cleared", "resume", "camera_lost", "camera_up")
 MAX_READINGS = 12
 
 
@@ -517,7 +517,7 @@ pic.addEventListener("load",()=>{const a=pic.naturalWidth/pic.naturalHeight;if(a
 addEventListener("resize",fit);fit();
 const NAMES={F:"forward",B:"back",L:"left",R:"right",S:"stop"};
 const EVENTS={arm:["Armed","good"],arm_refused:["Arm refused","bad"],stop:["Stopped","plain"],fault:["Fault","bad"],
-  fault_cleared:["Fault cleared","good"],camera_lost:["Camera lost","bad"],camera_up:["Camera back","good"]};
+  fault_cleared:["Fault cleared","good"],resume:["Resumed","good"],camera_lost:["Camera lost","bad"],camera_up:["Camera back","good"]};
 const COLORS={F:"#7cc4ff",B:"#c4b5fd",L:"#5eead4",R:"#f9a8d4",S:"#334155"};
 const WINDOW_S=30;
 const ago=s=>s<10?s.toFixed(1)+" s":s<60?Math.round(s)+" s":Math.floor(s/60)+" min";
