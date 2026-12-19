@@ -5,3 +5,8 @@
 # A ZIP download has no git history. git writes the commit's short id into this file when it
 # makes the archive, so a laptop installed from a ZIP still logs which code it runs.
 tools/robot-loop/code-version.txt export-subst
+
+# AI instruction files stay out of every archive of the repository: GitHub's source downloads,
+# a release's source zips, and the setup and portable zips, which are built with git archive.
+AGENTS.md export-ignore
+CLAUDE.md export-ignore
