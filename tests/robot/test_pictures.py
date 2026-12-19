@@ -125,6 +125,42 @@ class Pictures(unittest.TestCase):
         red, green, blue = picture.getpixel((18, 500))
         self.assertTrue(green > 160 and red < 140 and blue < 180, (red, green, blue))
 
+    def test_the_carried_item_is_orange_and_an_object_in_the_way_red_as_on_the_page(self):
+        # The captain's ask: test pictures for documentation show the orange and red boxes the page shows.
+        # Both boxes as floor test 6 logged them (watch-20261219-floor6-part1c).
+        carried = {"label": "arduino in scooper", "confidence": 1.0, "kind": "held", "box": [0.2214, 0.845, 0.6444, 0.995]}
+        blocking = {"label": "bottle in the way", "confidence": 0.896, "kind": "obstacle",
+                    "box": [0.1545, 0.1058, 0.3731, 0.5773]}
+        rig = Rig(self.folder, policy=lambda frame: Decision(
+            "R", "bottle in the way at 0.26 of the width: turning right", observed={"boxes": [blocking, carried]}))
+        rig.step()
+        rig.saver.stop()
+        picture = photo_part(next(self.folder.iterdir()))
+        # Left edges, 3 pixels wide: the carried item's at 0.2214 of 360 (x 80) from 0.845 to 0.995 of 640
+        # down (y 541 to 637); the bottle's at 0.1545 (x 56) from 0.106 to 0.577 (y 68 to 369).
+        for y in (570, 600):
+            red, green, blue = picture.getpixel((81, y))
+            self.assertTrue(red > 180 and 100 < green < 200 and blue < 110, ("orange", y, (red, green, blue)))
+        for y in (200, 300):
+            red, green, blue = picture.getpixel((57, y))
+            self.assertTrue(red > 170 and green < 120 and blue < 120, ("red", y, (red, green, blue)))
+
+    def test_an_older_log_with_an_obstacle_and_its_green_twin_shows_the_red_label(self):
+        # The captain's ask in floor test 6: the green label covered the red one. Logs from before the
+        # fix hold both boxes, as floor test 6 logged them (watch-20261219-floor6-part1c).
+        blocking = {"label": "bottle in the way", "confidence": 0.896, "kind": "obstacle",
+                    "box": [0.1545, 0.1058, 0.3731, 0.5773]}
+        twin = {"label": "bottle", "confidence": 0.896, "box": [0.1545, 0.1058, 0.3731, 0.5773]}
+        rig = Rig(self.folder, policy=lambda frame: Decision(
+            "R", "bottle in the way at 0.26 of the width: turning right", observed={"boxes": [blocking, twin]}))
+        rig.step()
+        rig.saver.stop()
+        picture = photo_part(next(self.folder.iterdir()))
+        # The label sits on the box's top edge (0.1058 of 640, y 68) at its left edge (0.1545 of 360, x 56):
+        # its fill, left of the text, at x 57 and y 59.
+        red, green, blue = picture.getpixel((57, 59))
+        self.assertTrue(red > 170 and green < 120 and blue < 120, (red, green, blue))
+
     def test_about_one_picture_a_second_named_by_its_log_line(self):
         rig = Rig(self.folder)
         for tick in range(31):  # 3.0 s of control steps, 0.1 s apart

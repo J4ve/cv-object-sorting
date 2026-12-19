@@ -1,10 +1,11 @@
 """The one authority over the drive output.
 
 States: disarmed (the start, sends nothing), armed (the policy's decisions drive), fault
-(latched: one stop, then nothing). A fault a camera drop caused ends in disarmed through
-recover() once a fresh picture is back; any other fault takes stop(). Either way only arm()
-drives again, and the controller never calls it, so a returning camera or network never
-moves the robot.
+(latched: one stop, then nothing). A fault a camera drop caused ends through recover() once a
+fresh picture is back: if that is within resume_s of the fault and the robot answers a stop, the
+run resumes armed where it was; otherwise it ends in disarmed. Any other fault takes stop(). From
+disarmed only arm() drives again, and the controller never calls it, so a camera or network that
+returns after resume_s never moves the robot.
 """
 import json
 import threading
@@ -33,10 +34,12 @@ def hold_still(frame):
 
 
 class Controller:
-    def __init__(self, camera, drive, policy, log, clock, speed, stale_s, freeze_s, on_command=None):
+    def __init__(self, camera, drive, policy, log, clock, speed, stale_s, freeze_s, on_command=None, resume_s=0.0):
         # on_command(frame, line) gets the frame behind each command and its log line. It runs inside
         # the control step, holding the lock a stop waits on, so it may only hand the two over.
         self._on_command = on_command
+        self._resume = resume_s
+        self._fault_at = None
         self._camera = camera
         self._drive = drive
         self._policy = policy
@@ -97,21 +100,37 @@ class Controller:
             self._misses = 0
             self.state = FAULT
             self.fault_reason = reason
+            self._fault_at = self._clock()
             self._log.write("fault", self.state, reason=reason, result=self._send_stop())
 
     def recover(self):
-        """Ends a fault a camera drop caused once the newest picture is fresh. True if it did.
+        """Ends a fault a camera drop caused once the newest picture is fresh, returning the state it
+        left (ARMED or DISARMED), or None while the fault holds.
 
-        It sends nothing and leaves the controller disarmed.
+        Within resume_s of the fault it resumes: a stop the robot answers, then armed with the policy
+        as it was, since the fault's stop held the robot still. A stop the robot does not answer is
+        tried again on the next call. After resume_s it sends nothing and leaves the controller disarmed.
         """
         with self._lock:
             if self.state != FAULT or self.fault_reason not in DROP_FAULTS:
-                return False
+                return None
             if self._video_problem(self._camera.latest()):
-                return False
-            cause, self.state, self.fault_reason = self.fault_reason, DISARMED, None
+                return None
+            cause, paused = self.fault_reason, self._clock() - self._fault_at
+            if paused < self._resume:
+                try:
+                    self._drive.send("S", 0)
+                except DriveError:
+                    return None
+                self.state, self.fault_reason = ARMED, None
+                self._epoch += 1
+                self._misses = 0
+                self._log.write("resume", self.state, reason="video back %.1f s after %s" % (paused, cause),
+                                paused_s=round(paused, 2))
+                return ARMED
+            self.state, self.fault_reason = DISARMED, None
             self._log.write("fault_cleared", self.state, reason="video back after %s" % cause)
-            return True
+            return DISARMED
 
     def step(self):
         """One control tick: newest frame, one decision, at most one command."""

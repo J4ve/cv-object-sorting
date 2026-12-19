@@ -1,0 +1,12 @@
+{
+  "classes": [
+    "any"
+  ],
+  "name": "arduino",
+  "confidence": 0.25,
+  "arrive_bottom": 0.7,
+  "marker_id": 20,
+  "scan": "R",
+  "beep_max_s": 60,
+  "avoid": true
+}

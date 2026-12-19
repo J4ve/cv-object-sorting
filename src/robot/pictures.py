@@ -2,7 +2,8 @@
 changes (at most 5 a second), in a folder beside the run's log.
 
 Each picture is the frame a command was decided from, turned by the profile's `rotate`, with
-the policy's boxes drawn on it (the target thicker, in yellow) and a strip above it naming the
+the policy's boxes drawn on it (the target thicker, in yellow; the item carried in the scooper
+orange and an object in the way red, as on the page) and a strip above it naming the
 command, its speed, whether it was sent, the reason, the target's offset and bottom edge, and the
 log line it belongs to. The file name starts with that line's `n`, so a picture and its line in
 the log can be matched.
@@ -25,6 +26,7 @@ MAX_SIDE = 640      # pixels; larger frames are scaled down so a run's folder st
 QUALITY = 70
 BOX = (74, 222, 128)      # the page's box green
 TARGET = (250, 204, 21)
+KINDS = {"held": ((245, 158, 11), (0, 0, 0)), "obstacle": ((239, 68, 68), (255, 255, 255))}  # box, text
 MOVES = {"F": "forward", "B": "back", "L": "pivot left", "R": "pivot right", "S": "stop"}
 
 
@@ -32,13 +34,13 @@ def file_name(line):
     return "%06d-%s.jpg" % (line["n"], line["command"])
 
 
-def _label(pen, font, size, xy, text, color, top):
+def _label(pen, font, size, xy, text, color, top, ink=(0, 0, 0)):
     """A filled tag with `text`, above the box at `xy` when it fits there, else inside it."""
     left, box_top = xy
     width, height = pen.textlength(text, font=font) + 6, size + 4
     y = box_top - height if box_top - height >= top else box_top
     pen.rectangle((left, y, left + width, y + height), fill=color)
-    pen.text((left + 3, y + 2), text, fill=(0, 0, 0), font=font)
+    pen.text((left + 3, y + 2), text, fill=ink, font=font)
 
 
 def draw(jpeg, line, rotate):
@@ -75,12 +77,21 @@ def draw(jpeg, line, rotate):
     pen = ImageDraw.Draw(canvas)
     for index, text in enumerate(rows):
         pen.text((6, 4 + step * index), text, fill=(255, 255, 255), font=font)
-    for boxes, color, thickness, tag in ((clean_boxes(seen), BOX, 2, ""), (target, TARGET, 4, "target ")):
+    boxes = clean_boxes(seen)
+    # Logs written before the mission dropped an obstacle's own green box hold both; the green label
+    # would cover the red one.
+    marked = [box["box"] for box in boxes if box.get("kind") == "obstacle"]
+    boxes = [box for box in boxes if box.get("kind") or box["box"] not in marked]
+    for boxes, color, thickness, tag in ((boxes, BOX, 2, ""), (target, TARGET, 4, "target ")):
         for item in boxes:
+            kind = item.get("kind")
+            box_color, ink = KINDS.get(kind, (color, (0, 0, 0)))
             left, top, right, bottom = item["box"]
             corners = (left * width, strip + top * height, right * width, strip + bottom * height)
-            pen.rectangle(corners, outline=color, width=thickness)
-            _label(pen, font, size, corners[:2], "%s%s %.2f" % (tag, item["label"], item["confidence"]), color, strip)
+            pen.rectangle(corners, outline=box_color, width=3 if kind else thickness)
+            # The carried item's confidence is not the detector's (the mission sets 1.0), so it has none.
+            text = item["label"] if kind == "held" else "%s%s %.2f" % (tag, item["label"], item["confidence"])
+            _label(pen, font, size, corners[:2], text, box_color, strip, ink)
     out = io.BytesIO()
     canvas.save(out, "JPEG", quality=QUALITY)
     return out.getvalue()

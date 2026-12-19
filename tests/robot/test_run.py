@@ -1,6 +1,8 @@
 """Intent (the task's goal): no-motion replay output, loss handling checked without motors,
 and settings that keep the firmware's 600 ms watchdog as the backup. Later ask: after a
-camera drop, live mode returns to disarmed and sends nothing until arm is typed."""
+camera drop, live mode returns to disarmed and sends nothing until arm is typed. Later ask (the
+robot's owner, after floor runs ended on short camera pauses): with resume_ms set, a pause shorter
+than it holds the wheels and the run resumes by itself when fresh pictures return."""
 import io
 import json
 import socket
@@ -35,7 +37,7 @@ def folder_of(times, directory):
 
 
 class Replay(unittest.TestCase):
-    def test_a_gap_in_the_recording_latches_and_no_network_is_touched(self):
+    def test_a_gap_in_the_recording_stops_the_run_for_good_and_no_network_is_touched(self):
         with tempfile.TemporaryDirectory() as directory:
             # 0.0 to 0.3 s of video, a 1.2 s hole, then video again.
             recording = folder_of([0.0, 0.1, 0.2, 0.3, 1.5, 1.6, 1.7], directory)
@@ -50,10 +52,27 @@ class Replay(unittest.TestCase):
         # The last frame before the hole is at 0.3, so it is over 500 ms old from 0.9 on.
         self.assertEqual((moving[0], moving[-1]), (0.0, 0.8))
         self.assertEqual([(line["t_s"], line["reason"]) for line in fault], [(0.9, "video stale")])
+        # Without resume_ms the video's return at 1.5 s clears the fault to disarmed, as live does.
+        self.assertEqual([(line["t_s"], line["state"]) for line in lines if line["event"] == "fault_cleared"],
+                         [(1.5, "disarmed")])
         self.assertEqual(sent[-1], ("S", 0))
-        self.assertEqual(controller.state, "fault")
+        self.assertEqual(controller.state, "disarmed")
         self.assertEqual({line["result"] for line in lines if line["event"] == "command"},
                          {"not sent: no-motion replay"})
+
+    def test_a_gap_shorter_than_resume_ms_stops_the_run_then_resumes_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recording = folder_of([0.0, 0.1, 0.2, 0.3, 1.5, 1.6, 1.7], directory)
+            stream = io.StringIO()
+            controller, sent = run.replay(recording, forward, stream,
+                                          dict(run.load_profile(None, False), resume_ms=1000))
+        lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+        moving = [line["t_s"] for line in lines if line.get("command") == "F"]
+        resumed = [line for line in lines if line["event"] == "resume"]
+        # The fault at 0.9 s stops the run; the frame at 1.5 s is 0.6 s later, inside the second.
+        self.assertEqual([(line["t_s"], line["paused_s"]) for line in resumed], [(1.5, 0.6)])
+        self.assertEqual((moving[-1], [t for t in moving if 0.8 < t < 1.5]), (1.7, []))
+        self.assertEqual([line["event"] for line in lines if line["event"] in ("arm", "fault_cleared")], ["arm"])
 
     def test_every_frame_is_replayed_when_the_last_falls_between_ticks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -120,7 +139,8 @@ class Live(unittest.TestCase):
             self.camera.mode = "play"
             wait_for(lambda: '"fault_cleared"' in self.stream.getvalue())
             time.sleep(0.5)
-            seen["while_disarmed"] = self.robot.paths()[seen["at_drop"]:]
+            # GET /health only reads the robot's status line; any other request would act.
+            seen["while_disarmed"] = [path for path in self.robot.paths()[seen["at_drop"]:] if path != "/health"]
             yield "arm"
             wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths()[seen["at_drop"]:])
 
@@ -134,6 +154,50 @@ class Live(unittest.TestCase):
         arms = [line["n"] for line in events if line["event"] == "arm"]
         self.assertEqual(len(arms), 2)
         self.assertGreater(arms[1], cleared[0]["n"])
+
+    def test_with_resume_ms_a_silent_drop_resumes_the_run_with_no_second_arm(self):
+        seen = {}
+
+        def commands():
+            wait_for(lambda: '"camera_up"' in self.stream.getvalue())
+            yield "arm"
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+            self.camera.mode = "pause"
+            wait_for(lambda: '"fault"' in self.stream.getvalue())
+            seen["at_drop"] = len(self.robot.requests)
+            self.camera.mode = "play"
+            wait_for(lambda: '"resume"' in self.stream.getvalue())
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths()[seen["at_drop"]:])
+            yield "stop"
+
+        lines = self.run_live(forward, commands(), resume_ms=10000)
+        events = [line["event"] for line in lines if line["event"] not in ("command", "robot_status")]
+        self.assertEqual(events.count("arm"), 1)
+        self.assertEqual(events.count("fault_cleared"), 0)
+        self.assertLess(events.index("fault"), events.index("resume"))
+        after = [path for path in self.robot.paths()[seen["at_drop"]:] if path != "/health"]
+        self.assertEqual(after[0], "/cmd?d=S&s=0")  # the resume asks the robot to answer a stop first
+
+    def test_a_robot_that_restarts_mid_run_is_logged_as_restarted(self):
+        # Test 5 of the demo test plan: a silent robot that restarted (a brown-out resets the ESP32)
+        # must read apart from one that only lost the network. Its /health lines, at two uptimes.
+        self.robot.health = "mode=client ip=10.131.59.242 joined=yes rssi=-46 uptime=4896s"
+
+        def commands():
+            wait_for(lambda: '"camera_up"' in self.stream.getvalue())
+            yield "arm"
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+            self.robot.health = "mode=client ip=10.131.59.242 joined=yes rssi=-51 uptime=3s"
+            self.robot.mode = "hang"
+            wait_for(lambda: '"reply_missed"' in self.stream.getvalue())
+            self.robot.mode = "ok"
+            wait_for(lambda: '"why": "reply_back"' in self.stream.getvalue())
+
+        lines = self.run_live(forward, commands())
+        status = [line for line in lines if line["event"] == "robot_status"]
+        self.assertEqual([(line["why"], line["uptime_s"]) for line in status],
+                         [("start", 4896), ("reply_back", 3), ("end", 3)])
+        self.assertIs(status[1]["restarted"], True)
 
     def test_the_policys_own_time_does_not_add_to_the_gap_between_commands(self):
         def slow(frame):
