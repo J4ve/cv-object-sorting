@@ -4,12 +4,12 @@ title HarveyRobot
 rem Double-click this to run the HarveyRobot sorting loop from this repository's own code.
 rem The first run on a computer sets the loop up here (tools\robot-loop\install.py with this
 rem folder as --dest): a Python environment in .venv-detector, the YOLO26n weights, and
-rem src\robot\profile.json and runs.json. Then it asks for watch (the default, sends the robot
-rem nothing) or live (can move the wheels), and starts tools\robot-loop\HarveyRobot-watch.cmd or
-rem HarveyRobot-live.cmd from this folder, which open the live view in the browser.
+rem src\robot\profile.json and runs.json. Then it starts tools\robot-loop\HarveyRobot-live.cmd
+rem with nothing to type: the live view opens in the browser with the robot stopped, the page
+rem shows the motor warning, and only its Start drives the wheels.
 cd /d "%~dp0"
 set "PY=%~dp0.venv-detector\Scripts\python.exe"
-if exist "%PY%" if exist "src\robot\profile.json" goto menu
+if exist "%PY%" if exist "src\robot\profile.json" goto run
 
 echo ==========================================================================
 echo  First run here: setting up the robot loop in %~dp0
@@ -32,34 +32,14 @@ if errorlevel 1 (
 )
 if not exist "%PY%" goto end
 
-:menu
+:run
 set "CODE="
 for /f "delims=" %%c in ('git -C "%~dp0." log -1 "--format=%%h %%cd" "--date=format:%%b %%d %%H:%%M" 2^>nul') do set "CODE=%%c"
-echo ==========================================================================
 echo  HarveyRobot sorting loop, from %~dp0
 if defined CODE echo  Code: commit %CODE%
-echo.
-echo  Press Enter  WATCH: the camera and the live view only.
-echo               Nothing is sent to the robot. The wheels cannot move.
-echo.
-echo  Type live    LIVE: CAN MOVE THE WHEELS. The motor warning comes first.
-echo.
-echo  The live view opens in the browser. Its Start button starts a fresh run
-echo  and Stop stops it. In this window, type arm, stop, or quit to end.
-echo ==========================================================================
-set "ANSWER="
-set /p "ANSWER=Press Enter for watch, or type live: "
-rem Read with delayed expansion, so a typed quote or ampersand is only text.
-setlocal EnableDelayedExpansion
-if /i "!ANSWER!"=="live" (set "PICK=live") else (set "PICK=watch")
-endlocal & set "PICK=%PICK%"
-if "%PICK%"=="live" goto live
-echo Starting WATCH: nothing is sent to the robot.
-call "%~dp0tools\robot-loop\HarveyRobot-watch.cmd"
-goto :eof
-
-:live
-call "%~dp0tools\robot-loop\HarveyRobot-live.cmd"
+echo  The live view opens in the browser with the robot stopped.
+echo  Start there runs the robot; Stop stops it. Type quit here to end.
+call "%~dp0tools\robot-loop\HarveyRobot-live.cmd" --no-prompt
 goto :eof
 
 :end

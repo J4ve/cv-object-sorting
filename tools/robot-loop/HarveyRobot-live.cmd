@@ -4,6 +4,10 @@ rem Runs the sort-by-class mission (go to the item, name it with the five-class 
 rem class's sign) and can drive the robot's wheels. Read the warning first.
 set "ROOT=%~dp0..\.."
 set "PY=%ROOT%\.venv-detector\Scripts\python.exe"
+rem --no-prompt, which HarveyRobot.cmd passes, skips the key press and the test id: the loop still
+rem starts disarmed, and the live view shows the motor warning above its Start button.
+set "ASK=yes"
+if /i "%~1"=="--no-prompt" set "ASK="
 echo ==========================================================================
 echo  WARNING: THE LIVE LOOP CAN MOVE HARVEYROBOT'S MOTORS.
 echo  The robot may be on the ground and connected to this laptop by cable.
@@ -28,10 +32,10 @@ if not exist "%ROOT%\src\robot\profile.json" (
   echo PROBLEM: The profile is missing: %ROOT%\src\robot\profile.json
   goto end
 )
-pause
+if defined ASK pause
 rem The id goes to run.py in an environment variable, so nothing typed here is parsed as a command.
 set "HARVEYROBOT_TEST_ID="
-set /p "HARVEYROBOT_TEST_ID=Test id for this run (letters, digits, - _ . ; Enter skips): "
+if defined ASK set /p "HARVEYROBOT_TEST_ID=Test id for this run (letters, digits, - _ . ; Enter skips): "
 pushd "%ROOT%"
 "%PY%" src\robot\run.py live --policy src.robot.sort_mission:policy --open
 echo.
