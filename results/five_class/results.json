@@ -1,0 +1,175 @@
+{
+ "machine": "AMD Ryzen 5 PRO 5650U laptop, processor only, 6 threads",
+ "index": {
+  "pictures_found": 5971,
+  "unreadable": [],
+  "dropped": {
+   "exact copy": 2
+  },
+  "kept": 5969,
+  "near_copy_groups": 5748,
+  "pictures_in_groups_of_2_or_more": 307,
+  "largest_group": 113,
+  "index_seconds": 58.3
+ },
+ "counts": {
+  "Boards": {
+   "train": 856,
+   "validation": 184,
+   "test": 184
+  },
+  "Power": {
+   "train": 1016,
+   "validation": 218,
+   "test": 218
+  },
+  "Tools": {
+   "train": 562,
+   "validation": 121,
+   "test": 121
+  },
+  "Devices": {
+   "train": 1607,
+   "validation": 345,
+   "test": 345
+  },
+  "Cables": {
+   "train": 134,
+   "validation": 29,
+   "test": 29
+  }
+ },
+ "augmented_views_per_training_picture": 2,
+ "weight_decays_tried": [
+  {
+   "weight_decay": 0.0001,
+   "validation_accuracy": 0.9754738015607581,
+   "validation_mean_per_class": 0.9605058733806955
+  },
+  {
+   "weight_decay": 0.0003,
+   "validation_accuracy": 0.9765886287625418,
+   "validation_mean_per_class": 0.9621587659426789
+  },
+  {
+   "weight_decay": 0.001,
+   "validation_accuracy": 0.9788182831661093,
+   "validation_mean_per_class": 0.9647290896973229
+  },
+  {
+   "weight_decay": 0.003,
+   "validation_accuracy": 0.9777034559643255,
+   "validation_mean_per_class": 0.9656203022910411
+  },
+  {
+   "weight_decay": 0.01,
+   "validation_accuracy": 0.9732441471571907,
+   "validation_mean_per_class": 0.9687733358659967
+  }
+ ],
+ "chosen_weight_decay": 0.01,
+ "validation": {
+  "accuracy": 0.9732441471571907,
+  "mean_per_class": 0.9687733358659967,
+  "per_class": {
+   "Boards": 0.9945652173913043,
+   "Power": 0.9724770642201835,
+   "Tools": 0.9834710743801653,
+   "Devices": 0.9623188405797102,
+   "Cables": 0.9310344827586207
+  },
+  "confusion": [
+   [
+    183,
+    0,
+    0,
+    0,
+    1
+   ],
+   [
+    2,
+    212,
+    1,
+    2,
+    1
+   ],
+   [
+    0,
+    0,
+    119,
+    2,
+    0
+   ],
+   [
+    0,
+    10,
+    1,
+    332,
+    2
+   ],
+   [
+    0,
+    1,
+    0,
+    1,
+    27
+   ]
+  ]
+ },
+ "test": {
+  "accuracy": 0.9754738015607581,
+  "mean_per_class": 0.9600065002755276,
+  "per_class": {
+   "Boards": 0.967391304347826,
+   "Power": 0.9724770642201835,
+   "Tools": 0.9752066115702479,
+   "Devices": 0.9884057971014493,
+   "Cables": 0.896551724137931
+  },
+  "confusion": [
+   [
+    178,
+    4,
+    1,
+    0,
+    1
+   ],
+   [
+    1,
+    212,
+    0,
+    5,
+    0
+   ],
+   [
+    0,
+    0,
+    118,
+    1,
+    2
+   ],
+   [
+    0,
+    1,
+    1,
+    341,
+    2
+   ],
+   [
+    0,
+    0,
+    0,
+    3,
+    26
+   ]
+  ]
+ },
+ "seconds": {
+  "features": 91,
+  "views_computed": 1918,
+  "total": 177
+ },
+ "threads": 6,
+ "torch": "2.16.0+cpu",
+ "weights_sha256": "46b315c749b03d627884d593791d4977e56800b69230bc0be58e39c71fb013a4"
+}
