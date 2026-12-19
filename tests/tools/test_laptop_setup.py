@@ -125,6 +125,11 @@ def clean_env(profile):
         env[name] = str(folder)
     env["HOMEDRIVE"], env["HOMEPATH"] = profile.drive, str(profile)[len(profile.drive):]
     env["HARVEYROBOT_LOOP_DIR"] = str(profile / "HarveyRobotLoop")
+    # A launcher whose loop runs with --open would start this computer's browser. Python's webbrowser
+    # runs BROWSER instead, and this one only notes the address.
+    opener = profile / "open-page.cmd"
+    opener.write_text('@echo %1>>"%~dp0opened-pages.txt"\r\n', encoding="ascii")
+    env["BROWSER"] = str(opener)
     return env
 
 
