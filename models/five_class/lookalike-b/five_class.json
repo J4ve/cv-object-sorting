@@ -1,0 +1,23 @@
+{
+ "classes": [
+  "Boards",
+  "Power",
+  "Tools",
+  "Devices",
+  "Cables"
+ ],
+ "input_size": 224,
+ "backbone": "torchvision efficientnet_b0 IMAGENET1K_V1",
+ "weight_decay": 0.01,
+ "weights_sha256": "00e88ddd2e06b120de95938541720af3c3ec97b0b1820d6b26cd041c29460e87",
+ "torch": "2.16.0+cpu",
+ "fine_tune": {
+  "own_photos": 17,
+  "own_views": 41,
+  "own_weight": 4.0,
+  "lookalikes_trained": 90,
+  "lookalike_weight": 1.0,
+  "decay_toward_committed": 0.01,
+  "chargers_as_power": true
+ }
+}
