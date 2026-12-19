@@ -46,7 +46,7 @@ echo ==========================================================================
 goto end
 :no_repo
 echo PROBLEM: %REPO%\tools\robot-loop\install.py is missing.
-echo Run this file from inside the downloaded cv-object-sorting folder, not on its own.
+echo Run this file from inside the extracted folder it came in, not on its own.
 goto end
 :no_python
 echo PROBLEM: Python could not be set up. Nothing else was installed.

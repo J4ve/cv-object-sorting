@@ -113,11 +113,11 @@ def stage(source, folder):
         shutil.rmtree(cache)
 
 
-def write_zip(folder, target):
+def write_zip(folder, target, top=TOP):
     files = sorted(path for path in folder.rglob("*") if path.is_file())
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for path in files:
-            archive.write(path, (Path(TOP) / path.relative_to(folder)).as_posix())
+            archive.write(path, (Path(top) / path.relative_to(folder)).as_posix())
     return files
 
 
