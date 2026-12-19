@@ -384,7 +384,7 @@ PAGE = """<!doctype html>
 <style>
 %BASE_CSS%
 #app{display:grid;gap:var(--gap);padding:var(--pad);grid-template-columns:minmax(0,1fr);grid-template-areas:"bar" "view" "now" "detail";align-items:start}
-#bar{grid-area:bar}#view-area{grid-area:view;min-width:0}#now{grid-area:now;min-width:0}#detail{grid-area:detail;min-width:0;container-type:inline-size}
+#bar{grid-area:bar;min-width:0;container-type:inline-size}#view-area{grid-area:view;min-width:0}#now{grid-area:now;min-width:0}#detail{grid-area:detail;min-width:0;container-type:inline-size}
 #app[data-layout="narrow"] #bar{position:sticky;top:0;z-index:5;margin:calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0;padding:12px var(--pad);background:var(--bg-0);border-bottom:1px solid var(--line)}
 #app[data-layout="narrow"] #view-area{justify-self:center}
 #app[data-layout="medium"]{grid-template-columns:var(--view-w) minmax(0,1fr);grid-template-rows:auto 1fr auto;grid-template-areas:"view bar" "view now" "detail detail"}
@@ -410,6 +410,9 @@ h1{font-size:15px;font-weight:600;margin:0}
 .mode{font-size:12.5px;color:var(--fg-2)}
 .mode.watch{color:var(--accent)}
 .stateline{display:flex;gap:12px;align-items:stretch}
+/* State, Start and Stop need about 410px in one row; the wide layout's 340px column pushed Stop
+   under the next column, so a narrower bar puts the state above the two buttons. */
+@container (max-width:440px){.stateline{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#state{grid-column:1 / -1}#start,#stop{min-width:0;min-height:52px}}
 #state{flex:1;font-size:26px;font-weight:600;line-height:1;padding:14px 14px;border-radius:6px;background:var(--bg-2);color:var(--fg-1);display:flex;align-items:center;gap:10px}
 #state::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--fg-3);flex:none}
 #state.armed{background:var(--ok-dim);color:#bbf7d0}#state.armed::before{background:var(--ok)}
@@ -470,7 +473,7 @@ table{border-collapse:collapse;width:100%}
 .keyline i:first-child{margin-left:0}
 </style></head><body>
 <main id="app" data-layout="narrow">
-<section id="bar" aria-label="Loop state and Stop">
+<section id="bar" aria-label="Loop state, Start and Stop">
 <div class="title"><h1>HarveyRobot loop</h1><span id="mode" class="mode"></span></div>
 <div class="stateline"><div id="state">...</div><button id="start">Start</button><button id="stop">Stop</button></div>
 <div id="fault" class="alert"></div><div id="link" class="alert"></div><div id="rerr" class="alert"></div>
