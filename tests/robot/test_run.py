@@ -2,7 +2,9 @@
 and settings that keep the firmware's 600 ms watchdog as the backup. Later ask: after a
 camera drop, live mode returns to disarmed and sends nothing until arm is typed. Later ask (the
 robot's owner, after floor runs ended on short camera pauses): with resume_ms set, a pause shorter
-than it holds the wheels and the run resumes by itself when fresh pictures return."""
+than it holds the wheels and the run resumes by itself when fresh pictures return. Later ask (the
+robot's owner: one file to double-click that runs the loop without asking anyone): --open, which
+the launchers pass, opens the live view in the browser once the page serves it."""
 import io
 import json
 import socket
@@ -13,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -213,6 +216,40 @@ class Live(unittest.TestCase):
         times = [t for t, path in self.robot.requests if path == "/cmd?d=F&s=150"]
         # Paced start to start the gap is the 0.25 s tick; waiting after each step it was 0.45 s.
         self.assertLess(statistics.median(b - a for a, b in zip(times, times[1:])), 0.35)
+
+
+class OpenPage(unittest.TestCase):
+    def test_watch_with_open_sends_the_browser_to_the_live_view_once_it_serves(self):
+        camera = CameraStandIn()
+        self.addCleanup(camera.close)
+        with socket.socket() as spare:
+            spare.bind(("127.0.0.1", 0))
+            port = spare.getsockname()[1]
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        profile = Path(directory.name) / "profile.json"
+        profile.write_text(json.dumps({"camera_url": camera.url, "dashboard_port": port}), encoding="utf-8")
+        visits = []
+
+        def browser(url):
+            # What a browser sent to the address at that moment would get.
+            try:
+                with urllib.request.urlopen(url, timeout=5) as page:
+                    visits.append((url, page.status, b'id="start"' in page.read()))
+            except OSError as error:
+                visits.append((url, type(error).__name__, False))
+            return True
+
+        def console():
+            wait_for(lambda: visits)
+            yield "quit"
+
+        with mock.patch.object(run.webbrowser, "open", side_effect=browser), \
+                mock.patch.object(run.sys, "stdin", console()), mock.patch.object(run.sys, "stdout", io.StringIO()):
+            code = run.main(["watch", "--profile", str(profile), "--log", str(Path(directory.name) / "w.jsonl"),
+                             "--no-record", "--open"])
+        self.assertEqual(code, 0)
+        self.assertEqual(visits, [("http://127.0.0.1:%d/" % port, 200, True)])
 
 
 class Imports(unittest.TestCase):

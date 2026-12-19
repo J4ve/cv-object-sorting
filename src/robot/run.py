@@ -1,10 +1,11 @@
 """Run the robot's control loop, live or on recorded frames. See README.md beside this file.
 
     python src/robot/run.py replay FRAMES_FOLDER [--policy module:function] [--profile profile.json]
-    python src/robot/run.py live [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record]
-    python src/robot/run.py watch [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record] [--beep]
+    python src/robot/run.py live [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record] [--open]
+    python src/robot/run.py watch [--profile profile.json] [--policy module:function] [--test-id ID] [--no-record] [--beep] [--open]
 
-live and watch serve a page on 127.0.0.1 (profile dashboard_port), save about one picture a
+live and watch serve a page on 127.0.0.1 (profile dashboard_port), with --open open it in this
+computer's browser once it serves, save about one picture a
 second of what was decided, and one on each change of move, in a folder beside the log, and record
 each frame decided from as the camera's own JPEG in another (unless --no-record). watch sends
 nothing to the robot, except /beep with --beep. replay runs a recorded folder again as a
@@ -22,6 +23,7 @@ import re
 import sys
 import threading
 import time
+import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -308,22 +310,26 @@ def replay(recording, policy, stream, profile, segments=None, session=None, line
     return controller, drive.sent
 
 
-def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None):
+def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None,
+         open_page=False):
     """`pictures` is the folder for the decided frames; None saves none. `info` is a RunInfo.
-    `profile_path` is the file the page's Swap a phone saves addresses to; None saves nothing."""
+    `profile_path` is the file the page's Swap a phone saves addresses to; None saves nothing.
+    `open_page` opens the page in this computer's browser once it serves."""
     drive = Esp32Drive(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000)
-    serve("live", profile, policy, stream, commands, out, drive, pictures, info, profile_path, beep=True)
+    serve("live", profile, policy, stream, commands, out, drive, pictures, info, profile_path, beep=True,
+          open_page=open_page)
 
 
 def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None,
-          beep=False):
+          beep=False, open_page=False):
     """The live camera and policy with no motors: decisions are shown and logged, no move is sent.
     With `beep`, the policy's beep requests go to the robot."""
-    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info, profile_path, beep)
+    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info, profile_path, beep,
+          open_page)
 
 
 def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, info=None, profile_path=None,
-          beep=False):
+          beep=False, open_page=False):
     clock = time.monotonic
     tally = Tally()
     hooks = [tally.on_event]
@@ -401,6 +407,9 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     page.start()
     print("Page: http://127.0.0.1:%d/" % page.port, file=out, flush=True)
     print("Main dashboard: http://%s:%d/ (links to every page)" % (NAMED_HOST, page.port), file=out, flush=True)
+    if open_page:
+        # Opened only after page.start(): a browser sent there earlier shows a refused connection.
+        webbrowser.open("http://127.0.0.1:%d/" % page.port)
     if saver:
         saver.start()
         print("Pictures: about one a second and one on each change of move (at most 5 a second) while armed,"
@@ -610,6 +619,7 @@ def main(argv=None):
         if mode != "replay":
             sub.add_argument("--record", action=argparse.BooleanOptionalAction, default=True,
                              help="save each frame decided from, for replay (default: yes; --no-record turns it off)")
+            sub.add_argument("--open", action="store_true", help="open the page in this computer's browser once it serves")
     modes.choices["watch"].add_argument("--beep", action="store_true",
                                         help="send the policy's beep requests to the robot (never a move)")
     modes.choices["replay"].add_argument("frames", help="folder of .jpg frames, optionally with frames.csv")
@@ -634,9 +644,10 @@ def main(argv=None):
                            path.name, ask)
             pictures = path.with_name(path.stem + "-pictures")
             if args.mode == "live":
-                live(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile)
+                live(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile, args.open)
             else:
-                watch(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile, args.beep)
+                watch(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile, args.beep,
+                      args.open)
             return 0
     except (OSError, ValueError, KeyError, ImportError, AttributeError, DriveError) as error:
         print("Error: %s" % error, file=sys.stderr)
