@@ -16,9 +16,10 @@ for the item in the scooper stays on the page while it is named, its label givin
 model reads, and from then on reads "<class> in scooper", or "<name> (<class>) in scooper" when the
 item detector also names the item there (NOT_ITEMS lists the names it gives the scooper itself). An
 item taken out while it is named clears the box, and the mission starts again from the item.
-With the empty look saved, an item swapped for another on the way to the sign, with no empty moment
-between them, is named again: the scooper differs from its look when the item was named by
-LOADED_SHARE or more, held still for LOAD_STILL_S, and is not empty.
+With the empty look saved, a scooper that differs from its look when the item was named by
+LOADED_SHARE or more, held still for LOAD_STILL_S and not empty, is named again while the robot
+stands between steps, without stopping it: the same item moved or lit differently keeps its sign,
+and another item swapped in with no empty moment between them turns the robot to that item's sign.
 
 Several items in the scooper, with the empty look saved: where the changed patches lie apart
 (ScooperWatch.item_areas), each is named and the surest reading picks the item to deliver; the others
@@ -154,6 +155,8 @@ class SortingMission(Mission):
         self._named_look = None    # the scooper's look in the picture that named the item
         self._picked = None        # with other items beside it: where the named item lies (item_areas mask)
         self._others = 0           # how many other items lay apart from it when it was named
+        self._checking = None      # votes while the item is named again on the way, else None
+        self._checked_seq = None   # the last picture those votes read
 
     def __call__(self, frame):
         if self._all_out:
@@ -161,16 +164,17 @@ class SortingMission(Mission):
         if self._rest is not None:
             return self._next_item(frame)
         if self._swapped(frame):
-            self._chosen, self._started_loaded = None, True
-            self._restart_naming()
-            self._held = dict(self._held, label="%s in scooper" % (self._settings["name"] or "item"))
-            return Decision("S", "another item is in the scooper: naming it again [naming]",
-                            observed={"boxes": self._carried([])})
+            # The scooper's look also changes with the light as the robot turns and drives: in floor
+            # runs 9 and 12 of Dec 19 (live-20261219-131642-663514) it changed 0.15 to 0.54 against
+            # the named look with the same item in, where a real swap changed 0.77 to 0.86. So the
+            # item is named again while the robot goes on, and only another class changes the sign.
+            self._checking, self._named_look = [], None
         if self._naming_due():
             if self._lost_on_the_way(frame):
                 self._start_over()
                 return Decision("S", "the scooper is empty again: looking for the item [item]")
             return self._name(frame)
+        moving = self._legs[self._leg]._step is not None
         decision = super().__call__(frame)
         if self._naming_due():
             # A start with the item already in the scooper moves to the sign leg on its first picture.
@@ -184,6 +188,14 @@ class SortingMission(Mission):
             watch = ScooperWatch(self._settings["scooper_box"], changed_share=EMPTY_SHARE, still_s=LOAD_STILL_S)
             watch.learn(self._empty_look)
             self._rest = {"watch": watch, "empty_since": None}
+        if self._checking is not None:
+            if self._legs[1].arrived_label is not None:
+                self._checking = None
+            # Naming takes about 0.2 s a picture on the laptop: like the scene detector, it reads only
+            # pictures where the robot stands still, so no step ends late.
+            elif not moving and decision.command == "S" and self._legs[self._leg]._step is None \
+                    and frame.seq != self._checked_seq:
+                decision = self._check_again(frame, decision)
         observed = dict(decision.observed or {}, item_class=self._chosen[0])
         return Decision(decision.command, decision.reason, speed=decision.speed, observed=observed)
 
@@ -256,12 +268,42 @@ class SortingMission(Mission):
             return False
         return (self._leg == 0 and self._legs[0].finished) or (self._leg == 1 and self._started_loaded)
 
-    def _name(self, frame):
-        if self._last and self._last[0] == frame.seq:
-            return self._last[1]
-        now = self._clock()
-        if self._naming_since is None:
-            self._naming_since = now
+    def _check_again(self, frame, decision):
+        """The decision, with the item named again from this picture; on another class, a stop and
+        the way to that class's sign."""
+        self._checked_seq = frame.seq
+        picture, readings, _ = self._readings(frame)
+        # With other items beside it, the named class keeps the pick while one still reads it, as in _name.
+        kept = [r for r in readings if r["class"] == self._chosen[0]
+                and r["confidence"] >= self._sorting["min_confidence"]]
+        pick = max(kept or readings, key=lambda r: r["confidence"])
+        best, confidence = pick["class"], pick["confidence"]
+        agree = self._sorting["agree_frames"]
+        self._checking = (self._checking + [best if confidence >= self._sorting["min_confidence"] else None])[-agree:]
+        if not (len(self._checking) == agree and len(set(self._checking)) == 1 and self._checking[0]):
+            return Decision(decision.command, "%s; checking the item again: %s %.2f" % (
+                decision.reason, best, confidence), speed=decision.speed, observed=decision.observed)
+        self._checking = None
+        self._named_look = ScooperWatch(self._settings["scooper_box"], still_s=LOAD_STILL_S)
+        self._named_look.learn(numpy.asarray(picture))
+        if best == self._chosen[0]:
+            return Decision(decision.command, "%s; checked the item again: still %s %.2f" % (
+                decision.reason, best, confidence), speed=decision.speed, observed=decision.observed)
+        marker = self._sorting["markers"][best]
+        self._chosen = (best, marker)
+        self._picked = pick.get("mask")
+        self._legs[1]._settings = dict(self._settings, marker_id=marker)
+        self._legs[1].reset()
+        seen = self._detector_name(picture)
+        self._held = dict(self._held, label="%s in scooper" % ("%s (%s)" % (seen, best) if seen else best))
+        boxes = [box for box in (decision.observed or {}).get("boxes", []) if box.get("kind") != "held"]
+        observed = dict(decision.observed or {}, boxes=self._carried(boxes))
+        return Decision("S", "another item is in the scooper: named %s (%.2f), container is sign %d [naming]"
+                        % (best, confidence, marker), observed=observed)
+
+    def _readings(self, frame):
+        """The upright picture, the model's readings of the items in the scooper (one, or one per item
+        lying apart from the others) and whether the scooper differs from its empty look at all."""
         picture = turn_upright(frame.jpeg, self._rotate)
         width, height = picture.size
         box = self._sorting["item_box"]
@@ -282,6 +324,15 @@ class SortingMission(Mission):
         readings = [self._read(picture, box)] if len(areas) < 2 else \
             [dict(self._read(picture, self._outline_box(area["box"], width, height)), mask=area["mask"])
              for area in areas]
+        return picture, readings, bool(outline)
+
+    def _name(self, frame):
+        if self._last and self._last[0] == frame.seq:
+            return self._last[1]
+        now = self._clock()
+        if self._naming_since is None:
+            self._naming_since = now
+        picture, readings, outline = self._readings(frame)
         # Several items lying apart: the surest reading picks one. The class picked in the picture before
         # keeps the pick while an item still reads it at min_confidence, so two items read alike cannot
         # take turns and keep the pictures from ever agreeing.

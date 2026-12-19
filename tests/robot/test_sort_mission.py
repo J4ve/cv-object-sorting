@@ -300,9 +300,25 @@ class FreshEachItem(unittest.TestCase):
         remote = with_patch(scene.empty, PHOTOS[2], left, top + 0.01, right, bottom - 0.01)
         second = rig.hold(remote, 4.0)
         reasons = [d.reason for d in second]
-        self.assertIn("another item is in the scooper: naming it again [naming]", reasons)
-        self.assertIn("item named Devices (0.85): container is sign 23 [naming]", reasons)
+        self.assertIn("another item is in the scooper: named Devices (0.85), container is sign 23 [naming]", reasons)
         self.assertEqual(held(second[-1])["label"], "Devices in scooper")
+
+    def test_the_same_item_looking_changed_is_named_again_without_a_stop_for_a_new_item(self):
+        # Floor runs 9 and 12 of Dec 19 (live-20261219-131642): driving with the same item in the scooper, the
+        # picture of the scooper changed by 0.15 to 0.54 against the named look and each time read as a swap,
+        # stopping the robot to name the item again. A real swap read 0.77 to 0.86, and the same item read up
+        # to 0.99 at the sign, so the loop now names the item again before it calls it another one.
+        rig = Rig([("Tools", 0.95)])
+        scene = Scene(marker_id=30)
+        rig.mission.use_empty_look(upright(scene.empty))
+        left, top, right, bottom = BOX
+        rig.look(scene.empty, 0)
+        rig.hold(scene.loaded, 4.0)
+        moved = with_patch(scene.empty, PHOTOS[0], left + (right - left) * 0.1, top + 0.01, right - (right - left) * 0.1,
+                           bottom - 0.01)
+        reasons = [d.reason for d in rig.hold(moved, 4.0)]
+        self.assertTrue(any("checked the item again: still Tools 0.95" in reason for reason in reasons), reasons)
+        self.assertFalse([reason for reason in reasons if reason.endswith("[naming]")], reasons)
 
     def test_with_the_empty_scooper_saved_an_item_moved_at_the_sign_keeps_the_beeping_until_it_is_out(self):
         # Bug from the camera-only check of Dec 19 (watch-20261219-mvp-arduino2): at the Devices sign a
