@@ -453,6 +453,20 @@ nor empty, and a start holds still until a picture shows the scooper. The camera
 both runs of test 1 was that dark, and in the second run the detector still boxed an object in it,
 which the item search turned toward.
 
+A saved picture of the empty scooper replaces those measures. With the scooper empty, in the light
+the robot runs in, run `python src/robot/save_empty_scooper.py --profile profile.json` while the loop
+runs (or add `--from` and a recorded frame); it saves `scooper_empty.png` beside the profile, and the
+loop reads it at the next arm. Every scooper check then compares against it: 14% or more of the
+strip's pixels changed holds an item, 5% or fewer is empty. That covers the start, the arrival at an
+item, the way to the sign and the naming, and while the robot looks for an item, one put in the
+scooper and held still for 3 s counts as a start with the item in. The orange box then outlines where
+the scooper differs from its empty look, and the five-class model reads that outline, raised to at
+least 0.75 of its width so an item standing above the scooper is read whole. Detector boxes on the
+scooper are not drawn. In the camera-only check of Dec 19 (`watch-20261219-mvp-items`) the look
+learned at arrival held the USB cable already in the scooper, so the cable's label stayed through
+every later item; against a saved empty look the strip read 0.000 to 0.013 empty, and 0.19 (a 9V
+battery) to 1.0 (a mouse) with an item in.
+
 <table>
   <tr><th>Scooper strip</th><th>Share of edge pixels</th><th>Recorded in</th></tr>
   <tr><td>Empty</td><td>0.006 to 0.010 (up to 0.015 on 27 pictures of floor test 6)</td><td>Floor tests 5 and 6</td></tr>
@@ -538,7 +552,7 @@ before the container leg starts:
   <tr><td>2. Name</td><td>The five-class model (<code>item_class.py</code>, files in <code>models/five_class/</code>) gives a probability for Boards, Power, Tools, Devices and Cables. A class below <code>min_confidence</code> counts as no answer.</td></tr>
   <tr><td>3. Agree</td><td><code>agree_frames</code> pictures in a row with the same class choose it. Until then the robot is sent stop.</td></tr>
   <tr><td>4. Go</td><td>The container leg drives to the chosen class's sign (<code>markers</code>), in the go-to-sign steps, and beeps there until the item is taken out.</td></tr>
-  <tr><td>No class in time</td><td>If no class is chosen within <code>identify_s</code>, the robot stays stopped until the next <code>arm</code>, even if a later picture is sure, and that arm names the carried item again from new pictures. It never drives to a guessed sign.</td></tr>
+  <tr><td>No class in time</td><td>The robot stays stopped and keeps naming the item until the pictures agree; after <code>identify_s</code> the reason says it is still trying. It never drives to a guessed sign.</td></tr>
   <tr><td>Arm while carrying</td><td>As the sorting mission keeps the carried item through an arm, it keeps the chosen class and its sign too: the item is not named again.</td></tr>
   <tr><td>Item lost on the way</td><td>When the sorting mission starts again from the item (the scooper looked empty on the way to the sign), the next item is named again before any sign is chosen.</td></tr>
 </table>
@@ -549,10 +563,10 @@ Copy the keys to change into `sorting.json` beside the profile (git ignores it).
 <table>
   <tr><th>Key</th><th>Default</th><th>Why</th></tr>
   <tr><td><code>markers</code></td><td>Boards 20, Power 21, Tools 22, Devices 23, Cables 24</td><td>The marker printed on each station sign</td></tr>
-  <tr><td><code>item_box</code></td><td>[0.10, 0.845, 0.77, 0.995]</td><td>The scooper alone, as the go-to-sign steps' <code>scooper_box</code>. On a recorded watch run with an Arduino in the scooper, the area up to 0.55 named it Tools (0.70), because the floor above the scooper reads as Tools even with the scooper empty; the scooper alone named it Boards (0.84). An item standing taller than the scooper is cut</td></tr>
+  <tr><td><code>item_box</code></td><td>[0.10, 0.845, 0.77, 0.995]</td><td>The scooper alone, as the go-to-sign steps' <code>scooper_box</code>. On a recorded watch run with an Arduino in the scooper, the area up to 0.55 named it Tools (0.70), because the floor above the scooper reads as Tools even with the scooper empty; the scooper alone named it Boards (0.84). An item standing taller than the scooper is cut, unless the empty scooper's look is saved: then the model reads the item's outline instead</td></tr>
   <tr><td><code>min_confidence</code></td><td>0.6</td><td>Not tuned: a class must be clearly ahead of the other four</td></tr>
   <tr><td><code>agree_frames</code></td><td>3</td><td>As the go-to-item policy, so one odd picture cannot choose the sign</td></tr>
-  <tr><td><code>identify_s</code></td><td>10 s</td><td>Not tuned: time to name the item before giving up</td></tr>
+  <tr><td><code>identify_s</code></td><td>10 s</td><td>Not tuned: after this long the reason says the item is not named yet</td></tr>
 </table>
 
 While naming, each command's `observed` carries `item` (the class, its probability, how many pictures
