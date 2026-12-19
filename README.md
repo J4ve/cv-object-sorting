@@ -241,6 +241,9 @@ report's Section 6.5 for the full breakdown).
 - Dataset: [RealWaste, UCI ML Repository](https://doi.org/10.24432/C5SS4G) (CC BY 4.0).
 - Report: [`docs/Midterm - Computer Vision Project Report.pdf`](<docs/Midterm - Computer Vision Project Report.pdf>),
   `docs/Midterm - Computer Vision Project Report.docx`.
+- Final report (five-class dataset and the robot):
+  [`docs/Final - Computer Vision Project Report.pdf`](<docs/Final - Computer Vision Project Report.pdf>),
+  `docs/Final - Computer Vision Project Report.docx`.
 - Training/evaluation notebook: `src/training/Midterm_Object_Sorting_RealWaste.ipynb`
   ([Colab copy](https://colab.research.google.com/drive/1Uunfl1tFrYVt09Iig5-hYnvL3mn288m5?usp=sharing)).
 - Model documentation: `models/README.md`. Dataset documentation: `dataset/README.md`.

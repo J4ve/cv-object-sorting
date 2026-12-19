@@ -267,6 +267,66 @@ def insert_after(ref_el, *new_paragraphs):
     return anchor
 
 
+def set_text(p, parts):
+    """Replace a paragraph's runs with (text, bold, italic) parts, keeping its properties."""
+    for child in list(p._p):
+        if child.tag != qn("w:pPr"):
+            p._p.remove(child)
+    for part in parts:
+        text, bold, italic = (part if isinstance(part, tuple) else (part, False, False))
+        run = p.add_run(text)
+        run.bold = bold
+        run.italic = italic
+
+
+# Word is stricter than LibreOffice: a property element out of order, or a
+# decimal where the schema wants an integer, can make it refuse the file.
+CHILD_ORDER = {
+    "pPr": ["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr",
+            "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs",
+            "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct",
+            "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd",
+            "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents",
+            "suppressOverlap", "jc", "textDirection", "textAlignment",
+            "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr",
+            "pPrChange"],
+    "rPr": ["rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike",
+            "dstrike", "outline", "shadow", "emboss", "imprint", "noProof",
+            "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern",
+            "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd",
+            "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout",
+            "specVanish", "oMath", "rPrChange"],
+    "tblPr": ["tblStyle", "tblpPr", "tblOverlap", "bidiVisual", "tblStyleRowBandSize",
+              "tblStyleColBandSize", "tblW", "jc", "tblCellSpacing", "tblInd",
+              "tblBorders", "shd", "tblLayout", "tblCellMar", "tblLook", "tblCaption",
+              "tblDescription", "tblPrChange"],
+    "tcPr": ["cnfStyle", "tcW", "gridSpan", "hMerge", "vMerge", "tcBorders", "shd",
+             "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark",
+             "headers", "cellIns", "cellDel", "cellMerge", "tcPrChange"],
+    "trPr": ["cnfStyle", "divId", "gridBefore", "gridAfter", "wBefore", "wAfter",
+             "cantSplit", "trHeight", "tblHeader", "tblCellSpacing", "jc", "hidden",
+             "ins", "del", "trPrChange"],
+}
+
+decimal_value = re.compile(r"^-?\d+\.\d+$")
+
+
+def normalize(root):
+    for element in root.iter():
+        for name, value in list(element.attrib.items()):
+            if decimal_value.match(value or ""):
+                element.set(name, str(int(round(float(value)))))
+        tag = element.tag.split("}")[1]
+        order = CHILD_ORDER.get(tag)
+        if not order:
+            continue
+        children = list(element)
+        index = {name: i for i, name in enumerate(order)}
+        children.sort(key=lambda c: index.get(c.tag.split("}")[1], len(order)))
+        for child in children:
+            element.append(child)
+
+
 # ---------------------------------------------------------------------------
 # document-level pieces
 # ---------------------------------------------------------------------------
@@ -551,16 +611,6 @@ def restyle(in_path: Path, out_path: Path) -> None:
                                         lambda m: f"Table {TABLE_MAP.get(int(m.group(1)), int(m.group(1)))}")
 
     # -- 4. rewrite the captions with their new numbers --------------------
-    def set_text(p, parts):
-        for child in list(p._p):
-            if child.tag != qn("w:pPr"):
-                p._p.remove(child)
-        for part in parts:
-            text, bold, italic = (part if isinstance(part, tuple) else (part, False, False))
-            run = p.add_run(text)
-            run.bold = bold
-            run.italic = italic
-
     for p in paragraphs[cover_end:]:
         text = paragraph_text(p).strip()
         m = re.match(r"^(Table|Figure) (\d+)\.(.*)$", text, re.S)
@@ -1703,54 +1753,10 @@ def restyle(in_path: Path, out_path: Path) -> None:
         style_table(Table(tbl_el, doc))
 
     # -- 20. make the file schema-clean for Word ---------------------------
-    # Word is stricter than LibreOffice: a property element out of order, or a
-    # decimal where the schema wants an integer, can make it refuse the file.
     # The Google Docs export shipped hundreds of cell margins like w:w="100.0",
-    # and the helpers above append properties in whatever order they run.
-    CHILD_ORDER = {
-        "pPr": ["pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr",
-                "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs",
-                "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct",
-                "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd",
-                "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents",
-                "suppressOverlap", "jc", "textDirection", "textAlignment",
-                "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr",
-                "pPrChange"],
-        "rPr": ["rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike",
-                "dstrike", "outline", "shadow", "emboss", "imprint", "noProof",
-                "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern",
-                "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd",
-                "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout",
-                "specVanish", "oMath", "rPrChange"],
-        "tblPr": ["tblStyle", "tblpPr", "tblOverlap", "bidiVisual", "tblStyleRowBandSize",
-                  "tblStyleColBandSize", "tblW", "jc", "tblCellSpacing", "tblInd",
-                  "tblBorders", "shd", "tblLayout", "tblCellMar", "tblLook", "tblCaption",
-                  "tblDescription", "tblPrChange"],
-        "tcPr": ["cnfStyle", "tcW", "gridSpan", "hMerge", "vMerge", "tcBorders", "shd",
-                 "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark",
-                 "headers", "cellIns", "cellDel", "cellMerge", "tcPrChange"],
-        "trPr": ["cnfStyle", "divId", "gridBefore", "gridAfter", "wBefore", "wAfter",
-                 "cantSplit", "trHeight", "tblHeader", "tblCellSpacing", "jc", "hidden",
-                 "ins", "del", "trPrChange"],
-    }
-
-    decimal_value = re.compile(r"^-?\d+\.\d+$")
-
-    def normalize(root):
-        for element in root.iter():
-            for name, value in list(element.attrib.items()):
-                if decimal_value.match(value or ""):
-                    element.set(name, str(int(round(float(value)))))
-            tag = element.tag.split("}")[1]
-            order = CHILD_ORDER.get(tag)
-            if not order:
-                continue
-            children = list(element)
-            index = {name: i for i, name in enumerate(order)}
-            children.sort(key=lambda c: index.get(c.tag.split("}")[1], len(order)))
-            for child in children:
-                element.append(child)
-
+    # and the helpers above append properties in whatever order they run, so
+    # normalize() runs over every part at the end.
+    #
     # The group's Google Docs export carries a reviewer's comment on the cover
     # title. Drop its anchors and the comments part so no copy of the report
     # ships with it; the comments part is its only remaining trace.

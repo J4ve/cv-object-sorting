@@ -17,7 +17,7 @@ the report, and must be worded differently:
   of the intended design. Never word them as done, and never leave them as a bare empty
   placeholder with no description.
 
-In the report (`docs/*.docx`, `docs/*.pdf`) the Computer Vision Project Report Format
+In the Midterm report (`docs/Midterm - *.docx`, `.pdf`) the Computer Vision Project Report Format
 template overrides this: sections marked "Final Project only" in the template (2.5, 5.4, 5.5,
 6.6, 6.7, 7.4, 7.5) are removed from the Midterm report entirely, not filled in and not
 described as planned. The robot is named Harvs Rover in the report (the code calls it
@@ -28,6 +28,13 @@ untried. That text lives in step 14b of `scripts/restyle_report.py`; Appendix G'
 built in step 18 from `dataset/five-classes/kinds_top5.csv`. The report frames the project as
 plain object sorting: step 14c rewords the waste and landfill wording around the RealWaste
 classifier, and RealWaste's landfill origin is stated once, in 3.1.
+
+The Final report (`docs/Final - *.docx`, `.pdf`) is the exception: it describes the five-class
+dataset (Boards, Power, Tools, Devices, Cables) and its EfficientNet-B0 model as the project's
+work, mentions the Midterm's earlier dataset once (1.1) without naming it, and fills the seven
+Final-only sections with the robot work, following Laboratory Activity 7. Every robot claim
+cites code, a run log or a results file; what has not run on the robot (Test 1, naming in a live
+run) is said to be unrun.
 
 ## Writing style
 
@@ -63,13 +70,20 @@ or parentheses instead. US English spelling.
 - .NET `SerialPort.ReadExisting` sizes its result from the driver's queue count and ignores how
   many bytes the read returned, so its length can include zero padding. Count bytes from `Read`.
 
-## Report docx and PDF (docs/Midterm - Computer Vision Project Report.*)
+## Report docx and PDF (docs/Midterm and docs/Final - Computer Vision Project Report.*)
 
-- The committed docx is produced by `scripts/restyle_report.py`, which reads the pre-restyle
+- The committed Midterm docx is produced by `scripts/restyle_report.py`, which reads the pre-restyle
   Google Docs export and rewrites its paragraph and table properties. It is a one-shot
   migration, not a formatter: it renumbers tables and figures from their original numbers,
   so it must run against the docx as it stood before the restyle (commit a65b549) and it
   refuses to run on its own output.
+- The Final docx is produced by `scripts/final_report.py --in "docs/Midterm - ...docx" --out
+  "docs/Final - ...docx"`. It keeps the Midterm's cover, styles and paragraph formats, deletes
+  the body and writes it again from the constants at its top, each one naming its source file.
+  Captions use `Table [label]` and `Figure [label]` placeholders, numbered in document order
+  at the end. Its two
+  figures are the group's Laboratory Activity 7 diagrams, copied unaltered; every result is a
+  table. Table rows never split, and a table of up to eight rows stays on one page.
 - Regenerate the PDF with
   `soffice -env:UserInstallation=file://<scratch>/lo_profile --headless --convert-to pdf`.
   Without the private profile a desktop LibreOffice session makes the headless convert
