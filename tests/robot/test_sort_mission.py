@@ -25,7 +25,7 @@ from src.robot.camera import Frame
 from src.robot.goto_item import Box
 from src.robot.goto_sign import ArucoSigns
 from src.robot.mission import GoToItemSteps, check_settings
-from src.robot.sort_mission import CLASSES, SortingMission, check_settings as check_sorting
+from src.robot.sort_mission import CLASSES, OUTLINE_SHAPE, SortingMission, check_settings as check_sorting
 
 PRINTED_SIGNS = {"Boards": 20, "Power": 21, "Tools": 22, "Devices": 23, "Cables": 24}
 
@@ -118,19 +118,17 @@ class Sorting(unittest.TestCase):
         rig.look(loaded)
         self.assertIn("container is sign 23", rig.look(loaded).reason)
 
-    def test_an_item_not_named_in_time_stays_stopped_until_the_next_arm_names_it_again(self):
+    def test_an_item_not_named_in_time_stays_stopped_and_keeps_being_named_until_the_pictures_agree(self):
+        # The captain on Dec 19, after an Arduino was never named: one "not named" must not stop the loop
+        # for good.
         rig = Rig([("Boards", 0.4)], sorting={"identify_s": 2})
         after = rig.load() + rig.hold(Scene(marker_id=30).loaded, 2.0)
-        self.assertTrue(after[-1].reason.startswith("item not named within 2 s"), after[-1].reason)
-        rig.namer.answers = [("Boards", 0.9)]   # sure only after the time is up: still no sign
-        later = rig.hold(Scene(marker_id=30).loaded, 1.0) + [rig.look(picture_with_sign(0.52, 0.15, 20))]
-        self.assertTrue(all(d.command == "S" and d.reason.startswith("item not named") for d in later),
-                        [d.reason for d in later])
-        rig.mission.reset()
-        # The item is still carried (the mission keeps it through an arm), so it is named again.
-        again = rig.hold(Scene(marker_id=30).loaded, 0.3)
-        self.assertEqual([d.reason.split(":")[0] for d in again],
-                         ["naming the item", "naming the item", "item named Boards (0.90)"])
+        self.assertEqual((after[-1].command, after[-1].reason),
+                         ("S", "item not named after 2 s: still trying, Boards 0.40 [naming]"))
+        rig.namer.answers = [("Boards", 0.9)]
+        later = rig.hold(Scene(marker_id=30).loaded, 0.3)
+        self.assertEqual([d.reason.split(":")[0] for d in later],
+                         ["item not named after 2 s", "item not named after 2 s", "item named Boards (0.90)"])
 
     def test_an_arm_while_the_named_item_is_carried_keeps_its_class_and_sign(self):
         # The mission's later ask (test_mission): while the scooper is loaded, an arm keeps the carry.
@@ -264,6 +262,25 @@ class FreshEachItem(unittest.TestCase):
         second = rig.hold(with_patch(scene.empty, PHOTOS[2], *middle), 4.0)
         self.assertIn("item named Tools (0.95): container is sign 22 [naming]", [d.reason for d in second])
         self.assertEqual(held(second[-1])["label"], "Tools in scooper")
+
+    def test_with_the_empty_scooper_saved_the_model_reads_the_items_own_outline(self):
+        # Bug from the camera-only check of Dec 19 (watch-20261219-121704-795506): an Arduino standing in
+        # the scooper read Tools 0.35 to 0.46 on the fixed scooper strip and was never named.
+        rig = Rig([("Boards", 0.9)])
+        scene = Scene(marker_id=30)
+        rig.mission.use_empty_look(upright(scene.empty))
+        rig.look(scene.empty, 0)
+        after = rig.hold(scene.loaded, 4.0)
+        self.assertIn("item named Boards (0.90): container is sign 20 [naming]", [d.reason for d in after])
+        width, height = upright(scene.loaded).size
+        left, top, right, bottom = BOX
+        patch_width = (right - left) * 0.5 * width  # Scene puts the item over the middle half of the scooper
+        read_width, read_height = rig.namer.sizes[-1]
+        self.assertLess(abs(read_width - patch_width), 0.15 * patch_width, (read_width, patch_width))
+        # The strip is far wider than tall, so the crop reaches up to take in an item standing above it.
+        self.assertGreaterEqual(read_height + 1, OUTLINE_SHAPE * read_width, (read_width, read_height))
+        box = held(after[-1])["box"]
+        self.assertLess(abs((box[2] - box[0]) * width - patch_width), 0.15 * patch_width, box)
 
     def test_an_item_the_detector_names_reads_with_its_name_and_class_and_the_scooper_is_no_sink(self):
         rig = Rig([("Tools", 0.95)])

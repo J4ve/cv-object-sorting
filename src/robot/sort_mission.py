@@ -8,9 +8,10 @@ away; a start with the item already in the scooper skips it. The robot then hold
 the item: it cuts `item_box` out of each new upright
 picture and runs the five-class model (item_class.py). Once `agree_frames` pictures in a row give
 the same class at `min_confidence` or more, the container leg goes to that class's sign
-(`markers`). If no class is agreed within `identify_s` seconds, the robot stays stopped until the
-next arm, which names it again from new pictures, so an item the model cannot name never goes to a
-guessed sign. An arm while the named item is carried keeps its class and sign. The mission's box
+(`markers`). The robot stays stopped until a class is agreed, so an item the model cannot name
+never goes to a guessed sign; after `identify_s` seconds the reason says it is still trying. With
+the empty scooper's look saved (mission.py), the model reads the item's own outline, where the
+scooper differs from that look, and the scooper box follows it. An arm while the named item is carried keeps its class and sign. The mission's box
 for the item in the scooper stays on the page while it is named, its label giving the class the
 model reads, and from then on reads "<class> in scooper", or "<name> (<class>) in scooper" when the
 item detector also names the item there (NOT_ITEMS lists the names it gives the scooper itself). An
@@ -23,6 +24,8 @@ import json
 import time
 from pathlib import Path
 
+import numpy
+
 from src.robot.controller import Decision
 from src.robot.goto_item import turn_upright
 from src.robot.goto_sign import of_the_robot
@@ -34,6 +37,7 @@ SETTINGS_NAME = "sorting.json"
 # sink, suitcase or surfboard, and person for a hand. Only the scissors got a name of their own.
 NOT_ITEMS = ("sink", "suitcase", "surfboard", "bowl", "toilet", "person")
 DETECTOR_NAME_CONFIDENCE = 0.5
+OUTLINE_SHAPE = 0.75   # the outline crop's least height, as a share of its width in pixels
 CLASSES = ("Boards", "Power", "Tools", "Devices", "Cables")
 DEFAULT_SETTINGS = {
     # The printed station signs: the sign generator's categories.json gives these marker IDs.
@@ -45,7 +49,7 @@ DEFAULT_SETTINGS = {
     "item_box": [0.10, 0.845, 0.77, 0.995],
     "min_confidence": 0.6,
     "agree_frames": 3,
-    "identify_s": 10,
+    "identify_s": 10,   # after this long the reason says the item is not named yet
 }
 
 
@@ -131,7 +135,6 @@ class SortingMission(Mission):
     def _restart_naming(self):
         self._votes = []
         self._naming_since = None
-        self._gave_up = False
         self._last = None          # (frame seq, decision), so one picture counts once
 
     def __call__(self, frame):
@@ -161,14 +164,25 @@ class SortingMission(Mission):
         now = self._clock()
         if self._naming_since is None:
             self._naming_since = now
-        if self._gave_up:
-            decision = Decision("S", "item not named within %g s: stopped until the next arm [naming]"
-                                % self._sorting["identify_s"], observed={"boxes": self._carried([])})
-            self._last = (frame.seq, decision)
-            return decision
         picture = turn_upright(frame.jpeg, self._rotate)
         width, height = picture.size
         box = self._sorting["item_box"]
+        if self._empty_look is not None:
+            # The camera-only check of Dec 19 (watch-20261219-121704-795506): an Arduino standing in the
+            # scooper read Tools 0.35 to 0.46 on the fixed item_box and was never named. The crop is
+            # where the scooper differs from its empty look, raised to at least 0.75 of its width so an
+            # item standing above the scooper is read whole: 302 of the Arduino's 317 pictures then
+            # read Boards at 0.6 or more, a USB cable read Cables in all 116, and a battery the fixed
+            # box read as Cables read unsure instead.
+            watch = self._watch_from_empty()
+            watch.look(numpy.asarray(picture), frame.t)
+            outline = watch.changed_box()
+            if outline:
+                left, top, right, bottom = outline
+                short = max(0.0, (right - left) * width / height * OUTLINE_SHAPE - (bottom - top))
+                box = (left, max(0.0, top - short), right, bottom)
+                if self._held:
+                    self._held = dict(self._held, box=list(box))
         crop = picture.crop((round(box[0] * width), round(box[1] * height),
                              round(box[2] * width), round(box[3] * height)))
         probabilities = self._classifier.probabilities(crop)
@@ -205,9 +219,8 @@ class SortingMission(Mission):
             decision = Decision("S", "item named %s (%.2f): container is sign %d [naming]"
                                 % (best, confidence, marker), observed=observed)
         elif now - self._naming_since >= self._sorting["identify_s"]:
-            self._gave_up = True
-            decision = Decision("S", "item not named within %g s: stopped until the next arm [naming]"
-                                % self._sorting["identify_s"], observed=observed)
+            decision = Decision("S", "item not named after %g s: still trying, %s %.2f [naming]"
+                                % (self._sorting["identify_s"], best, confidence), observed=observed)
         else:
             decision = Decision("S", "naming the item: %s %.2f, %d of %d pictures agree [naming]"
                                 % (best, confidence, agreeing, self._sorting["agree_frames"]), observed=observed)
