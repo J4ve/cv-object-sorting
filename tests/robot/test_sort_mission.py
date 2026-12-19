@@ -322,6 +322,20 @@ class FreshEachItem(unittest.TestCase):
         self.assertEqual(out[-1].reason, "done: arrived: the item is out of the scooper")
         self.assertEqual([box["label"] for box in out[-1].observed["boxes"]], ["person"])
 
+    def test_start_on_the_page_names_the_item_in_the_scooper_again_where_arm_keeps_its_name(self):
+        # Ask (Dec 19): the page's Start re-arms the loop and clears the old item's name.
+        rig = Rig([("Tools", 0.95)])
+        scene = Scene(marker_id=30)
+        rig.mission.use_empty_look(upright(scene.empty))
+        rig.look(scene.empty, 0)
+        rig.hold(scene.loaded, 4.0)
+        rig.namer.answers = [("Devices", 0.85)]
+        rig.mission.reset()
+        self.assertEqual(held(rig.hold(scene.loaded, 1.0)[-1])["label"], "Tools in scooper")
+        rig.mission.start_fresh()
+        again = rig.hold(scene.loaded, 1.0)
+        self.assertIn("item named Devices (0.85): container is sign 23 [naming]", [d.reason for d in again])
+
     def test_an_item_the_detector_names_reads_with_its_name_and_class_and_the_scooper_is_no_sink(self):
         rig = Rig([("Tools", 0.95)])
         # The detector's boxes in the camera-only check: the scissors in the scooper, and the empty

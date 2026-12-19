@@ -267,6 +267,12 @@ class Mission:
             return
         self._start_over()
 
+    def start_fresh(self):
+        """Called by the page's Start instead of reset: the run starts over, and an item already in the
+        scooper is named again from new pictures."""
+        self._read_empty_look()
+        self._start_over()
+
     def _start_over(self):
         self._leg = 0
         self._held = None

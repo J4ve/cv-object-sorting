@@ -5,7 +5,8 @@ watch page shows live video and decisions again, with no fault left behind. Late
 the robot carries in its scooper has a box of a look of its own, and so does an object it steers
 around. Later ask: the live view shows more of what the loop decides (recent decisions and loop
 events, the policy's other readings); a main dashboard at an address easy to remember links to every
-other page; and each page has a tab icon of its own, easy to tell apart."""
+other page; and each page has a tab icon of its own, easy to tell apart. Later ask: a Start button
+beside Stop re-arms the loop from the page."""
 import http.client
 import io
 import json
@@ -322,6 +323,19 @@ class Loop(unittest.TestCase):
         # GET /health only reads the status line for the run's uptime; any other request would act.
         self.assertTrue(all(path.startswith("/cmd?") or path == "/health" for path in self.robot.paths()),
                         self.robot.paths())
+
+    def test_start_on_the_page_arms_the_loop_and_waits_for_a_stop_before_another(self):
+        self.start(run.live, robot_address="127.0.0.1", robot_port=self.robot.port)
+        wait_for(lambda: self.state()["camera"])
+        self.assertEqual(ask(self.port, "POST", "/start", {"Origin": "http://evil.example"})[0], 403)
+        self.assertEqual(self.state()["state"], "disarmed")
+        status, body = ask(self.port, "POST", "/start")
+        self.assertEqual((status, json.loads(body)), (200, {"started": True, "why": "armed"}))
+        wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+        self.assertEqual(json.loads(ask(self.port, "POST", "/start")[1]),
+                         {"started": False, "why": "armed: stop first"})
+        self.assertEqual(json.loads(ask(self.port, "POST", "/stop")[1]), {"stopped": True})
+        self.assertEqual(self.state()["state"], "disarmed")
 
 
 # Eight lines in a row of a watch run on the floor (log lines 4333 to 4340), as the loop logged them;
