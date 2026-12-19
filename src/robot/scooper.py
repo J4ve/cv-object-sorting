@@ -5,8 +5,13 @@ upright picture. The watch learns how that place looks when the robot arrives wi
 reports "in" until the place looks different and holds still for `still_s`: the item is gone and
 the hand that took it is away. A hand that reaches in and leaves without the item brings the
 picture back to how it was learned, so it stays "in".
+
+Learned from a picture of the empty scooper instead, the watch also splits what differs from it into
+separate items (item_areas) and tells whether one item's place has emptied (changed_in).
 """
 import numpy
+
+JOIN = 7  # cells of the 160 x 56 place, see item_areas
 
 
 class ScooperWatch:
@@ -81,9 +86,42 @@ class ScooperWatch:
         rows, columns = numpy.nonzero(kept)
         if not len(rows):
             return None
-        rows, columns = rows.tolist(), columns.tolist()
-        height, width = kept.shape
+        return self._fractions(rows.tolist(), columns.tolist())
+
+    def _fractions(self, rows, columns):
+        height, width = self._changed.shape
         left, top, right, bottom = self._box
         across, down = (right - left) / width, (bottom - top) / height
         return [round(left + min(columns) * across, 4), round(top + min(rows) * down, 4),
                 round(left + (max(columns) + 1) * across, 4), round(top + (max(rows) + 1) * down, 4)]
+
+    def item_areas(self, min_share):
+        """The separate patches where the newest picture differs from the learned look, one per item
+        lying apart from the others, left to right. Each is {"box": [left, top, right, bottom] as
+        fractions of the whole picture, "share": its changed pixels as a share of the place, "mask":
+        where it lies in the place, for changed_in}. A patch under `min_share` is no item."""
+        if self._changed is None:
+            return []
+        cv2 = self._cv2
+        kept = cv2.morphologyEx(self._changed.astype(numpy.uint8), cv2.MORPH_OPEN, numpy.ones((3, 3), numpy.uint8))
+        # One item can show as several patches where parts of it look like the empty scooper (a cable's
+        # gaps, a board's holes): patches up to JOIN - 1 of the place's 160 columns apart count as one.
+        # Items touching, or closer than that, read as one area.
+        joined = cv2.dilate(kept, numpy.ones((JOIN, JOIN), numpy.uint8))
+        count, labels = cv2.connectedComponents(joined, connectivity=8)
+        areas = []
+        for label in range(1, count):
+            mask = labels == label
+            own = mask & (kept > 0)
+            share = float(own.mean())
+            if share < min_share:
+                continue
+            rows, columns = numpy.nonzero(own)
+            areas.append({"box": self._fractions(rows.tolist(), columns.tolist()), "share": round(share, 3),
+                          "mask": mask})
+        return sorted(areas, key=lambda area: area["box"][0])
+
+    def changed_in(self, mask):
+        """The share of a place's patch (a mask from item_areas) that differs from the learned look in
+        the newest picture."""
+        return float(self._changed[mask].mean()) if self._changed is not None and mask.any() else 0.0

@@ -32,7 +32,7 @@ import numpy
 from src.robot.controller import Decision
 from src.robot.goto_item import turn_upright
 from src.robot.goto_sign import of_the_robot
-from src.robot.mission import LOAD_STILL_S, LOADED_SHARE, Mission, scooper_edges
+from src.robot.mission import EMPTY_S, EMPTY_SHARE, LOAD_STILL_S, LOADED_SHARE, Mission, scooper_edges
 from src.robot.scooper import ScooperWatch
 
 SETTINGS_NAME = "sorting.json"
@@ -134,6 +134,8 @@ class SortingMission(Mission):
     def _start_over(self):
         super()._start_over()
         self._chosen = None        # (class, marker) once agreed
+        self._rest = None          # at the sign, once the picked item is out and others stay: their watch
+        self._all_out = False      # true once the last of several items is out
         self._restart_naming()
 
     def _restart_naming(self):
@@ -141,8 +143,14 @@ class SortingMission(Mission):
         self._naming_since = None
         self._last = None          # (frame seq, decision), so one picture counts once
         self._named_look = None    # the scooper's look in the picture that named the item
+        self._picked = None        # with other items beside it: where the named item lies (item_areas mask)
+        self._others = 0           # how many other items lay apart from it when it was named
 
     def __call__(self, frame):
+        if self._all_out:
+            return Decision("S", "done: the scooper is empty: every item is delivered")
+        if self._rest is not None:
+            return self._next_item(frame)
         if self._swapped(frame):
             self._chosen, self._started_loaded = None, True
             self._restart_naming()
@@ -161,8 +169,63 @@ class SortingMission(Mission):
             return self._name(frame)
         if self._chosen is None:
             return decision
+        if decision.reason.startswith("done:") and self._others:
+            self._others = 0
+            # Any item the split counts (EMPTY_SHARE of the scooper or more) is still in.
+            watch = ScooperWatch(self._settings["scooper_box"], changed_share=EMPTY_SHARE, still_s=LOAD_STILL_S)
+            watch.learn(self._empty_look)
+            self._rest = {"watch": watch, "empty_since": None}
         observed = dict(decision.observed or {}, item_class=self._chosen[0])
         return Decision(decision.command, decision.reason, speed=decision.speed, observed=observed)
+
+    def _emptied(self, rgb, t):
+        """At the sign: with other items beside the named one, "out" once the named item's own place has
+        matched the empty scooper's look for EMPTY_S, whatever the others do; alone, once the whole
+        scooper has (mission.py)."""
+        if self._picked is None:
+            return super()._emptied(rgb, t)
+        if scooper_edges(rgb, self._settings["scooper_box"]) is None:
+            return {"item": "in", "dark": True}
+        watch = self._watch_from_empty()
+        seen = watch.look(rgb, t)
+        left = watch.changed_in(self._picked)
+        if left > EMPTY_SHARE:
+            self._emptied_since = None
+        elif self._emptied_since is None:
+            self._emptied_since = t
+        out = self._emptied_since is not None and t - self._emptied_since >= EMPTY_S
+        return {"item": "out" if out else "in", "changed": seen["changed"], "picked_changed": round(left, 3)}
+
+    def _next_item(self, frame):
+        """At the sign, after the named item is out with others left: holds still, without beeping, until
+        the scooper holds still for LOAD_STILL_S with items in it (the hand is away), then names the next
+        one, whose sign the container leg then looks for. A scooper that matches its empty look for
+        EMPTY_S has no items left: every item is delivered."""
+        picture = numpy.asarray(turn_upright(frame.jpeg, self._rotate))
+        if scooper_edges(picture, self._settings["scooper_box"]) is None:
+            return Decision("S", "picture too dark to see the scooper: waiting [container]")
+        rest = self._rest
+        seen = rest["watch"].look(picture, frame.t)
+        if seen["changed"] <= EMPTY_SHARE:
+            if rest["empty_since"] is None:
+                rest["empty_since"] = frame.t
+            if frame.t - rest["empty_since"] >= EMPTY_S:
+                self._rest, self._all_out = None, True
+                return Decision("S", "done: the scooper is empty: every item is delivered",
+                                observed={"scooper": seen})
+        else:
+            rest["empty_since"] = None
+        if seen["item"] != "out":
+            return Decision("S", "the item is out: naming the next item once the scooper holds still for %g s "
+                            "[container]" % LOAD_STILL_S, observed={"scooper": seen})
+        self._rest = None
+        self._chosen, self._started_loaded, self._leg = None, True, 1
+        self._restart_naming()
+        self._emptied_since = None
+        self._legs[1].reset()  # with no arrival, an emptied scooper ends the naming as on the way to a sign
+        self._held = {"label": "%s in scooper" % (self._settings["name"] or "item"), "confidence": 1.0,
+                      "kind": "held", "box": rest["watch"].changed_box() or list(self._settings["scooper_box"])}
+        return self._name(frame)
 
     def _swapped(self, frame):
         """Whether another item has taken the named one's place on the way to the sign."""
@@ -193,6 +256,7 @@ class SortingMission(Mission):
         picture = turn_upright(frame.jpeg, self._rotate)
         width, height = picture.size
         box = self._sorting["item_box"]
+        areas, outline = [], None
         if self._empty_look is not None:
             # The camera-only check of Dec 19 (watch-20261219-121704-795506): an Arduino standing in the
             # scooper read Tools 0.35 to 0.46 on the fixed item_box and was never named. The crop is
@@ -202,18 +266,22 @@ class SortingMission(Mission):
             # box read as Cables read unsure instead.
             watch = self._watch_from_empty()
             watch.look(numpy.asarray(picture), frame.t)
+            areas = watch.item_areas(EMPTY_SHARE)
             outline = watch.changed_box()
             if outline:
-                left, top, right, bottom = outline
-                short = max(0.0, (right - left) * width / height * OUTLINE_SHAPE - (bottom - top))
-                box = (left, max(0.0, top - short), right, bottom)
-                if self._held:
-                    self._held = dict(self._held, box=list(box))
-        crop = picture.crop((round(box[0] * width), round(box[1] * height),
-                             round(box[2] * width), round(box[3] * height)))
-        probabilities = self._classifier.probabilities(crop)
-        best = max(probabilities, key=probabilities.get)
-        confidence = probabilities[best]
+                box = self._outline_box(outline, width, height)
+        readings = [self._read(picture, box)] if len(areas) < 2 else \
+            [dict(self._read(picture, self._outline_box(area["box"], width, height)), mask=area["mask"])
+             for area in areas]
+        # Several items lying apart: the surest reading picks one. The class picked in the picture before
+        # keeps the pick while an item still reads it at min_confidence, so two items read alike cannot
+        # take turns and keep the pictures from ever agreeing.
+        kept = [r for r in readings if self._votes and r["class"] == self._votes[-1]
+                and r["confidence"] >= self._sorting["min_confidence"]]
+        pick = max(kept or readings, key=lambda r: r["confidence"])
+        box, probabilities, best, confidence = pick["box"], pick["probabilities"], pick["class"], pick["confidence"]
+        if self._held and outline:
+            self._held = dict(self._held, box=list(box))
         self._votes = (self._votes + [best if confidence >= self._sorting["min_confidence"] else None])[
             -self._sorting["agree_frames"]:]
         agreeing = len(self._votes) if len(set(self._votes)) == 1 and self._votes[0] else 0
@@ -231,22 +299,30 @@ class SortingMission(Mission):
             # The item area lies on the scooper box (by default it is the scooper), so a box of its own
             # would hide one of the two labels; the scooper box carries the reading instead.
             boxes = [dict(self._held, label="%s, naming: %s %.2f" % (self._held["label"], best, confidence))]
+        others = [r for r in readings if r is not pick]
+        boxes += [{"label": "next: %s" % r["class"], "confidence": round(r["confidence"], 3), "box": list(r["box"])}
+                  for r in others]
         observed = {
             "boxes": boxes,
             "item": {"class": best, "confidence": round(confidence, 3), "agreeing": agreeing,
                      "probabilities": {k: round(v, 3) for k, v in probabilities.items()}},
         }
+        if others:
+            observed["item"]["others"] = [{"class": r["class"], "confidence": round(r["confidence"], 3)}
+                                          for r in others]
         if named:
             marker = self._sorting["markers"][best]
             self._chosen = (best, marker)
+            self._picked, self._others = pick.get("mask"), len(others)
             if self._empty_look is not None:
                 self._named_look = ScooperWatch(self._settings["scooper_box"], still_s=LOAD_STILL_S)
                 self._named_look.learn(numpy.asarray(picture))
             self._legs[1]._settings = dict(self._settings, marker_id=marker)
             if self._started_loaded:
                 self._legs[1].reset()  # it saw the first picture while looking for the default sign
-            decision = Decision("S", "item named %s (%.2f): container is sign %d [naming]"
-                                % (best, confidence, marker), observed=observed)
+            among = ", 1 of %d items in the scooper" % len(readings) if others else ""
+            decision = Decision("S", "item named %s (%.2f)%s: container is sign %d [naming]"
+                                % (best, confidence, among, marker), observed=observed)
         elif now - self._naming_since >= self._sorting["identify_s"]:
             decision = Decision("S", "item not named after %g s: still trying, %s %.2f [naming]"
                                 % (self._sorting["identify_s"], best, confidence), observed=observed)
@@ -255,6 +331,21 @@ class SortingMission(Mission):
                                 % (best, confidence, agreeing, self._sorting["agree_frames"]), observed=observed)
         self._last = (frame.seq, decision)
         return decision
+
+    def _outline_box(self, outline, width, height):
+        """The changed patch `outline` (fractions) raised to at least OUTLINE_SHAPE of its width."""
+        left, top, right, bottom = outline
+        short = max(0.0, (right - left) * width / height * OUTLINE_SHAPE - (bottom - top))
+        return (left, max(0.0, top - short), right, bottom)
+
+    def _read(self, picture, box):
+        """The model's reading of the part `box` (fractions) of the upright picture."""
+        width, height = picture.size
+        crop = picture.crop((round(box[0] * width), round(box[1] * height),
+                             round(box[2] * width), round(box[3] * height)))
+        probabilities = self._classifier.probabilities(crop)
+        best = max(probabilities, key=probabilities.get)
+        return {"box": box, "probabilities": probabilities, "class": best, "confidence": probabilities[best]}
 
     def _detector_name(self, picture):
         """The item detector's name for the item in the scooper, or None: its most confident box there
