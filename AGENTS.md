@@ -65,6 +65,8 @@ or parentheses instead. US English spelling.
 - A laptop with no Python installs from GitHub's Download ZIP. `.gitattributes` gives `*.cmd` CRLF
   endings in checkouts and in that ZIP (cmd.exe can miss a goto label in an LF file), and stamps
   the commit into `tools/robot-loop/code-version.txt`, since a ZIP has no `.git`.
+- `AGENTS.md` and `CLAUDE.md` carry `export-ignore`, so `git archive`, GitHub's source downloads and
+  the setup and portable zips leave them out. A new AI instruction file needs the same line.
 - In a `.cmd`, never expand a path inside a parenthesized block: a folder such as
   `cv-object-sorting-main (1)` ends the block early. Use `if ... goto label` instead.
 - A venv cannot move: `pyvenv.cfg` records its base Python by absolute path (a relative `home` is

@@ -1,7 +1,7 @@
 # Set up the robot loop on another laptop
 
-One double-click sets up the robot loop (`src/robot/`), its page on `http://127.0.0.1:8765/` and the
-YOLO26n model on a Windows laptop that has no Python, so HarveyRobot can be run from a different
+One double-click sets up the robot loop (`src/robot/`), its page on `http://127.0.0.1:8765/`, the
+YOLO26n model and the five-class item model on a Windows laptop that has no Python, so HarveyRobot can be run from a different
 laptop. It is a tool for the robot work planned for the Final project and is not part of the
 Midterm deliverable.
 
@@ -11,7 +11,7 @@ There are two ways to get it onto a laptop:
 
 <table>
   <tr><th></th><th>Installer (this page)</th><th>Portable zip (<a href="#portable-zip-no-internet-on-the-laptop">below</a>)</th></tr>
-  <tr><td>What to download</td><td>The repository's ZIP from GitHub, 46 MB</td><td><code>HarveyRobotLoop-portable-&lt;commit&gt;.zip</code>, 240 MB</td></tr>
+  <tr><td>What to download</td><td>The setup zip from a release, 15 MB, or the repository's ZIP from GitHub, 62 MB</td><td><code>HarveyRobotLoop-portable-&lt;commit&gt;.zip</code>, 240 MB</td></tr>
   <tr><td>Internet on the laptop</td><td>Needed during setup: it downloads about 250 MB more</td><td>Not needed</td></tr>
   <tr><td>Where it ends up</td><td><code>C:\Users\&lt;you&gt;\HarveyRobotLoop</code>, launchers on the Desktop</td><td>Any folder you extract it to</td></tr>
   <tr><td>After a code change</td><td>Download the ZIP again and rerun the setup</td><td>Rebuild the zip with <code>build_portable.py</code></td></tr>
@@ -19,13 +19,13 @@ There are two ways to get it onto a laptop:
 
 <table>
   <tr>
-    <td align="center"><b>1. Download</b><br>the repository as a ZIP<br>and extract it</td>
+    <td align="center"><b>1. Download</b><br>the setup zip<br>and extract it</td>
     <td align="center">&rarr;</td>
-    <td align="center"><b>2. Double-click</b><br><code>Install-HarveyRobot.cmd</code><br>in <code>tools\laptop-setup</code></td>
+    <td align="center"><b>2. Double-click</b><br><code>Install-HarveyRobot.cmd</code><br>in the extracted folder</td>
     <td align="center">&rarr;</td>
     <td align="center"><b>Step 1 of 2</b><br>Python 3.12.10 into<br><code>HarveyRobotLoop\python</code></td>
     <td align="center">&rarr;</td>
-    <td align="center"><b>Step 2 of 2</b><br>the loop, PyTorch, Ultralytics<br>and YOLO26n</td>
+    <td align="center"><b>Step 2 of 2</b><br>the loop, its models, PyTorch<br>and Ultralytics</td>
     <td align="center">&rarr;</td>
     <td align="center"><b>Done</b><br>watch and live launchers<br>on the Desktop</td>
   </tr>
@@ -40,14 +40,14 @@ There are two ways to get it onto a laptop:
 
 ## Try it
 
-1. On the laptop, open `https://github.com/J4ve/cv-object-sorting`, press **Code**, then
-   **Download ZIP**. No sign-in is needed. A sign-in page or a "404" page means the address was
-   typed wrong.
-2. In Downloads, right-click `cv-object-sorting-main.zip`, choose **Extract All**, then **Extract**.
-   Do not run the setup from inside the ZIP without extracting it: it then stops with
-   `PROBLEM: ...install.py is missing`.
-3. In the extracted folder, open `cv-object-sorting-main`, then `tools`, then `laptop-setup`, and
-   double-click `Install-HarveyRobot.cmd`.
+1. On the laptop, open `https://github.com/J4ve/cv-object-sorting/releases`, and under the newest
+   release's **Assets** download `HarveyRobot-setup-<commit>.zip`. No sign-in is needed.
+2. In Downloads, right-click it, choose **Extract All**, then **Extract**. Do not run the setup from
+   inside the zip without extracting it: it then stops with `PROBLEM: ...install.py is missing`.
+3. Open the extracted folder, then `HarveyRobot-setup`, and double-click `Install-HarveyRobot.cmd`.
+   - Without a release, the repository's ZIP works the same way: on the repository's page press
+     **Code**, then **Download ZIP**, extract it, and double-click `Install-HarveyRobot.cmd` in
+     `cv-object-sorting-main\tools\laptop-setup`.
    - A blue "Windows protected your PC" box can appear because the file came from the Internet and
      is not signed. Press **More info**, then **Run anyway**.
 4. Wait. One run took 17 minutes on a Windows 11 desktop that was busy with other work. The
@@ -73,7 +73,8 @@ which would upload the whole Python environment.
   <tr><th>What</th><th>Where, in the folder</th><th>Notes</th></tr>
   <tr><td>Python 3.12.10</td><td><code>python</code></td><td>The Python Software Foundation's own build for computers without a Python install, from nuget.org. It adds nothing to the registry, the PATH or the Start menu.</td></tr>
   <tr><td>The robot loop</td><td><code>src\robot</code>, <code>tools\robot-loop</code></td><td>Copied from the extracted folder by <code>tools/robot-loop/install.py</code>, the same files that installer copies on any laptop</td></tr>
-  <tr><td>CPU PyTorch and Ultralytics</td><td><code>.venv-detector</code></td><td>At the versions pinned in <code>requirements-detector.txt</code></td></tr>
+  <tr><td>The five-class item model</td><td><code>models\five_class</code></td><td>Copied from the extracted folder, about 16 MB; checked by running it once</td></tr>
+  <tr><td>CPU PyTorch, torchvision and Ultralytics</td><td><code>.venv-detector</code></td><td>At the versions pinned in <code>requirements-detector.txt</code></td></tr>
   <tr><td>YOLO26n</td><td><code>src\robot\yolo26n.pt</code></td><td>Downloaded once; checked by loading it</td></tr>
   <tr><td>Profile and runs settings</td><td><code>src\robot\profile.json</code>, <code>src\robot\runs.json</code></td><td>The robot loop's defaults: camera <code>http://10.131.59.191:4747/video</code>, robot <code>10.131.59.242</code>. The profile also names the commit it was installed from, which every run's log carries.</td></tr>
 </table>
@@ -84,27 +85,39 @@ download has a different fingerprint, so it is deleted unopened and the setup st
 
 Anything after the file name goes to `tools/robot-loop/install.py`, such as `--robot-address`,
 `--camera-url` or `--firmware` (see [its README](../robot-loop/README.md)). To use another folder,
-set `HARVEYROBOT_LOOP_DIR` first. From a Command Prompt in the extracted folder:
+set `HARVEYROBOT_LOOP_DIR` first. From a Command Prompt in the extracted `HarveyRobot-setup` folder:
 
 ```
 set HARVEYROBOT_LOOP_DIR=D:\HarveyRobotLoop
-tools\laptop-setup\Install-HarveyRobot.cmd --robot-address 10.131.59.242
+Install-HarveyRobot.cmd --robot-address 10.131.59.242
 ```
 
 Keep that folder's path under 90 characters. Unless Windows long paths are turned on, a file's
 full path is limited to 260 characters, and the deepest file PyTorch installs sits 163 characters
 below the folder.
 
-To update, download the newest ZIP and run the setup again: it keeps `profile.json`, `runs.json`
+To update, download the newest setup zip and run the setup again: it keeps `profile.json`, `runs.json`
 and the Python already there. To remove it, delete the folder and the two launchers. Outside the
 folder, pip keeps its download cache in `%LOCALAPPDATA%\pip` and Ultralytics its settings in
 `%APPDATA%\Ultralytics`.
 
+To make the setup zip after a code change, commit, then run this from the repository root with Git
+(any Python 3.10 or newer; it needs no Internet and takes a few seconds):
+
+```
+python tools/laptop-setup/build_setup.py --out <folder>
+```
+
+Like the portable build below, it builds from the commit and checks for files that must not be
+shared. It takes the list of files to include from that commit's `tools/robot-loop/install.py`, and
+adds `Install-HarveyRobot.cmd` and `README.txt` on top.
+
 ## Portable zip (no Internet on the laptop)
 
 The portable zip holds everything the installer would download: Python 3.12.10, CPU PyTorch,
-Ultralytics, YOLO26n and the loop. The zip of one commit was 240 MB and
-unpacked to 835 MB in 18,694 files. It holds the loop only: the camera guess tool, the test tool v2
+torchvision, Ultralytics, YOLO26n, the five-class item model and the loop. The zip of one commit,
+before torchvision and the five-class model were added, was 240 MB and unpacked to 835 MB in 18,694
+files. It holds the loop only: the camera guess tool, the test tool v2
 and firmware tools are not in it.
 
 <table>
@@ -170,8 +183,10 @@ python -m unittest tests.tools.test_laptop_setup tests.tools.test_portable_zip
 
 Two tests serve a stand-in download on this computer and check that a file other than the pinned
 Python is deleted unopened and that an unreachable download stops the setup with a `PROBLEM:` line.
-With `HARVEYROBOT_SETUP_E2E=1` a third test installs from `git archive HEAD` (what Download ZIP
-gives) into a fresh folder with a scratch user profile and only Windows' own folders on the PATH,
+A third builds the setup zip from the committed `HEAD` and checks that `install.py`'s copy step,
+run from the unzipped folder, finds every file it copies, and that the zip holds nothing else.
+With `HARVEYROBOT_SETUP_E2E=1` a fourth test runs that setup zip from a fresh folder with a scratch
+user profile and only Windows' own folders on the PATH,
 then runs the Desktop watch launcher against a stand-in camera and reads the page on port 8765. It
 downloads about 250 MB and takes about 20 minutes. It has been run on a Windows 11 desktop;
 the setup has not yet been run on a second laptop.
