@@ -282,6 +282,46 @@ class FreshEachItem(unittest.TestCase):
         box = held(after[-1])["box"]
         self.assertLess(abs((box[2] - box[0]) * width - patch_width), 0.15 * patch_width, box)
 
+    def test_an_item_swapped_for_another_with_no_empty_moment_between_is_named_again(self):
+        # Bug from the camera-only check of Dec 19 (watch-20261219-mvp-arduino): scissors named Tools were
+        # swapped for an Arduino, then for a remote, with a hand over the scooper between them and never
+        # an empty moment, and each kept the label "scissors (Tools) in scooper".
+        rig = Rig([("Tools", 0.95)])
+        scene = Scene(marker_id=30)  # no printed sign in view
+        rig.mission.use_empty_look(upright(scene.empty))
+        left, top, right, bottom = BOX
+        rig.look(scene.empty, 0)
+        first = rig.hold(scene.loaded, 4.0)
+        self.assertIn("item named Tools (0.95): container is sign 22 [naming]", [d.reason for d in first])
+        rig.hold(scene.hand_at(0.0), 1.0)
+        rig.namer.answers = [("Devices", 0.85)]  # the remote
+        remote = with_patch(scene.empty, PHOTOS[2], left, top + 0.01, right, bottom - 0.01)
+        second = rig.hold(remote, 4.0)
+        reasons = [d.reason for d in second]
+        self.assertIn("another item is in the scooper: naming it again [naming]", reasons)
+        self.assertIn("item named Devices (0.85): container is sign 23 [naming]", reasons)
+        self.assertEqual(held(second[-1])["label"], "Devices in scooper")
+
+    def test_with_the_empty_scooper_saved_an_item_moved_at_the_sign_keeps_the_beeping_until_it_is_out(self):
+        # Bug from the camera-only check of Dec 19 (watch-20261219-mvp-arduino2): at the Devices sign a
+        # remote still in the scooper read as taken out once it shifted, and the page then drew no boxes.
+        rig = Rig([("Boards", 0.9)])
+        at_item, at_sign = Scene(marker_id=30), Scene()  # sign 20, close enough to have arrived
+        rig.mission.use_empty_look(upright(at_item.empty))
+        left, top, right, bottom = BOX
+        rig.look(at_item.empty, 0)
+        rig.hold(at_item.loaded, 4.0)
+        arrived = rig.hold(at_sign.loaded, 2.5)
+        waiting = "arrived: beeping until the item is out of the scooper [container]"
+        self.assertEqual(arrived[-1].reason, waiting)
+        moved = with_patch(at_sign.empty, PHOTOS[1], left + (right - left) * 0.45, top + 0.01, right, bottom - 0.01)
+        self.assertEqual({d.reason for d in rig.hold(moved, 3.0)}, {waiting})
+        feet = Box("person", 0.8, 0.05, 0.0, 0.45, 0.55)
+        rig.mission._legs[0]._detector = lambda picture: [feet]
+        out = rig.hold(at_sign.empty, 1.6)
+        self.assertEqual(out[-1].reason, "done: arrived: the item is out of the scooper")
+        self.assertEqual([box["label"] for box in out[-1].observed["boxes"]], ["person"])
+
     def test_an_item_the_detector_names_reads_with_its_name_and_class_and_the_scooper_is_no_sink(self):
         rig = Rig([("Tools", 0.95)])
         # The detector's boxes in the camera-only check: the scissors in the scooper, and the empty

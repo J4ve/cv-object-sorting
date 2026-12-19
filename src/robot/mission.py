@@ -220,6 +220,23 @@ class Mission:
         """The empty scooper's look from an upright RGB picture, or None to learn it at each arrival."""
         self._empty_look = None if rgb is None else numpy.asarray(rgb)
         self._legs[0].empty_look = self._empty_look
+        self._legs[1].emptied = None if rgb is None else self._emptied
+
+    def _emptied(self, rgb, t):
+        """The scooper's reading at the sign against its saved empty look: "out" once it has looked
+        empty for EMPTY_S."""
+        # In the camera-only check of Dec 19 (watch-20261219-mvp-arduino2) the look learned on arrival
+        # at the sign held a hand and the sign moving, and a remote still in the scooper read as taken
+        # out once it shifted: 0.20 to 0.25 of the scooper changed and held still for 1 s.
+        if scooper_edges(rgb, self._settings["scooper_box"]) is None:
+            return {"item": "in", "dark": True}
+        seen = self._watch_from_empty().look(rgb, t)
+        if seen["changed"] > EMPTY_SHARE:
+            self._emptied_since = None
+        elif self._emptied_since is None:
+            self._emptied_since = t
+        out = self._emptied_since is not None and t - self._emptied_since >= EMPTY_S
+        return {"item": "out" if out else "in", "changed": seen["changed"]}
 
     def _read_empty_look(self):
         if self._empty_file is None:
@@ -257,6 +274,7 @@ class Mission:
         self._check_start = True  # no picture of this start has shown the scooper yet
         self._started_loaded = False
         self._put_in_watch = None  # while looking for an item: the scooper against its saved empty look
+        self._emptied_since = None # at the sign: since when the scooper has looked empty
         self._loaded_box = None    # where the scooper differed from its empty look when an item was found in it
         self._scene = []          # the item detector's boxes for the newest picture it saw
         self._scene_t = None      # that picture's time
@@ -338,8 +356,11 @@ class Mission:
         leg = self._legs[self._leg]
         moving = leg._step is not None  # this tick runs a step or ends it with a stop
         decision = leg(frame)
-        if self._leg == 1 and leg.finished:
-            return Decision("S", "done: %s" % decision.reason, observed=decision.observed)
+        done = self._leg == 1 and leg.finished
+        if done:
+            # The item is out: its box goes, and the page goes on boxing what the camera sees.
+            self._held = None
+            decision = Decision("S", "done: %s" % decision.reason, observed=decision.observed)
         if self._leg == 0 and leg.finished and self._held is None:
             self._held = {"label": "%s in scooper" % leg.arrived_label, "confidence": 1.0, "kind": "held",
                           "box": leg.scooper_change or list(self._settings["scooper_box"])}
@@ -375,6 +396,8 @@ class Mission:
         elif "boxes" in observed:
             del observed["boxes"]
         observed = observed or decision.observed
+        if done:
+            return Decision("S", decision.reason, observed=observed)
         reason = decision.reason + ("; the scooper held an item at the start" if started_loaded else
                                     "; an item was put in the scooper" if put_in else "")
         # The leg goes last, so a reason still starts with "arrived" where run.py counts arrivals.
