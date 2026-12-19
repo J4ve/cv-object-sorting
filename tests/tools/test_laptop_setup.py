@@ -4,17 +4,22 @@ its page on 127.0.0.1:8765 and YOLO26n on a Windows laptop that has no Python, f
 the repository; it runs only a Python download that matches its pinned SHA-256, and the install holds
 no Wi-Fi password, secrets.h, .env or firmware .bin file.
 
-The download tests serve a stand-in file on this computer and need no Internet.
+A release offers the setup as its own zip, built by tools/laptop-setup/build_setup.py with only the
+files the setup installs ("like when we open released, can we see both the installer and the zip").
+
+The download tests serve a stand-in file on this computer and need no Internet. The setup zip test
+builds from the committed HEAD, so commit first.
 
 The end-to-end test downloads about 250 MB and takes about 20 minutes, so it runs only with
-HARVEYROBOT_SETUP_E2E=1. It installs from `git archive HEAD` (what GitHub's Download ZIP serves) into a
-fresh folder, with a scratch user profile (home, AppData and temp folders) and a PATH holding only
-Windows' own folders, so no Python, Git, pip cache or setting of this computer takes part. Then it
-runs the Desktop watch launcher against a stand-in camera serving real robot camera frames and reads
-the page. HARVEYROBOT_SETUP_KEEP=<folder> keeps that folder afterwards.
+HARVEYROBOT_SETUP_E2E=1. It runs the setup zip of HEAD from a fresh folder, with a scratch user profile
+(home, AppData and temp folders) and a PATH holding only Windows' own folders, so no Python, Git, pip
+cache or setting of this computer takes part. Then it runs the Desktop watch launcher against a
+stand-in camera serving real robot camera frames and reads the page. HARVEYROBOT_SETUP_KEEP=<folder>
+keeps that folder afterwards.
 
 Run from the repository root: python -m unittest tests.tools.test_laptop_setup
 """
+import importlib.util
 import json
 import os
 import shutil
@@ -36,6 +41,10 @@ SETUP = Path("tools") / "laptop-setup"
 FRAMES = ROOT / "tests" / "robot" / "frames" / "items"
 WINDOWS = sys.platform == "win32"
 PAGE = "http://127.0.0.1:8765"
+
+_spec = importlib.util.spec_from_file_location("build_setup", ROOT / SETUP / "build_setup.py")
+build_setup = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(build_setup)
 
 
 def get_python(folder, url):
@@ -119,14 +128,45 @@ def clean_env(profile):
     return env
 
 
-def unzip_download(work):
-    """The repository as GitHub's Download ZIP gives it: git archive of the commit, unpacked."""
-    archive = work / "cv-object-sorting-main.zip"
-    subprocess.run(["git", "-c", "core.autocrlf=false", "archive", "--format=zip", "--prefix=cv-object-sorting-main/",
-                    "-o", str(archive), "HEAD"], cwd=ROOT, check=True)
-    with zipfile.ZipFile(archive) as opened:
+def head_commit():
+    return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def unzip_setup(work):
+    """The setup zip of HEAD, as a release offers it, extracted in Downloads. Returns (folder, names
+    inside the zip)."""
+    if build_setup.main(["--out", str(work / "out")]) != 0:
+        raise AssertionError("build_setup.py made no zip")
+    with zipfile.ZipFile(work / "out" / f"{build_setup.TOP}-{head_commit()}.zip") as opened:
+        names = opened.namelist()
         opened.extractall(work / "Downloads")
-    return work / "Downloads" / "cv-object-sorting-main"
+    return work / "Downloads" / build_setup.TOP, names
+
+
+# install.py's own copy step: it stops at the first file the folder it is run from lacks.
+COPY_LOOP = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import install; "
+             "install.copy_loop(Path(sys.argv[2]))")
+
+
+class SetupZip(unittest.TestCase):
+    def test_the_setup_zip_holds_every_file_the_setup_copies_and_nothing_else(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        work = Path(directory.name)
+        folder, names = unzip_setup(work)
+
+        self.assertIn(f"{build_setup.TOP}/Install-HarveyRobot.cmd", names)
+        self.assertEqual((folder / "tools" / "robot-loop" / "code-version.txt").read_text().strip(), head_commit())
+        dest = work / "HarveyRobotLoop"
+        copied = subprocess.run([sys.executable, "-c", COPY_LOOP, str(folder / "tools" / "robot-loop"), str(dest)],
+                                capture_output=True, text=True)
+        self.assertEqual(copied.returncode, 0, copied.stderr)
+        self.assertTrue((dest / "models" / "five_class" / "five_class_efficientnet_b0.pt").is_file())
+        self.assertTrue((dest / "src" / "robot" / "run.py").is_file())
+        tops = {name.split("/")[1] for name in names}
+        self.assertEqual(tops, {"Install-HarveyRobot.cmd", "README.txt", "requirements-detector.txt", "models",
+                                "src", "tools"})
 
 
 def read_json(url):
@@ -155,17 +195,16 @@ class CleanLaptop(unittest.TestCase):
     def transcript(self, name, text):
         (self.work / name).write_text(text, encoding="utf-8")
 
-    def test_a_zip_download_installs_and_the_watch_launcher_serves_the_page(self):
-        repo = unzip_download(self.work)
-        for batch in repo.rglob("*.cmd"):
+    def test_the_setup_zip_installs_and_the_watch_launcher_serves_the_page(self):
+        folder, _ = unzip_setup(self.work)
+        for batch in folder.rglob("*.cmd"):
             body = batch.read_bytes()
             self.assertEqual(body.count(b"\n"), body.count(b"\r\n"), "%s has LF line endings" % batch.name)
 
-        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True,
-                                check=True).stdout.strip()
+        commit = head_commit()
         with StandinCamera([frame.read_bytes() for frame in sorted(FRAMES.glob("*.jpg"))], fps=10) as camera:
             setup = subprocess.run(
-                ["cmd", "/c", str(repo / SETUP / "Install-HarveyRobot.cmd"), "--launchers", str(self.desktop),
+                ["cmd", "/c", str(folder / "Install-HarveyRobot.cmd"), "--launchers", str(self.desktop),
                  "--camera-url", camera.url, "--runs-remote", str(self.work / "runs.git")],
                 env=self.env, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
                 timeout=3600)
