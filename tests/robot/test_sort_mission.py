@@ -149,6 +149,25 @@ class Sorting(unittest.TestCase):
         # Scooper [0.10, 0.845, 0.77, 0.995] of the upright 480 x 640 picture: x 48 to 370, y 541 to 637.
         self.assertEqual(rig.namer.sizes, [(322, 96)])
 
+    def test_an_item_already_in_the_scooper_is_named_before_any_move_then_goes_to_its_own_sign(self):
+        # The captain's demo, Dec 19 ("when we put an object to the scooper, it should detect what it
+        # is and deliver it to the correct sign"). Replaying run 4 (live-20261219-065755-477164) with
+        # the start-loaded path skipped naming and drove for the default sign 20.
+        rig = Rig([("Devices", 0.9)])
+        left, top, right, bottom = BOX
+        middle = (left + (right - left) * 0.25, top + 0.01, left + (right - left) * 0.75, bottom - 0.01)
+        # Sign 23 just left of the middle, a metal part's photo in the scooper.
+        start = with_patch(picture_with_sign(0.43, 0.15, PRINTED_SIGNS["Devices"]), PHOTOS[2], *middle)
+        decisions = [rig.look(unique(start, n)) for n in range(3)]
+        self.assertEqual([d.command for d in decisions], ["S", "S", "S"])
+        self.assertEqual([d.reason for d in decisions], [
+            "naming the item: Devices 0.90, 1 of 3 pictures agree [naming]",
+            "naming the item: Devices 0.90, 2 of 3 pictures agree [naming]",
+            "item named Devices (0.90): container is sign 23 [naming]"])
+        toward = rig.look(unique(start, 3))
+        self.assertTrue(toward.reason.startswith("sign 23 "), toward.reason)
+        self.assertEqual(toward.observed["item_class"], "Devices")
+
     def test_the_carried_items_box_stays_while_it_is_named_then_carries_its_class(self):
         # The mission's later ask (test_mission): from loading until unloading the item in the
         # scooper has a box of its own on the page.
