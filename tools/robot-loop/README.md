@@ -16,14 +16,15 @@ Desktop (create shortcut)).
 <table>
   <tr><th>When</th><th>What it does</th></tr>
   <tr><td>First run on a computer</td><td>Runs <code>install.py</code> with the repository itself as <code>--dest</code>, so nothing is copied: it creates <code>.venv-detector</code> in the repository, installs the pinned versions, downloads <code>yolo26n.pt</code> into <code>src/robot</code>, checks that the five-class model runs, and writes <code>src/robot/profile.json</code> and <code>src/robot/runs.json</code>, keeping either if it exists. It needs Python 3.12 (<code>py -3.12</code>, or <code>python</code> at 3.12) and the Internet once. It runs again while <code>.venv-detector</code> or the profile is missing, so a setup cut short starts over.</td></tr>
-  <tr><td>Every run</td><td>Shows the commit it runs from and runs <code>HarveyRobot-live.cmd</code> below with <code>--no-prompt</code>, so nothing is typed: the loop starts in <code>live</code> with the robot stopped (disarmed), and the live view opens in the browser with the motor warning above its Start button.</td></tr>
+  <tr><td>Every run</td><td>Shows the commit it runs from and runs <code>HarveyRobot-live.cmd</code> below with <code>--no-prompt</code>, so nothing is typed: the loop starts in <code>live</code> with the robot stopped (disarmed), and the live view opens in the browser with the motor warning above its Watch and Start buttons.</td></tr>
 </table>
 
-On the live view, Start drives the wheels and runs the mission all the way, and Stop always stops it;
-in the console, `arm`, `stop` and `quit` do the same as in the launchers below. To watch without
-moving the robot, run `HarveyRobot-watch.cmd` below. A new profile has install.py's default camera and robot
-addresses: when the page shows no picture, set the phones' addresses with Swap a phone on the main
-dashboard. The mission's own settings, `src/robot/mission.json` and `src/robot/sorting.json`, are read
+On the live view, Watch runs the mission on the camera with nothing sent to the robot, Start drives
+the wheels and runs the mission all the way, and Stop always stops either; in the console, `arm`,
+`stop` and `quit` do the same as in the launchers below. A new profile has install.py's default
+camera and robot addresses: when the page shows no picture, set them on the main dashboard
+(`http://harvs.localhost:8765/`, When a device changes), press Save, then Restart, which starts the
+loop again in the same window with them. The mission's own settings, `src/robot/mission.json` and `src/robot/sorting.json`, are read
 when they exist, and git ignores both.
 
 ## Install (while online)
@@ -55,7 +56,7 @@ uncommitted edits); both go to every run's log, and a reinstall that keeps the p
 <table>
   <tr><th>Launcher</th><th>What it does</th><th>Can move the wheels?</th></tr>
   <tr><td><code>HarveyRobot-watch.cmd</code></td><td>Runs <code>watch</code> with the sort-by-class mission. It opens the camera and the page on this computer, opens the page in the browser, and shows each move as "would send".</td><td>No. It opens no connection to the robot.</td></tr>
-  <tr><td><code>HarveyRobot-live.cmd</code></td><td>Prints the motor warning, waits for a key and asks for a test id (<code>--no-prompt</code> skips both), then runs <code>live</code> with the sort-by-class mission and opens the page in the browser. Nothing moves until you type <code>arm</code> or press Start on the page.</td><td>Yes.</td></tr>
+  <tr><td><code>HarveyRobot-live.cmd</code></td><td>Prints the motor warning, waits for a key and asks for a test id (<code>--no-prompt</code> skips both), then runs <code>live</code> with the sort-by-class mission and opens the page in the browser. Nothing moves until you type <code>arm</code> or press Start on the page; Watch on the page runs it with nothing sent to the robot.</td><td>Yes.</td></tr>
 </table>
 
 The mission reads `src/robot/mission.json` and `src/robot/sorting.json` in the loop's folder when they
@@ -63,9 +64,10 @@ exist, and its defaults otherwise (see the sort-by-class mission in `src/robot/R
 writes neither.
 
 The page is at `http://127.0.0.1:8765/` while either runs, and the main dashboard, which links to
-every page and tool, at `http://harvs.localhost:8765/` (in Brave or Chrome). Its Swap a phone link walks through
-replacing the hotspot phone or the camera phone and saves their new addresses to
-`src/robot/profile.json` for the next start. Type `stop`, or press Enter, in the console
+every page and tool, at `http://harvs.localhost:8765/` (in Brave or Chrome). Its device form is the one
+place to set the camera and robot addresses in `src/robot/profile.json`, and its Restart starts the
+loop again with them; its Swap a phone link walks through replacing the hotspot phone or the camera
+phone. Type `stop`, or press Enter, in the console
 to stop. Each launcher first asks for a test id (letters, digits, `-`, `_`, `.`; Enter skips), and after `quit` the
 console asks for the run's outcome (pass, fail or aborted) and a note. Either run also records every frame
 it decided from in `<log>-frames` (turn that off by adding `--no-record` to the launcher's `run.py` line).

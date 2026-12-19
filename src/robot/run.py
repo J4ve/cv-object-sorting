@@ -10,7 +10,9 @@ second of what was decided, and one on each change of move, in a folder beside t
 each frame decided from as the camera's own JPEG in another (unless --no-record). watch sends
 nothing to the robot, except /beep with --beep. replay runs a recorded folder again as a
 SIMULATION and sends nothing. While a policy's newest command asks for a beep (observed "beep"
-true), live, and watch with --beep, ask the robot to beep about once a second.
+true), live, and watch with --beep, ask the robot to beep about once a second. Restart on the
+page's main dashboard ends the run and starts a new one in the same window, with a new log, from
+the profile as saved then.
 """
 import argparse
 import csv
@@ -19,6 +21,7 @@ import http.client
 import importlib
 import json
 import os
+import queue
 import re
 import sys
 import threading
@@ -31,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.robot.camera import LatestFrame, MjpegReader, load_recording  # noqa: E402
 from src.robot.controller import CAMERA_LOST, DISARMED, FAULT, Controller, hold_still  # noqa: E402
 from src.robot.dashboard import NAMED_HOST, ROTATIONS, Dashboard  # noqa: E402
-from src.robot.drive import DriveError, Esp32Drive, NoMotionDrive  # noqa: E402
+from src.robot.drive import DriveError, Esp32Drive, NoMotionDrive, SwitchDrive  # noqa: E402
 from src.robot.events import EventLog  # noqa: E402
 from src.robot.phones import PhoneSwap  # noqa: E402
 from src.robot.pictures import PictureSaver  # noqa: E402
@@ -82,6 +85,43 @@ HEALTH_TIMEOUT_S = 1.5
 SIMULATION = "SIMULATION"
 CAP_MINUTES = 20  # of frames at the profile's tick: time disarmed or faulted does not use it up
 PRIVATE = ("camera_url", "robot_address")  # kept out of anything a run saves: they name machines on a network
+
+
+RESTART = "restart"  # what live and watch return when the page's Restart ended the run
+
+
+class ConsoleLines:
+    """The console's typed lines, read on a thread of their own so that the page's Restart can end a
+    run while the console waits for a line. main keeps one for every run of the window, so no typed
+    line is read by a run that has ended. It stops reading after quit: the outcome questions that
+    follow read the console themselves."""
+
+    CLOSED, RESTART = object(), object()
+
+    def __init__(self, commands):
+        self._lines = queue.Queue()
+        threading.Thread(target=self._read, args=(commands,), daemon=True).start()
+
+    def _read(self, commands):
+        try:
+            for line in commands:
+                self._lines.put(line)
+                if line.strip().lower() == "quit":
+                    break
+        finally:
+            self._lines.put(self.CLOSED)
+
+    def restart(self):
+        self._lines.put(self.RESTART)
+
+    def next(self):
+        """The next typed line, RESTART, or CLOSED once the console closed or quit was read."""
+        while True:
+            try:
+                # A wait with no timeout cannot be broken by Ctrl+C on Windows.
+                return self._lines.get(timeout=0.25)
+            except queue.Empty:
+                pass
 
 
 @dataclass
@@ -314,23 +354,27 @@ def live(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=N
          open_page=False):
     """`pictures` is the folder for the decided frames; None saves none. `info` is a RunInfo.
     `profile_path` is the file the page's Swap a phone saves addresses to; None saves nothing.
-    `open_page` opens the page in this computer's browser once it serves."""
-    drive = Esp32Drive(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000)
-    serve("live", profile, policy, stream, commands, out, drive, pictures, info, profile_path, beep=True,
-          open_page=open_page)
+    `open_page` opens the page in this computer's browser once it serves. The page's Watch runs the
+    same loop with nothing sent to the robot, until the next Stop."""
+    drive = SwitchDrive(Esp32Drive(profile["robot_address"], profile["robot_port"],
+                                   profile["command_timeout_ms"] / 1000))
+    return serve("live", profile, policy, stream, commands, out, drive, pictures, info, profile_path, beep=True,
+                 open_page=open_page)
 
 
 def watch(profile, policy, stream, commands=sys.stdin, out=sys.stdout, pictures=None, info=None, profile_path=None,
           beep=False, open_page=False):
     """The live camera and policy with no motors: decisions are shown and logged, no move is sent.
     With `beep`, the policy's beep requests go to the robot."""
-    serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info, profile_path, beep,
-          open_page)
+    return serve("watch", profile, policy, stream, commands, out, NoMotionDrive(), pictures, info, profile_path, beep,
+                 open_page)
 
 
 def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, info=None, profile_path=None,
           beep=False, open_page=False):
+    """Returns RESTART when the page's Restart ended the run, None when quit or a closed console did."""
     clock = time.monotonic
+    lines = commands if isinstance(commands, ConsoleLines) else ConsoleLines(commands)
     tally = Tally()
     hooks = [tally.on_event]
     versions = versions_of(policy, profile, mode == "live") if info else None
@@ -358,17 +402,19 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
     beeper = Beeper(profile["robot_address"], profile["robot_port"], profile["command_timeout_ms"] / 1000,
                     log, clock, lambda: controller.state) if beep else None
     if beeper:
-        handlers.append(beeper.on_command)
+        # A live run set to watch sends the robot nothing, beeps included: the beeper sees no request.
+        handlers.append(lambda frame, line: beeper.on_command(frame, {} if getattr(drive, "watching", False)
+                                                              else line))
     controller = make_controller(camera, drive, policy, log, clock, profile,
                                  (lambda frame, line: [h(frame, line) for h in handlers]) if handlers else None)
     page = Dashboard(camera, controller, clock, profile["rotate"], profile["dashboard_port"], mode,
-                     phones=PhoneSwap(profile, profile_path))
+                     phones=PhoneSwap(profile, profile_path), restart=lines.restart)
     hooks.append(page.on_event)
     # Only a run that already talks to the robot asks it for its uptime: plain watch sends it nothing.
     uptime = RobotUptime(profile["robot_address"], profile["robot_port"], log, clock,
                          lambda: controller.state) if mode == "live" or beep else None
     if uptime:
-        hooks.append(uptime.on_event)
+        hooks.append(lambda line: None if getattr(drive, "watching", False) else uptime.on_event(line))
 
     def on_link(up, why):
         log.write("camera_up" if up else "camera_lost", controller.state, reason=why)
@@ -382,8 +428,9 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
         tick = profile["tick_ms"] / 1000
         wait = tick
         # Watch arms itself on the first picture, and again when a camera drop's fault clears to
-        # disarmed: with no motors there is nothing to guard. Live stays disarmed until arm is typed,
-        # unless the controller resumes a short pause itself (profile resume_ms).
+        # disarmed: with no motors there is nothing to guard. Live stays disarmed until Start or Watch
+        # on the page, or arm typed here, unless the controller resumes a short pause itself (profile
+        # resume_ms).
         pending_arm = mode == "watch"
         while not quitting.wait(wait):
             began = clock()
@@ -428,12 +475,23 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
               % ("only beeps are sent to the robot." if beeper else "nothing is sent to the robot."),
               file=out, flush=True)
     else:
-        print("Disarmed. Type arm to start, stop (or just Enter) to stop, quit to leave.", file=out, flush=True)
+        print("Disarmed. Start on the page drives the wheels and Watch runs with nothing sent to the robot;"
+              " Stop stops either. Here: type arm to start, stop (or just Enter) to stop, quit to leave.",
+              file=out, flush=True)
+    restarting = False
     try:
-        for line in commands:
+        while True:
+            line = lines.next()
+            if line is ConsoleLines.RESTART:
+                restarting = True
+                log.write("restart", controller.state, reason="Restart on the main dashboard")
+                break
+            if line is ConsoleLines.CLOSED:
+                break
             word = line.strip().lower()
             if word == "arm":
-                controller.arm()
+                # Typed arm in live drives the wheels, even after a Watch run on the page.
+                controller.arm(watch=False if controller.watching is not None else None)
             elif word in ("", "stop"):
                 controller.stop()
             elif word == "quit":
@@ -471,10 +529,15 @@ def serve(mode, profile, policy, stream, commands, out, drive, pictures=None, in
                 ", failed: %s" % summary["error"] if summary["error"] else "")
             log.write("recording", controller.state, reason=said, **summary)
         if info:
-            outcome, note = info.ask() if info.ask else (None, None)
+            # A restart is not the end of a test: the questions wait for the quit that ends the window.
+            outcome, note = info.ask() if info.ask and not restarting else (None, None)
             log.write("outcome", controller.state, outcome=outcome, note=note, arms=tally.arms,
                       stops=tally.stops, faults=tally.faults, arrived=tally.arrived,
                       frames=recorder.recorded if recorder else None)
+    if restarting:
+        print("Restarting with the saved settings.", file=out, flush=True)
+        return RESTART
+    return None
 
 
 COMPARE_COLUMNS = ("segment", "file", "recorded_n", "recorded_command", "recorded_reason",
@@ -629,26 +692,41 @@ def main(argv=None):
     try:
         if args.mode == "replay":
             return run_replay(args)
-        profile = load_profile(args.profile, True if args.mode == "live" or args.beep else ("camera_url",))
         policy = load_policy(args.policy)
-        # A policy that loads a model does it here, before any frame is waiting on it.
-        if hasattr(policy, "prepare"):
-            policy.prepare(profile, Path(args.profile).resolve().parent if args.profile else HERE)
-        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        path = Path(args.log) if args.log else HERE / "logs" / ("%s-%s.jsonl" % (args.mode, stamp))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "x", encoding="utf-8") as stream:
-            # The pictures and frames folders share the log's name, so the three sort together.
-            ask = ask_outcome if getattr(sys.stdin, "isatty", lambda: False)() else None
-            info = RunInfo(args.policy, args.test_id, path.with_name(path.stem + "-frames") if args.record else None,
-                           path.name, ask)
-            pictures = path.with_name(path.stem + "-pictures")
-            if args.mode == "live":
-                live(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile, args.open)
-            else:
-                watch(profile, policy, stream, sys.stdin, sys.stdout, pictures, info, args.profile, args.beep,
-                      args.open)
-            return 0
+        console = None
+        open_page = args.open
+        run = 0
+        while True:
+            run += 1
+            # Read again at each restart: Restart exists to use the addresses saved on the page.
+            profile = load_profile(args.profile, True if args.mode == "live" or args.beep else ("camera_url",))
+            # A policy that loads a model does it here, before any frame is waiting on it, and only
+            # once: a restart reads its settings again.
+            if hasattr(policy, "prepare"):
+                policy.prepare(profile, Path(args.profile).resolve().parent if args.profile else HERE)
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+            path = Path(args.log) if args.log else HERE / "logs" / ("%s-%s.jsonl" % (args.mode, stamp))
+            if args.log and run > 1:
+                path = path.with_name("%s-%d%s" % (path.stem, run, path.suffix))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "x", encoding="utf-8") as stream:
+                # The pictures and frames folders share the log's name, so the three sort together.
+                ask = ask_outcome if getattr(sys.stdin, "isatty", lambda: False)() else None
+                info = RunInfo(args.policy, args.test_id,
+                               path.with_name(path.stem + "-frames") if args.record else None, path.name, ask)
+                pictures = path.with_name(path.stem + "-pictures")
+                # Made once the first log exists, and kept for every restart of this window.
+                console = console or ConsoleLines(sys.stdin)
+                if args.mode == "live":
+                    ended = live(profile, policy, stream, console, sys.stdout, pictures, info, args.profile,
+                                 open_page)
+                else:
+                    ended = watch(profile, policy, stream, console, sys.stdout, pictures, info, args.profile,
+                                  args.beep, open_page)
+            if ended != RESTART:
+                return 0
+            # The browser already shows the page, which finds the new run on the same port.
+            open_page = False
     except (OSError, ValueError, KeyError, ImportError, AttributeError, DriveError) as error:
         print("Error: %s" % error, file=sys.stderr)
         return 2

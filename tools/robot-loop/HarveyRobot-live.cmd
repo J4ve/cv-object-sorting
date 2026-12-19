@@ -5,7 +5,7 @@ rem class's sign) and can drive the robot's wheels. Read the warning first.
 set "ROOT=%~dp0..\.."
 set "PY=%ROOT%\.venv-detector\Scripts\python.exe"
 rem --no-prompt, which HarveyRobot.cmd passes, skips the key press and the test id: the loop still
-rem starts disarmed, and the live view shows the motor warning above its Start button.
+rem starts disarmed, and the live view shows the motor warning above its Watch and Start buttons.
 set "ASK=yes"
 if /i "%~1"=="--no-prompt" set "ASK="
 echo ==========================================================================

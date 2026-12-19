@@ -1,4 +1,4 @@
-"""The only two places a drive command can go: nowhere (replay) or the ESP32's /cmd.
+"""The only two places a drive command can go: nowhere (replay, watch) or the ESP32's /cmd.
 
 The request and reply are those of firmware/HarveyRobot: GET /cmd?d=F|B|L|R|S&s=0..255,
 answered 200 "OK". The firmware takes an unknown d as stop and stops by itself after
@@ -33,6 +33,24 @@ class NoMotionDrive:
 
     def send(self, command, speed):
         self.sent.append((command, speed))
+
+
+class SwitchDrive:
+    """A live drive that a run can set to watch: while `watching`, a command goes nowhere, as with
+    NoMotionDrive, and the robot gets nothing. The controller alone sets it, as it arms from
+    disarmed, so a run never changes between the two on the way."""
+
+    def __init__(self, drive):
+        self._drive = drive
+        self.watching = False
+
+    @property
+    def moves_robot(self):
+        return not self.watching
+
+    def send(self, command, speed):
+        if not self.watching:
+            self._drive.send(command, speed)
 
 
 class Esp32Drive:

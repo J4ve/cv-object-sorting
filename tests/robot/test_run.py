@@ -4,9 +4,13 @@ camera drop, live mode returns to disarmed and sends nothing until arm is typed.
 robot's owner, after floor runs ended on short camera pauses): with resume_ms set, a pause shorter
 than it holds the wheels and the run resumes by itself when fresh pictures return. Later ask (the
 robot's owner: one file to double-click that runs the loop without asking anyone): --open, which
-the launchers pass, opens the live view in the browser once the page serves it."""
+the launchers pass, opens the live view in the browser once the page serves it. Later asks (the
+robot's owner, on the same launcher): a Watch button beside Start runs the loop on the camera with
+nothing sent to the robot, while Start drives it; and the main dashboard is the one place to set
+the addresses, with a Restart beside Save that makes the saved ones take effect."""
 import io
 import json
+import re
 import socket
 import statistics
 import subprocess
@@ -100,6 +104,25 @@ def wait_for(condition):
         time.sleep(0.01)
 
 
+def post(url, body=b""):
+    request = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as reply:
+        return json.loads(reply.read())
+
+
+def get_json(url):
+    with urllib.request.urlopen(url, timeout=5) as reply:
+        return json.loads(reply.read())
+
+
+def serves(url):
+    try:
+        get_json(url)
+        return True
+    except OSError:
+        return False
+
+
 class Live(unittest.TestCase):
     def setUp(self):
         self.camera, self.robot = CameraStandIn(), RobotStandIn()
@@ -111,8 +134,37 @@ class Live(unittest.TestCase):
         profile = dict(run.load_profile(None, False), camera_url=self.camera.url,
                        robot_address="127.0.0.1", robot_port=self.robot.port,
                        **dict(dashboard_port=0, **settings))
-        run.live(profile, policy, self.stream, commands, io.StringIO())
+        self.out = io.StringIO()
+        run.live(profile, policy, self.stream, commands, self.out)
         return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+
+    def page(self):
+        wait_for(lambda: "Page: " in self.out.getvalue())
+        return re.search(r"Page: (http://127\.0\.0\.1:\d+/)", self.out.getvalue()).group(1)
+
+    def commands_logged(self):
+        return sum(json.loads(line)["event"] == "command" for line in self.stream.getvalue().splitlines())
+
+    def test_watch_on_the_page_sends_the_robot_nothing_and_start_then_drives_it(self):
+        seen = {}
+
+        def commands():
+            wait_for(lambda: '"camera_up"' in self.stream.getvalue())
+            page = self.page()
+            seen["watch"] = post(page + "watch")["started"]
+            wait_for(lambda: self.commands_logged() >= 5)
+            seen["mode"] = get_json(page + "state.json")["mode"]
+            # GET /health only reads the robot's status line, once at the start of the run.
+            seen["while_watching"] = [path for path in self.robot.paths() if path != "/health"]
+            post(page + "stop")
+            seen["start"] = post(page + "start")["started"]
+            wait_for(lambda: "/cmd?d=F&s=150" in self.robot.paths())
+            yield "quit"
+
+        lines = self.run_live(forward, commands())
+        self.assertEqual((seen["watch"], seen["mode"], seen["while_watching"], seen["start"]),
+                         (True, "watch", [], True))
+        self.assertEqual([line["watch"] for line in lines if line["event"] == "arm"], [True, False])
 
     def test_a_dropped_stream_faults_at_once_and_cannot_be_armed(self):
         def commands():
@@ -250,6 +302,43 @@ class OpenPage(unittest.TestCase):
                              "--no-record", "--open"])
         self.assertEqual(code, 0)
         self.assertEqual(visits, [("http://127.0.0.1:%d/" % port, 200, True)])
+
+
+class Restart(unittest.TestCase):
+    def test_restart_on_the_main_dashboard_runs_the_loop_again_with_the_camera_saved_there(self):
+        old, new = CameraStandIn(), CameraStandIn()
+        self.addCleanup(old.close)
+        self.addCleanup(new.close)
+        with socket.socket() as spare:
+            spare.bind(("127.0.0.1", 0))
+            port = spare.getsockname()[1]
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        folder = Path(directory.name)
+        profile = folder / "profile.json"
+        profile.write_text(json.dumps({"camera_url": old.url, "dashboard_port": port}), encoding="utf-8")
+        page = "http://127.0.0.1:%d/" % port
+        seen = {}
+
+        def console():
+            wait_for(lambda: old.viewers == 1 and serves(page + "state.json"))
+            seen["saved"] = post(page + "phones/save-devices", json.dumps({
+                "camera": "127.0.0.1", "camera_port": str(new.port), "robot": "10.131.59.242",
+                "robot_port": "80", "rotate": "90"}).encode("utf-8"))["ok"]
+            seen["restart"] = post(page + "restart")
+            wait_for(lambda: new.viewers == 1 and serves(page + "phones/state.json"))
+            seen["running"] = get_json(page + "phones/state.json")["running"]["camera_url"]
+            yield "quit"
+
+        with mock.patch.object(run.sys, "stdin", console()), mock.patch.object(run.sys, "stdout", io.StringIO()):
+            code = run.main(["watch", "--profile", str(profile), "--log", str(folder / "w.jsonl"), "--no-record"])
+        first = [json.loads(line) for line in (folder / "w.jsonl").read_text(encoding="utf-8").splitlines()]
+        second = [json.loads(line) for line in (folder / "w-2.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual((code, seen["saved"], seen["restart"], seen["running"], old.viewers),
+                         (0, True, {"restarting": True}, new.url, 0))
+        self.assertIn("restart", [line["event"] for line in first])
+        self.assertEqual(second[0]["event"], "session")
+        self.assertNotIn("restart", [line["event"] for line in second])
 
 
 class Imports(unittest.TestCase):

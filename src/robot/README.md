@@ -16,7 +16,7 @@ replays, not on the robot. Without `--policy` it only ever commands stop.
   <tr><td><code>events.py</code></td><td>The timestamped decision and event log</td></tr>
   <tr><td><code>run.py</code></td><td>The <code>replay</code>, <code>live</code> and <code>watch</code> commands</td></tr>
   <tr><td><code>dashboard.py</code></td><td>The page on this computer that shows the loop's camera, boxes, move and state, with a Stop button, and the main dashboard that links to every page</td></tr>
-  <tr><td><code>phones.py</code></td><td>The page's Swap a phone actions: find, check and save the robot's and the camera phone's addresses; and the main dashboard's device form</td></tr>
+  <tr><td><code>phones.py</code></td><td>What the main dashboard's device form and Find robot do: find the robot, and check and save the robot's and the camera phone's addresses</td></tr>
   <tr><td><code>figure8.py</code></td><td>The Figure-8 line-following policy</td></tr>
   <tr><td><code>goto_item.py</code></td><td>The go-to-item policy: YOLO26n finds a cup, bottle or sports ball and the rule turns toward it and drives up to it</td></tr>
   <tr><td><code>goto_sign.py</code></td><td>The go-to-sign policy: finds one printed station sign by its ArUco marker and approaches it in short steps, judging each step from a picture taken after the robot stopped</td></tr>
@@ -135,9 +135,12 @@ by side; on a narrow or tall one they stack. It redraws at most 10 times a secon
 thread, so it never delays a control step. Its Stop button stops the robot, and its Start button
 arms the loop for a fresh run: unlike `arm` in the console, which resumes a run with the item it
 carries, the mission forgets that item and names whatever is in the scooper again. In live mode
-the wheels then move, and the note beside it says so in red. Start is offered only while the loop is disarmed, so a run in progress is
-stopped before it starts again. Apart from arming, the page sends the robot nothing but that stop,
-and no LED request, apart from the `GET /health` of the Swap a phone page below.
+the wheels then move, and the note beside it says so in red. A live loop also offers Watch beside
+Start: the same fresh run with nothing sent to the robot, not even a beep, until the next Stop or
+fault, with the mode line saying Watch; Start after a Stop drives the wheels again, and so does
+`arm` typed in the console. Start and Watch are offered only while the loop is disarmed, so a run in
+progress is stopped before it starts again. Apart from arming, the page sends the robot nothing but
+that stop, and no LED request, apart from the `GET /health` of the main dashboard's Find robot below.
 
 A policy shows boxes by putting `{"boxes": [{"label": "cup", "confidence": 0.77, "box": [left, top,
 right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the picture as turned by
@@ -161,10 +164,16 @@ answers now. Chromium-based browsers, Brave and Chrome among them, send every na
 `.localhost` to this computer by themselves, so the name needs no hosts file and no administrator.
 `http://127.0.0.1:8765/` stays the live view.
 
-Its device form saves the camera's address and DroidCam port, the robot's address and HTTP port,
-and the clockwise rotation (`camera_url`, `robot_address`, `robot_port`, `rotate`) together into the
-profile file the loop started with, or nothing if one of them is wrong. It contacts neither the
-camera nor the robot. The running loop keeps what it started with: restart it to use them.
+Its device form is the one place to set the addresses. Save writes the camera's address and
+DroidCam port, the robot's address and HTTP port, and the clockwise rotation (`camera_url`,
+`robot_address`, `robot_port`, `rotate`) together into the profile file the loop started with, or
+nothing if one of them is wrong; it contacts neither the camera nor the robot. Find robot sends
+`GET /health` to every address of this computer's private /24 networks at once (about 6 s; at most
+4 networks) and fills in the one whose reply is the robot's joined status line. The running loop
+keeps what it started with until Restart, beside Save: it ends the run (the robot gets a stop, and
+the log gets its last lines with no outcome questions), and `run.py` starts a new one in the same
+window from the profile as saved then, with a new log, stopped as at the window's start. The
+policy's models stay loaded, and the page finds the new run on the same port a few seconds later.
 
 Each page has a tab icon of its own: a green lens for the live view, an amber phone for Swap a phone
 and a blue grid for the main dashboard.
@@ -172,21 +181,14 @@ and a blue grid for the main dashboard.
 ### Swap a phone
 
 The page's Swap a phone link opens `/phones`, with numbered steps to replace the hotspot phone (the
-Wi-Fi the robot, this computer and the camera phone all join) or the camera phone, and three buttons
-for each address:
-
-<table>
-  <tr><th>Button</th><th>What it does</th></tr>
-  <tr><td>Find robot</td><td>Sends <code>GET /health</code> to every address of this computer's private /24 networks at once (about 6 s; at most 4 networks) and fills in the one whose reply is the robot's joined status line</td></tr>
-  <tr><td>Test (robot)</td><td>Sends <code>GET /health</code> to the typed address and shows whether the robot has joined, its signal and its time on</td></tr>
-  <tr><td>Test (camera)</td><td>Reads the typed DroidCam address (an IP address alone gets port 4747 and <code>/video</code>) and shows its first picture, or says it is busy or not answering. An address naming the robot's <code>/cmd</code> route or its hotspot address <code>192.168.4.1</code> is refused unsent</td></tr>
-  <tr><td>Save</td><td>Writes <code>camera_url</code> or <code>robot_address</code> into the profile file the loop started with, and nothing else. The running loop keeps its addresses: restart it to use the saved ones</td></tr>
-</table>
+Wi-Fi the robot, this computer and the camera phone all join) or the camera phone. It shows the
+addresses the loop runs with and the saved ones, and sends nothing itself: its steps link to the
+main dashboard's device form for the addresses, Find robot, Save and Restart.
 
 The new hotspot's name and password go into the robot's own setup page
-(`firmware/HarveyRobot/README.md`, Change the network from a phone), which the steps link to. This
-page never asks for, shows or saves a password. Nothing it sends moves a motor. Find was checked on
-a phone hotspot against the robot; Test (camera) was checked only against a stand-in camera.
+(`firmware/HarveyRobot/README.md`, Change the network from a phone), which the steps link to. No
+page asks for, shows or saves a password. Find robot was checked on a phone hotspot against the
+robot.
 
 The command log lines also carry `policy_ms`, the policy's time for that frame.
 
@@ -531,8 +533,8 @@ The settings floor test 6 ran with are kept in `src/robot/examples/floor-test-6/
 `profile.json` (speed 160, `stale_ms` 1000, and the camera and robot addresses the phone hotspot gave
 on the test day) and `mission.json` (any object named arduino, confidence 0.25, stop line 0.70, sign
 20, `avoid` on). Run with `--profile src/robot/examples/floor-test-6/profile.json`, which reads the
-`mission.json` beside it. Check both addresses first: a hotspot can give new ones, and Swap a phone
-saves them into the profile the loop was started with.
+`mission.json` beside it. Check both addresses first: a hotspot can give new ones, and the main
+dashboard saves them into the profile the loop was started with.
 
 Floor test 5 ran its profiles with `stale_ms` at 1000: at 500, a watch on the laptop faulted on stale
 video five times in 44 s while the phone's frame rate varied between 7 and 30 a second.

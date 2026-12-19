@@ -60,15 +60,27 @@ class Controller:
         """Late or missing replies in a row. Shown on the dashboard; it never stops the loop."""
         return self._misses
 
-    def arm(self, fresh=False):
+    @property
+    def watching(self):
+        """For a drive that can switch (drive.SwitchDrive), whether the run sends the robot nothing;
+        None for any other drive."""
+        return getattr(self._drive, "watching", None)
+
+    def arm(self, fresh=False, watch=None):
         """(True, "armed") or (False, why not). Needs a fresh picture and a stop the robot answers.
-        `fresh` starts the policy's run over, where it can, instead of resuming it."""
+        `fresh` starts the policy's run over, where it can, instead of resuming it. `watch`, for a
+        drive that can switch, sets the run to watch (True: the robot gets nothing) or to drive the
+        wheels (False); it changes only here, from disarmed, so a run keeps it until it stops."""
         with self._lock:
             if self.state != DISARMED:
                 return self._refuse("%s: stop first" % self.state)
             problem = self._video_problem(self._camera.latest())
             if problem:
                 return self._refuse(problem)
+            if watch is not None:
+                if self.watching is None:
+                    return self._refuse("this loop cannot switch to %s" % ("watch" if watch else "live"))
+                self._drive.watching = watch
             try:
                 self._drive.send("S", 0)
             except DriveError as error:
@@ -81,7 +93,10 @@ class Controller:
             self.state = ARMED
             self._epoch += 1
             self._misses = 0
-            self._log.write("arm", self.state)
+            if self.watching is None:
+                self._log.write("arm", self.state)
+            else:
+                self._log.write("arm", self.state, watch=self.watching)
             return True, "armed"
 
     def stop(self, reason="operator stop"):

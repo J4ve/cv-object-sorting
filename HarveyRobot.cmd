@@ -6,7 +6,8 @@ rem The first run on a computer sets the loop up here (tools\robot-loop\install.
 rem folder as --dest): a Python environment in .venv-detector, the YOLO26n weights, and
 rem src\robot\profile.json and runs.json. Then it starts tools\robot-loop\HarveyRobot-live.cmd
 rem with nothing to type: the live view opens in the browser with the robot stopped, the page
-rem shows the motor warning, and only its Start drives the wheels.
+rem shows the motor warning, its Watch runs on the camera alone, and only its Start drives the
+rem wheels.
 cd /d "%~dp0"
 set "PY=%~dp0.venv-detector\Scripts\python.exe"
 if exist "%PY%" if exist "src\robot\profile.json" goto run
@@ -38,7 +39,8 @@ for /f "delims=" %%c in ('git -C "%~dp0." log -1 "--format=%%h %%cd" "--date=for
 echo  HarveyRobot sorting loop, from %~dp0
 if defined CODE echo  Code: commit %CODE%
 echo  The live view opens in the browser with the robot stopped.
-echo  Start there runs the robot; Stop stops it. Type quit here to end.
+echo  There, Watch runs it on the camera alone, Start drives the robot, Stop stops either.
+echo  Type quit here to end.
 call "%~dp0tools\robot-loop\HarveyRobot-live.cmd" --no-prompt
 goto :eof
 

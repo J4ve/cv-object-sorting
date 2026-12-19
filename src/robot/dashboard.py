@@ -3,14 +3,18 @@
 It reads the loop's own camera mailbox and event log and never opens a connection of
 its own for them: the phone app serves one viewer at a time, and the robot's firmware one
 client at a time. Its Start arms the loop for a fresh run, and is offered only while the loop is
-disarmed; in live mode that drives the wheels, which the note beside it says. It sends
+disarmed; in live mode that drives the wheels, which the note beside it says. A live loop also
+offers Watch beside Start: the same fresh run with nothing sent to the robot, until the next Stop
+or fault. It sends
 no LED request to the robot. A render thread, apart from the control thread, redraws
 at most 10 times a second; page requests only copy what it last made.
 
-Its Swap a phone page (/phones, see phones.py) connects only when a button there is
-pressed: to a typed camera address, or to the robot's GET /health. Its main dashboard (/hub, and
-/ when asked for by the name harvs.localhost) links to every other page and saves the device
-settings for the loop's next start, through the same phones.PhoneSwap.
+Its main dashboard (/hub, and / when asked for by the name harvs.localhost) links to every other
+page and is the one place to set the camera and robot addresses: its device form saves them
+through phones.PhoneSwap, its Find robot asks the robot's GET /health on this computer's networks,
+and its Restart ends the run so that the loop starts again from the profile as saved (run.py).
+Its Swap a phone page (/phones) gives the steps for a new hotspot or camera phone and sends
+nothing itself.
 
 The live view (/ by address, and /live) also lists the policy's other `observed` values as
 readings, and the latest decisions and loop events with how long each lasted.
@@ -24,6 +28,7 @@ without a confidence; "kind": "obstacle" is one the robot is steering around, dr
 import base64
 import io
 import json
+import itertools
 import threading
 import urllib.parse
 from collections import deque
@@ -38,6 +43,7 @@ FPS_WINDOW_S = 2.0
 NAMED_HOST = "harvs.localhost"
 LOCAL_NAMES = ("127.0.0.1", "localhost", NAMED_HOST)
 PHONE_ACTIONS = ("test-camera", "save-camera", "test-robot", "find-robot", "save-robot", "save-devices")
+RUNS = itertools.count(1)  # tells the page that a Restart has brought up a new run
 MAX_BODY = 2048
 RECENT = 40  # decisions and events kept for the page; consecutive identical decisions count as one
 EVENTS_SHOWN = ("arm", "arm_refused", "stop", "fault", "fault_cleared", "resume", "camera_lost", "camera_up")
@@ -123,7 +129,8 @@ class PageServer(ThreadingHTTPServer):
 
 
 class Dashboard:
-    def __init__(self, camera, controller, clock, rotate, port, mode, turner=turn, phones=None):
+    def __init__(self, camera, controller, clock, rotate, port, mode, turner=turn, phones=None, restart=None):
+        """`restart`, when given, is what the main dashboard's Restart calls: it must end this run."""
         if rotate not in ROTATIONS:
             raise ValueError("rotate must be one of %s" % ", ".join(map(str, ROTATIONS)))
         if rotate:
@@ -131,6 +138,8 @@ class Dashboard:
         self._camera, self._controller, self._clock = camera, controller, clock
         self._rotate, self._mode, self._turn = rotate, mode, turner
         self.phones = phones   # a phones.PhoneSwap; None serves no Swap a phone page
+        self.restart = restart
+        self._run = next(RUNS)
         self._lock = threading.Lock()
         self._move = None      # the newest command line of the event log
         self._recent = deque(maxlen=RECENT)  # [kind, key, first t_s, last t_s, count], oldest first
@@ -178,13 +187,23 @@ class Dashboard:
             self._state = dict(self._state, state=self._controller.state, fault_reason=self._controller.fault_reason)
         return stopped
 
-    def start_robot(self):
+    def start_robot(self, watch=False):
         """Arms the loop for a fresh run: unlike arm in the console, the policy forgets the item it
-        carried. In live mode the wheels then move."""
-        started, why = self._controller.arm(fresh=True)
+        carried. In live mode Start drives the wheels; `watch` (the page's Watch, offered only by a
+        loop that can switch) runs it with nothing sent to the robot."""
+        can_switch = self._controller.watching is not None
+        started, why = self._controller.arm(fresh=True, watch=watch if can_switch or watch else None)
         with self._lock:
-            self._state = dict(self._state, state=self._controller.state, fault_reason=self._controller.fault_reason)
+            self._state = dict(self._state, state=self._controller.state, fault_reason=self._controller.fault_reason,
+                               mode=self._mode_now())
         return {"started": started, "why": why}
+
+    def _mode_now(self):
+        # A live loop's run set to watch shows as watch until it stops; stopped, it shows live again,
+        # since Start is the button that then drives the wheels.
+        if self._controller.watching and self._controller.state != "disarmed":
+            return "watch"
+        return self._mode
 
     def phone_action(self, action, body):
         """The answer to one of PHONE_ACTIONS, as a dict for the page."""
@@ -239,7 +258,9 @@ class Dashboard:
         with self._lock:
             move = self._move
             recent = [list(entry) for entry in self._recent]
-        state = {"mode": self._mode, "state": self._controller.state,
+        state = {"mode": self._mode_now(), "can_watch": self._controller.watching is not None,
+                 "run": self._run, "can_restart": self.restart is not None,
+                 "state": self._controller.state,
                  "fault_reason": self._controller.fault_reason,
                  "reply_misses": self._controller.reply_misses, "rotate": self._rotate,
                  "camera": frame is not None, "frame_seq": frame.seq if frame else None,
@@ -337,12 +358,17 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(min(length, MAX_BODY)) if length else b""
         if not self._local():
             return self._reply(403, b"refused", "text/plain")
-        if path not in ("/stop", "/start") and not (dashboard.phones and action in PHONE_ACTIONS):
+        if path not in ("/stop", "/start", "/watch") and not (dashboard.phones and action in PHONE_ACTIONS) \
+                and not (path == "/restart" and dashboard.restart):
             return self._reply(404, b"refused", "text/plain")
+        if path == "/restart":
+            # Answered first: the restart closes this server, and the page waits for the next run.
+            self._reply(200, json.dumps({"restarting": True}).encode("utf-8"), "application/json")
+            return dashboard.restart()
         if path == "/stop":
             answer = {"stopped": dashboard.stop_robot()}
-        elif path == "/start":
-            answer = dashboard.start_robot()
+        elif path in ("/start", "/watch"):
+            answer = dashboard.start_robot(watch=path == "/watch")
         else:
             answer = dashboard.phone_action(action, body)
         self._reply(200, json.dumps(answer).encode("utf-8"), "application/json")
@@ -384,7 +410,7 @@ PAGE = """<!doctype html>
 <style>
 %BASE_CSS%
 #app{display:grid;gap:var(--gap);padding:var(--pad);grid-template-columns:minmax(0,1fr);grid-template-areas:"bar" "view" "now" "detail";align-items:start}
-#bar{grid-area:bar}#view-area{grid-area:view;min-width:0}#now{grid-area:now;min-width:0}#detail{grid-area:detail;min-width:0;container-type:inline-size}
+#bar{grid-area:bar;min-width:0;container-type:inline-size}#view-area{grid-area:view;min-width:0}#now{grid-area:now;min-width:0}#detail{grid-area:detail;min-width:0;container-type:inline-size}
 #app[data-layout="narrow"] #bar{position:sticky;top:0;z-index:5;margin:calc(-1 * var(--pad)) calc(-1 * var(--pad)) 0;padding:12px var(--pad);background:var(--bg-0);border-bottom:1px solid var(--line)}
 #app[data-layout="narrow"] #view-area{justify-self:center}
 #app[data-layout="medium"]{grid-template-columns:var(--view-w) minmax(0,1fr);grid-template-rows:auto 1fr auto;grid-template-areas:"view bar" "view now" "detail detail"}
@@ -418,6 +444,11 @@ h1{font-size:15px;font-weight:600;margin:0}
 #stop:hover{background:var(--stop-hover)}#stop:active{transform:translateY(1px)}
 #start{flex:none;min-width:96px;font:600 18px var(--sans);padding:0 18px;background:#1f7a3d;color:#fff;border:0;border-radius:6px;cursor:pointer}
 #start:hover{background:#25904a}#start:active{transform:translateY(1px)}#start:disabled{opacity:.4;cursor:default}
+#watch{flex:none;min-width:96px;font:600 18px var(--sans);padding:0 18px;background:var(--bg-2);color:var(--accent);border:1px solid var(--accent);border-radius:6px;cursor:pointer}
+#watch:hover{background:#243042}#watch:active{transform:translateY(1px)}#watch:disabled{opacity:.4;cursor:default}#watch[hidden]{display:none}
+/* With Watch, the state and three buttons need about 540px in one row; a narrower bar puts the
+   state above the buttons. */
+@container (max-width:560px){.stateline:has(#watch:not([hidden])){display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}.stateline:has(#watch:not([hidden])) #state{grid-column:1 / -1}.stateline:has(#watch:not([hidden])) button{min-width:0;min-height:52px}}
 .alert{font-size:13px;margin-top:8px}.alert:empty{display:none}
 #fault{color:#fca5a5}#link,#rerr{color:#fbbf24}
 #note{color:var(--fg-3);font-size:12.5px;margin:8px 0 0}#note.warn{color:#b3261e;font-weight:600}
@@ -472,7 +503,7 @@ table{border-collapse:collapse;width:100%}
 <main id="app" data-layout="narrow">
 <section id="bar" aria-label="Loop state and Stop">
 <div class="title"><h1>HarveyRobot loop</h1><span id="mode" class="mode"></span></div>
-<div class="stateline"><div id="state">...</div><button id="start">Start</button><button id="stop">Stop</button></div>
+<div class="stateline"><div id="state">...</div><button id="watch" hidden>Watch</button><button id="start">Start</button><button id="stop">Stop</button></div>
 <div id="fault" class="alert"></div><div id="link" class="alert"></div><div id="rerr" class="alert"></div>
 <p id="note"></p>
 </section>
@@ -573,9 +604,14 @@ async function tick(){
     $("mode").textContent=s.mode==="watch"?"Watch: nothing is sent to the robot":"Live";$("mode").className="mode "+s.mode;
     $("state").textContent=s.state||"...";$("state").className=s.state||"";
     $("start").disabled=s.state!=="disarmed";
-    $("note").textContent=startWhy||(s.mode==="watch"?"Start runs the loop on the camera alone: nothing is sent to the robot. Stop always stops it."
+    $("watch").hidden=!s.can_watch;$("watch").disabled=s.state!=="disarmed";
+    const warn=s.mode!=="watch"&&!startWhy;
+    $("note").textContent=startWhy||(s.can_watch&&s.state==="disarmed"
+      ?"Motor warning: Start drives the wheels. Clear the floor and the cable first. Watch runs on the camera alone: nothing is sent to the robot. Stop always stops either."
+      :s.can_watch&&s.mode==="watch"?"Watching: nothing is sent to the robot. Stop always stops it."
+      :s.mode==="watch"?"Start runs the loop on the camera alone: nothing is sent to the robot. Stop always stops it."
       :"Motor warning: Start drives the wheels. Clear the floor and the cable first. Stop always stops it.");
-    $("note").className=s.mode==="watch"||startWhy?"":"warn";
+    $("note").className=warn?"warn":"";
     $("fault").textContent=s.fault_reason?"Fault: "+s.fault_reason:"";
     $("link").textContent=s.reply_misses?"Robot link: "+s.reply_misses+" late or missing "+(s.reply_misses===1?"reply":"replies")+" in a row. The loop keeps sending the newest decision.":"";
     $("rerr").textContent=s.render_error?"Picture not updating ("+s.render_error+")":"";
@@ -612,7 +648,9 @@ setInterval(tick,100);
 where();
 $("stop").onclick=()=>fetch("/stop",{method:"POST"}).then(tick);
 let startWhy="";
-$("start").onclick=()=>fetch("/start",{method:"POST"}).then(r=>r.json()).then(a=>{startWhy=a.started?"":"Not started: "+a.why;setTimeout(()=>{startWhy="";},5000);}).then(tick);
+const begin=path=>()=>fetch(path,{method:"POST"}).then(r=>r.json()).then(a=>{startWhy=a.started?"":"Not started: "+a.why;setTimeout(()=>{startWhy="";},5000);}).then(tick);
+$("start").onclick=begin("/start");
+$("watch").onclick=begin("/watch");
 </script></body></html>
 """.replace("%BASE_CSS%", BASE_CSS).replace("%LIVE_ICON%", LIVE_ICON)
 
@@ -654,8 +692,11 @@ input:hover,select:hover{border-color:#475569}
 input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:0;border-color:transparent}
 select{font-family:var(--sans)}
 form .rot{grid-column:1}
-form button{grid-column:1 / -1;font:600 15px var(--sans);padding:11px 16px;background:var(--accent);color:#06121f;border:0;border-radius:6px;cursor:pointer;transition:background-color .15s ease-out}
+form button{font:600 15px var(--sans);padding:11px 16px;background:var(--accent);color:#06121f;border:1px solid var(--accent);border-radius:6px;cursor:pointer;transition:background-color .15s ease-out}
 form button:hover{background:#a9d8ff}form button:disabled{opacity:.55;cursor:wait}
+form button.second{background:transparent;color:var(--accent)}form button.second:hover{background:#16283a}
+form #find{grid-column:2;align-self:end;padding:9px 10px}
+form .actions{grid-column:1 / -1;display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .result{grid-column:1 / -1;margin:0;min-height:1.4em;font-size:13.5px}
 .result.ok{color:#86efac}.result.bad{color:#fca5a5}
 .now{width:100%;border-collapse:collapse;margin-top:6px;font-size:13px}
@@ -681,7 +722,7 @@ form button:hover{background:#a9d8ff}form button:disabled{opacity:.55;cursor:wai
 <section><h2>This loop</h2>
 <ul class="links">
 <li><a href="/live">Live view</a><code data-path="/live">/live</code><span class="what">The camera with its boxes, the newest decision, recent decisions and Stop.</span></li>
-<li><a href="/phones">Swap a phone</a><code data-path="/phones">/phones</code><span class="what">Numbered steps for replacing the hotspot phone or the camera phone.</span></li>
+<li><a href="/phones">Swap a phone</a><code data-path="/phones">/phones</code><span class="what">Numbered steps for replacing the hotspot phone or the camera phone. The addresses are set here.</span></li>
 <li><a href="/frame.jpg">Newest camera frame</a><code data-path="/frame.jpg">/frame.jpg</code><span class="what">One still picture, turned upright, with no boxes.</span></li>
 </ul></section>
 <section><h2>Robot</h2>
@@ -702,14 +743,15 @@ form button:hover{background:#a9d8ff}form button:disabled{opacity:.55;cursor:wai
 </div>
 <section class="device" aria-labelledby="device-title">
 <h2 id="device-title">When a device changes</h2>
-<p class="hint">Join the laptop, the camera phone and the robot to the same hotspot. Copy the Wi-Fi IP and port from DroidCam. Find the robot's address with Find robot on <a href="/phones">Swap a phone</a>, or in the hotspot's list of connected devices.</p>
+<p class="hint">Set the camera and robot addresses here. Join the laptop, the camera phone and the robot to the same hotspot. Copy the Wi-Fi IP and port from DroidCam. Find robot fills in the robot's address. Then press Save, and Restart to use them.</p>
 <form id="devices">
 <label>Camera IPv4<input name="camera" required spellcheck="false" autocomplete="off" placeholder="10.131.59.191"></label>
 <label>DroidCam port<input name="camera_port" inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="4747"></label>
 <label>Robot IPv4<input name="robot" required spellcheck="false" autocomplete="off" placeholder="10.131.59.242"></label>
 <label>HTTP port<input name="robot_port" required inputmode="numeric" spellcheck="false" autocomplete="off" placeholder="80"></label>
 <label class="rot">Clockwise rotation<select name="rotate"><option value="0">0°</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select></label>
-<button id="save" type="submit">Save for the next start</button>
+<button id="find" type="button" class="second">Find robot</button>
+<div class="actions"><button id="save" type="submit">Save</button><button id="restart" type="button" class="second">Restart</button></div>
 <p id="result" class="result" role="status"></p>
 </form>
 <table class="now">
@@ -719,7 +761,7 @@ form button:hover{background:#a9d8ff}form button:disabled{opacity:.55;cursor:wai
 <tr><th>Robot</th><td id="run-bot">-</td><td id="saved-bot">-</td></tr>
 <tr><th>Rotation</th><td id="run-rot">-</td><td id="saved-rot">-</td></tr>
 </tbody></table>
-<p class="restart">The loop keeps what it started with. To use saved settings, type <code>quit</code> in its console window, answer its questions (Enter skips), then open the HarveyRobot-watch or HarveyRobot-live launcher on the Desktop again.</p>
+<p class="restart">The loop keeps what it started with until Restart. Restart stops the robot and starts the loop again in its window, stopped, with the saved settings.</p>
 </section>
 </div>
 </main>
@@ -745,7 +787,7 @@ async function devices(fill){
     $("drive").href=url;$("drive").target="_blank";$("drive-url").textContent=url;
     $("robot-where").textContent=run.robot_address?"This loop was started with the robot at "+bot(run.robot_address,run.robot_port)+".":"From the saved settings: the loop was started without a robot address.";
   }else{
-    $("drive").removeAttribute("href");$("robot-where").replaceChildren("Robot address unknown. Use Find robot on ",Object.assign(document.createElement("a"),{href:"/phones",textContent:"Swap a phone"}),".");
+    $("drive").removeAttribute("href");$("robot-where").textContent="Robot address unknown. Press Find robot under When a device changes.";
   }
   if(fill){
     let host="",port="4747";
@@ -769,16 +811,42 @@ async function check(span){
   try{await fetch(span.dataset.check,{method:"HEAD",mode:"no-cors",cache:"no-store",signal:AbortSignal.timeout(2500)});span.textContent="running";span.className="run up";}
   catch(e){span.textContent="not running";span.className="run down";}
 }
+const buttons=on=>form.querySelectorAll("button").forEach(b=>b.disabled=!on);
+const say=(text,kind)=>{$("result").textContent=text;$("result").className="result"+(kind?" "+kind:"");};
+const lost="The loop's page did not answer. Is the loop still running?";
 form.addEventListener("submit",async e=>{
   e.preventDefault();
-  const button=$("save"),result=$("result");button.disabled=true;result.textContent="Saving...";result.className="result";
+  buttons(false);say("Saving...");
   try{
     const body=Object.fromEntries(new FormData(form));
     const a=await (await fetch("/phones/save-devices",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
-    result.textContent=a.message;result.className="result "+(a.ok?"ok":"bad");await devices(false);
-  }catch(err){result.textContent="The loop's page did not answer. Is the loop still running?";result.className="result bad";}
-  button.disabled=false;
+    say(a.ok?"Saved. Press Restart to use them now.":a.message,a.ok?"ok":"bad");await devices(false);
+  }catch(err){say(lost,"bad");}
+  buttons(true);
 });
+$("find").onclick=async()=>{
+  buttons(false);say("Searching for the robot, about 6 s...");
+  try{
+    const a=await (await fetch("/phones/find-robot",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})).json();
+    if(a.found&&a.found.length)form.robot.value=a.found[0].address;
+    say(a.message,a.ok?"ok":"bad");
+  }catch(err){say(lost,"bad");}
+  buttons(true);
+};
+$("restart").onclick=async()=>{
+  buttons(false);say("Restarting: the robot stops and the loop starts again with the saved settings...");
+  let before=null;
+  try{before=(await (await fetch("/state.json",{cache:"no-store"})).json()).run;
+    const r=await fetch("/restart",{method:"POST"});if(!r.ok)throw new Error("refused");}
+  catch(err){say("This loop cannot restart from the page. Type quit in its window and start it again.","bad");buttons(true);return;}
+  for(let i=0;i<60;i++){
+    await new Promise(r=>setTimeout(r,500));
+    try{const s=await (await fetch("/state.json",{cache:"no-store"})).json();
+      if(s.run!==before){await devices(false);say("Restarted, stopped. The loop now uses camera "+$("run-cam").textContent+" and robot "+$("run-bot").textContent+".","ok");buttons(true);return;}}
+    catch(err){}
+  }
+  say("The loop did not come back within 30 s. Look at its window for an error.","bad");buttons(true);
+};
 devices(true);status();setInterval(status,1000);
 document.querySelectorAll("[data-check]").forEach(check);
 </script></body></html>
@@ -795,12 +863,6 @@ a{color:#93c5fd}code{font-family:monospace;color:#fde68a}
 ol{padding-left:22px}li{margin:6px 0}
 table{border-collapse:collapse;margin:8px 0}td,th{padding:3px 12px 3px 0;text-align:left;vertical-align:top}
 th{color:#9aa0a6;font-weight:400}td{font-family:monospace}
-.form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
-input{font:15px monospace;padding:7px 9px;width:300px;background:#0b0c0e;color:#e8e8e8;border:1px solid #555;border-radius:5px}
-button{font-size:14px;padding:8px 16px;background:#2b3442;color:#fff;border:1px solid #4b5563;border-radius:5px;cursor:pointer}
-button.save{background:#14532d;border-color:#166534}button:disabled{opacity:.5;cursor:wait}
-.result{margin:4px 0;min-height:1.5em}.result.ok{color:#86efac}.result.bad{color:#fca5a5}
-#cam-pic{max-width:240px;max-height:240px;display:block;margin-top:6px}#cam-pic[hidden]{display:none}
 svg text{fill:#e8e8e8;font:13px system-ui,sans-serif}
 </style></head><body>
 <h1>Swap a phone</h1>
@@ -830,60 +892,29 @@ svg text{fill:#e8e8e8;font:13px system-ui,sans-serif}
 <div class="bad">Wrong: "Setup is on the HarveyRobot hotspot." means the robot is on another network: go back to step 2. A page that does not load means this laptop is not on HarveyRobot.</div></li>
 <li><b>Join this laptop to the new hotspot.</b> The robot restarts and joins it within about 15 s, and its green LED turns solid.
 <div class="bad">Wrong: HarveyRobot appears in the Wi-Fi list again. The name or password was wrong, or the hotspot was off: repeat from step 3.</div></li>
-<li><b>Find and save the robot's new address.</b> Press Find robot: it asks every address on this laptop's networks for the robot's status (GET /health, which moves nothing) and takes about 6 s. Then press Save.
-<div class="form"><input id="bot" placeholder="10.131.59.242" aria-label="Robot address" spellcheck="false">
-<button id="bot-find">Find robot</button><button id="bot-test">Test</button><button id="bot-save" class="save">Save</button></div>
-<div id="bot-result" class="result"></div></li>
-<li><b>Move the camera phone to the new hotspot</b>, then set its new address below. Its address changes with the hotspot.</li>
-<li><b>Restart the loop</b> (last section).</li>
+<li><b>Find the robot's new address</b> on the <a href="/hub">main dashboard</a>: press Find robot under When a device changes. It asks every address on this laptop's networks for the robot's status (GET /health, which moves nothing) and takes about 6 s.</li>
+<li><b>Move the camera phone to the new hotspot</b>, then type its new address on the <a href="/hub">main dashboard</a>. Its address changes with the hotspot.</li>
+<li><b>Press Save, then Restart</b> on the <a href="/hub">main dashboard</a>.</li>
 </ol>
 
 <h2>Replace the camera phone</h2>
 <ol>
 <li>Join the camera phone to the same Wi-Fi as this laptop and open DroidCam on it.</li>
-<li>Type the Wi-Fi IP address DroidCam shows, such as <code>10.131.59.191</code>. Port 4747 is added when you leave it out.</li>
-<li>Press Test. A picture from that phone appears below.
-<div class="bad">Wrong: "busy" means another viewer has DroidCam open; if this loop already shows this phone, the address is right. "No answer" means the phone is on another Wi-Fi or DroidCam is closed.</div></li>
-<li>Press Save, then restart the loop.</li>
+<li>On the <a href="/hub">main dashboard</a>, type the Wi-Fi IP and port DroidCam shows, such as <code>10.131.59.191</code> and <code>4747</code>, under When a device changes.</li>
+<li>Press Save, then Restart. Right: the live view shows this phone's picture a few seconds later.
+<div class="bad">Wrong: the live view stays on "Waiting for the camera". The phone is on another Wi-Fi, DroidCam is closed, or another viewer has DroidCam open.</div></li>
 </ol>
-<div class="form"><input id="cam" placeholder="10.131.59.191" aria-label="Camera address" spellcheck="false">
-<button id="cam-test">Test</button><button id="cam-save" class="save">Save</button></div>
-<div id="cam-result" class="result"></div><img id="cam-pic" alt="picture from the tested camera address" hidden>
 
 <h2>Restart the loop</h2>
-<div>The loop keeps the addresses it started with. In its console window, type <code>quit</code> and press Enter, answer the outcome questions (Enter skips), then open the HarveyRobot-watch or HarveyRobot-live launcher on the Desktop again.</div>
+<div>The loop keeps the addresses it started with until Restart on the <a href="/hub">main dashboard</a>. Restart stops the robot and starts the loop again in its window, stopped, with the saved addresses.</div>
 <script>
 const $=id=>document.getElementById(id);
-async function post(action,address){
-  const r=await fetch("/phones/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({address})});
-  return r.json();
-}
-function show(id,answer){$(id).textContent=answer.message;$(id).className="result"+(answer.ok===true?" ok":answer.ok===false?" bad":"");}
-async function load(first){
+async function load(){
   const s=await (await fetch("/phones/state.json",{cache:"no-store"})).json();
   $("run-cam").textContent=s.running.camera_url||"none";$("run-bot").textContent=s.running.robot_address||"none";
   $("saved-cam").textContent=s.saved.camera_url||"none";$("saved-bot").textContent=s.saved.robot_address||"none";
   $("problem").textContent=s.problem||"";
-  if(first){$("cam").value=s.saved.camera_url||"";$("bot").value=s.saved.robot_address||"";}
 }
-function act(button,result,busy,work){
-  $(button).onclick=async()=>{
-    document.querySelectorAll("button").forEach(b=>b.disabled=true);
-    show(result,{message:busy});
-    try{await work();}catch(e){show(result,{ok:false,message:"The loop's page did not answer. Is the loop still running?"});}
-    document.querySelectorAll("button").forEach(b=>b.disabled=false);
-  };
-}
-act("cam-test","cam-result","Testing...",async()=>{
-  const a=await post("test-camera",$("cam").value);show("cam-result",a);
-  if(a.picture){$("cam-pic").src="data:image/jpeg;base64,"+a.picture;$("cam-pic").hidden=false;}else $("cam-pic").hidden=true;
-});
-act("cam-save","cam-result","Saving...",async()=>{show("cam-result",await post("save-camera",$("cam").value));await load(false);});
-act("bot-find","bot-result","Searching, about 6 s...",async()=>{
-  const a=await post("find-robot","");show("bot-result",a);if(a.found&&a.found.length)$("bot").value=a.found[0].address;
-});
-act("bot-test","bot-result","Asking the robot...",async()=>show("bot-result",await post("test-robot",$("bot").value)));
-act("bot-save","bot-result","Saving...",async()=>{show("bot-result",await post("save-robot",$("bot").value));await load(false);});
-load(true);
+load();
 </script></body></html>
 """.replace("%PHONES_ICON%", PHONES_ICON)
