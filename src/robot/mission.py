@@ -37,6 +37,11 @@ Settings: `mission.json` beside the profile takes the go-to-sign keys (shared by
 container is `marker_id`) and `classes`, `confidence`, `arrive_bottom` and `name` for the item.
 `classes` ["any"] takes a box of any class as the item, and `name` is what the page calls it: an
 item the detector has no class for, such as a circuit board, is then shown by its own name.
+`find_item` false skips the item leg: with the scooper empty the robot holds still and waits for an
+item to be put in (which needs the saved empty look), then goes to the sign.
+
+While the robot stands still, every decision also boxes the signs in view, so the page shows which
+sign the camera reads at any time.
 """
 import json
 import time
@@ -53,7 +58,7 @@ from src.robot.scooper import ScooperWatch
 SETTINGS_NAME = "mission.json"
 ITEM_DEFAULTS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5,
                  "arrive_bottom": 0.75,  # the go-to-item policy's stop line; not yet tuned on a drive
-                 "name": None}
+                 "name": None, "find_item": True}
 ANY = ["any"]
 LOAD_WORDS = {"waiting": "beeping until an item is in the scooper", "done": "an item is in the scooper"}
 # Floor test 5's camera-only check (watch-20261219-floor5-part1b): a hand reaching in slowly at the
@@ -105,6 +110,8 @@ def check_settings(given):
     classes = item["classes"]
     if not isinstance(classes, list) or not classes or not all(isinstance(c, str) and c for c in classes):
         raise ValueError("%s classes must be a list of class names" % SETTINGS_NAME)
+    if not isinstance(item["find_item"], bool):
+        raise ValueError("%s find_item must be true or false" % SETTINGS_NAME)
     name = item["name"]
     if name is not None and (not isinstance(name, str) or not 0 < len(name) <= 40):
         raise ValueError("%s name must be a word or two, at most 40 characters" % SETTINGS_NAME)
@@ -361,7 +368,10 @@ class Mission:
             return Decision("S", "the scooper is empty again: looking for the item [item]")
         leg = self._legs[self._leg]
         moving = leg._step is not None  # this tick runs a step or ends it with a stop
-        decision = leg(frame)
+        if self._leg == 0 and not self._settings["find_item"]:
+            decision = Decision("S", "waiting for an item in the scooper")
+        else:
+            decision = leg(frame)
         done = self._leg == 1 and leg.finished
         if done:
             # The item is out: its box goes, and the page goes on boxing what the camera sees.
@@ -385,12 +395,17 @@ class Mission:
                     self._scene_t is None or frame.t - self._scene_t >= SCENE_EVERY_S):
                 item = self._legs[0]
                 picture = turn_upright(frame.jpeg, item._rotate)
-                # The item leg's look names its target as the item; while carrying there is none.
-                self._scene = item._look(picture)[0] if self._leg == 0 else \
+                # The item leg's look names its target as the item; while carrying, or waiting for an
+                # item to be put in, there is none.
+                self._scene = item._look(picture)[0] if self._leg == 0 and self._settings["find_item"] else \
                     [box.as_json() for box in item._detector(picture)]
+                container = self._legs[1]
+                if container._detector is not None:
+                    self._scene += container._look(picture)[0]
                 self._scene_t = frame.t
             if self._scene_t is not None and frame.t - self._scene_t <= SCENE_KEEP_S:
-                boxes += self._scene
+                shown = {box["label"] for box in boxes if box["label"].startswith("sign ")}
+                boxes += [box for box in self._scene if box["label"] not in shown]
         # The detector takes the scooper itself for a sink, a suitcase or a surfboard, and the item in it
         # for whatever it resembles (watch-20261219-mvp-items); the held box alone stands for the scooper.
         boxes = [box for box in boxes if box.get("kind") or box["label"].startswith("sign ")

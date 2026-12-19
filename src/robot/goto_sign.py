@@ -282,11 +282,19 @@ class GoToSign:
         if not self._settings["avoid"] or self.obstacles is None:
             return None
         self.seen = self.obstacles(picture)
+        # A box around a whole sign the camera reads is the sign's paper or the wall it stands on: an
+        # object in front would hide the marker. In the camera-only check of Dec 19
+        # (watch-20261219-121704-795506) the detector boxed the paper around sign 22 as a refrigerator
+        # reaching 0.48 down, and the printed paper reaches 0.46 of the marker's height below it, near
+        # in_front_of's half.
+        signs = [box["box"] for box in observed.get("boxes", []) if box["label"].startswith("sign ")]
         blocking = []
         for box in self.seen:
             x0, y0, x1, y1 = box["box"]
             if (y1 <= FLOOR_LINE or x1 <= PATH[0] or x0 >= PATH[1]
                     or of_the_robot(box["box"], self._settings["scooper_box"])
+                    or any(x0 <= left and y0 <= top and right <= x1 and bottom <= y1
+                           for left, top, right, bottom in signs)
                     or (target and x0 < target["box"][2] and x1 > target["box"][0]
                         and y0 < target["box"][3] and y1 > target["box"][1]
                         and not in_front_of(box["box"], target["box"]))):
