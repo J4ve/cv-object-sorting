@@ -131,9 +131,12 @@ policy time per frame, and the robot's reply time. Beside them it lists the poli
 one, each with how long it lasted, and a strip of the last 30 s) with the loop's arm, stop, fault
 and camera events between them. On a wide window the picture, the controls and these lists sit side
 by side; on a narrow or tall one they stack. It redraws at most 10 times a second in its own
-thread, so it never delays a control step. Its Stop button stops the robot. There is no arm button:
-arm stays typed in the console. It sends the robot nothing but that stop, and no LED request,
-apart from the `GET /health` of the Swap a phone page below.
+thread, so it never delays a control step. Its Stop button stops the robot, and its Start button
+arms the loop for a fresh run: unlike `arm` in the console, which resumes a run with the item it
+carries, the mission forgets that item and names whatever is in the scooper again. In live mode
+the wheels then move, and the note beside it says so in red. Start is offered only while the loop is disarmed, so a run in progress is
+stopped before it starts again. Apart from arming, the page sends the robot nothing but that stop,
+and no LED request, apart from the `GET /health` of the Swap a phone page below.
 
 A policy shows boxes by putting `{"boxes": [{"label": "cup", "confidence": 0.77, "box": [left, top,
 right, bottom]}]}` in `observed`, with the box in fractions (0 to 1) of the picture as turned by

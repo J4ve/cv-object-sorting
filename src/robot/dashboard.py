@@ -1,9 +1,10 @@
-"""A page on this computer showing what the loop sees and decides, with a Stop button.
+"""A page on this computer showing what the loop sees and decides, with Start and Stop buttons.
 
 It reads the loop's own camera mailbox and event log and never opens a connection of
 its own for them: the phone app serves one viewer at a time, and the robot's firmware one
-client at a time. It has no arm control (arm stays typed in the console) and no LED
-request to the robot. A render thread, apart from the control thread, redraws
+client at a time. Its Start arms the loop for a fresh run, and is offered only while the loop is
+disarmed; in live mode that drives the wheels, which the note beside it says. It sends
+no LED request to the robot. A render thread, apart from the control thread, redraws
 at most 10 times a second; page requests only copy what it last made.
 
 Its Swap a phone page (/phones, see phones.py) connects only when a button there is
@@ -177,6 +178,14 @@ class Dashboard:
             self._state = dict(self._state, state=self._controller.state, fault_reason=self._controller.fault_reason)
         return stopped
 
+    def start_robot(self):
+        """Arms the loop for a fresh run: unlike arm in the console, the policy forgets the item it
+        carried. In live mode the wheels then move."""
+        started, why = self._controller.arm(fresh=True)
+        with self._lock:
+            self._state = dict(self._state, state=self._controller.state, fault_reason=self._controller.fault_reason)
+        return {"started": started, "why": why}
+
     def phone_action(self, action, body):
         """The answer to one of PHONE_ACTIONS, as a dict for the page."""
         try:
@@ -328,10 +337,12 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(min(length, MAX_BODY)) if length else b""
         if not self._local():
             return self._reply(403, b"refused", "text/plain")
-        if path != "/stop" and not (dashboard.phones and action in PHONE_ACTIONS):
+        if path not in ("/stop", "/start") and not (dashboard.phones and action in PHONE_ACTIONS):
             return self._reply(404, b"refused", "text/plain")
         if path == "/stop":
             answer = {"stopped": dashboard.stop_robot()}
+        elif path == "/start":
+            answer = dashboard.start_robot()
         else:
             answer = dashboard.phone_action(action, body)
         self._reply(200, json.dumps(answer).encode("utf-8"), "application/json")
@@ -405,9 +416,11 @@ h1{font-size:15px;font-weight:600;margin:0}
 #state.fault{background:var(--danger-dim);color:#fecaca}#state.fault::before{background:var(--danger)}
 #stop{flex:none;min-width:118px;font:600 18px var(--sans);padding:0 22px;background:var(--stop);color:#fff;border:0;border-radius:6px;cursor:pointer;transition:background-color .15s ease-out}
 #stop:hover{background:var(--stop-hover)}#stop:active{transform:translateY(1px)}
+#start{flex:none;min-width:96px;font:600 18px var(--sans);padding:0 18px;background:#1f7a3d;color:#fff;border:0;border-radius:6px;cursor:pointer}
+#start:hover{background:#25904a}#start:active{transform:translateY(1px)}#start:disabled{opacity:.4;cursor:default}
 .alert{font-size:13px;margin-top:8px}.alert:empty{display:none}
 #fault{color:#fca5a5}#link,#rerr{color:#fbbf24}
-#note{color:var(--fg-3);font-size:12.5px;margin:8px 0 0}
+#note{color:var(--fg-3);font-size:12.5px;margin:8px 0 0}#note.warn{color:#b3261e;font-weight:600}
 #now{display:flex;flex-direction:column;gap:16px}
 .decision{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0}
 .decision dt{color:var(--fg-3);font-size:12.5px;padding-top:2px}
@@ -459,9 +472,9 @@ table{border-collapse:collapse;width:100%}
 <main id="app" data-layout="narrow">
 <section id="bar" aria-label="Loop state and Stop">
 <div class="title"><h1>HarveyRobot loop</h1><span id="mode" class="mode"></span></div>
-<div class="stateline"><div id="state">...</div><button id="stop">Stop</button></div>
+<div class="stateline"><div id="state">...</div><button id="start">Start</button><button id="stop">Stop</button></div>
 <div id="fault" class="alert"></div><div id="link" class="alert"></div><div id="rerr" class="alert"></div>
-<p id="note">Arm is typed in the console, never here.</p>
+<p id="note"></p>
 </section>
 <section id="view-area" aria-label="Camera">
 <div id="view"><img id="pic" alt="newest camera frame, turned upright"><div id="nopic">Waiting for the camera</div></div>
@@ -559,6 +572,10 @@ async function tick(){
     const s=await (await fetch("/state.json",{cache:"no-store"})).json();
     $("mode").textContent=s.mode==="watch"?"Watch: nothing is sent to the robot":"Live";$("mode").className="mode "+s.mode;
     $("state").textContent=s.state||"...";$("state").className=s.state||"";
+    $("start").disabled=s.state!=="disarmed";
+    $("note").textContent=startWhy||(s.mode==="watch"?"Start runs the loop on the camera alone: nothing is sent to the robot. Stop always stops it."
+      :"Motor warning: Start drives the wheels. Clear the floor and the cable first. Stop always stops it.");
+    $("note").className=s.mode==="watch"||startWhy?"":"warn";
     $("fault").textContent=s.fault_reason?"Fault: "+s.fault_reason:"";
     $("link").textContent=s.reply_misses?"Robot link: "+s.reply_misses+" late or missing "+(s.reply_misses===1?"reply":"replies")+" in a row. The loop keeps sending the newest decision.":"";
     $("rerr").textContent=s.render_error?"Picture not updating ("+s.render_error+")":"";
@@ -594,6 +611,8 @@ async function tick(){
 setInterval(tick,100);
 where();
 $("stop").onclick=()=>fetch("/stop",{method:"POST"}).then(tick);
+let startWhy="";
+$("start").onclick=()=>fetch("/start",{method:"POST"}).then(r=>r.json()).then(a=>{startWhy=a.started?"":"Not started: "+a.why;setTimeout(()=>{startWhy="";},5000);}).then(tick);
 </script></body></html>
 """.replace("%BASE_CSS%", BASE_CSS).replace("%LIVE_ICON%", LIVE_ICON)
 

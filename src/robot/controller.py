@@ -60,8 +60,9 @@ class Controller:
         """Late or missing replies in a row. Shown on the dashboard; it never stops the loop."""
         return self._misses
 
-    def arm(self):
-        """(True, "armed") or (False, why not). Needs a fresh picture and a stop the robot answers."""
+    def arm(self, fresh=False):
+        """(True, "armed") or (False, why not). Needs a fresh picture and a stop the robot answers.
+        `fresh` starts the policy's run over, where it can, instead of resuming it."""
         with self._lock:
             if self.state != DISARMED:
                 return self._refuse("%s: stop first" % self.state)
@@ -73,7 +74,9 @@ class Controller:
             except DriveError as error:
                 return self._refuse(str(error))
             # A policy that remembers what it saw starts over: the robot may have been moved.
-            if hasattr(self._policy, "reset"):
+            if fresh and hasattr(self._policy, "start_fresh"):
+                self._policy.start_fresh()
+            elif hasattr(self._policy, "reset"):
                 self._policy.reset()
             self.state = ARMED
             self._epoch += 1
