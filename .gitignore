@@ -52,6 +52,9 @@ src/robot/profile.json
 src/robot/figure8.json
 src/robot/goto_item.json
 src/robot/runs.json
+# The mission settings HarveyRobot.cmd reads when it runs from this repository
+src/robot/mission.json
+src/robot/sorting.json
 runs-repo/
 .venv-detector/
 src/robot/logs/
