@@ -60,6 +60,11 @@ ITEM_DEFAULTS = {"classes": ["cup", "bottle", "sports ball"], "confidence": 0.5,
                  "arrive_bottom": 0.75,  # the go-to-item policy's stop line; not yet tuned on a drive
                  "name": None, "find_item": True}
 ANY = ["any"]
+# The item search with any class may not drive at people or bags. In the floor runs of Dec 19
+# (live-20261219-131642-663514) the detector boxed people, a backpack and a handbag in the room;
+# feet are no class of its own and show as a person or not at all. A suitcase stays an item: the
+# detector named the Arduino on the floor a suitcase (watch-20261219-floor5-part1e).
+NOT_TARGETS = ("person", "backpack", "handbag")
 LOAD_WORDS = {"waiting": "beeping until an item is in the scooper", "done": "an item is in the scooper"}
 # Floor test 5's camera-only check (watch-20261219-floor5-part1b): a hand reaching in slowly at the
 # scooper's end held still enough for 1 s and was taken for the item, 2 s before the item went in,
@@ -143,6 +148,7 @@ class GoToItemSteps(GoToSign):
 
     def __init__(self, detector=None, settings=None, rotate=90, clock=time.monotonic):
         super().__init__(detector, settings, rotate, clock, words=LOAD_WORDS, still_s=LOAD_STILL_S)
+        self.signs = None  # with a mission: a function from a picture to the boxes of the signs in it
 
     def _counts(self, box):
         if self._settings["classes"] != ANY:
@@ -150,14 +156,19 @@ class GoToItemSteps(GoToSign):
         # Any class: in floor test 5's camera-only check (watch-20261219-floor5-part1) the detector
         # boxed the scooper itself as a bowl or a sink and a backpack at the top of the room. An item
         # on the floor in front reaches below the middle of the picture, and the scooper is no item.
-        return box.bottom > 0.5 and not of_the_robot((box.left, box.top, box.right, box.bottom),
-                                                     self._settings["scooper_box"])
+        return box.bottom > 0.5 and box.label not in NOT_TARGETS and not of_the_robot(
+            (box.left, box.top, box.right, box.bottom), self._settings["scooper_box"])
 
     def _look(self, picture):
         boxes = self._detector(picture)
         shown = [box.as_json() for box in boxes]
+        # A box around a whole sign is its paper or the wall it hangs on (see GoToSign._in_the_way).
+        signs = [sign["box"] for sign in self.signs(picture)] if self.signs else []
         wanted = sorted((pair for pair in zip(boxes, shown) if self._counts(pair[0])
-                         and pair[0].confidence >= self._settings["confidence"]), key=lambda pair: -pair[0].area)
+                         and pair[0].confidence >= self._settings["confidence"]
+                         and not any(pair[0].left <= left and pair[0].top <= top and right <= pair[0].right
+                                     and bottom <= pair[0].bottom for left, top, right, bottom in signs)),
+                        key=lambda pair: -pair[0].area)
         if not wanted:
             return shown, None, "item not in view"
         # Rounded like the other thresholds, so an exactly 10% difference is a tie on any float error.
@@ -192,6 +203,7 @@ class Mission:
         # Obstacles are whatever the item detector boxes, by its own class names.
         container.obstacles = (lambda picture: [box.as_json() for box in item._detector(picture)]) \
             if settings["avoid"] else None
+        item.signs = lambda picture: container._look(picture)[0] if container._detector is not None else []
 
     def use_clock(self, clock, sleep=None):
         for leg in self._legs:
