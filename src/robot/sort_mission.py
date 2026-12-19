@@ -20,6 +20,15 @@ With the empty look saved, an item swapped for another on the way to the sign, w
 between them, is named again: the scooper differs from its look when the item was named by
 LOADED_SHARE or more, held still for LOAD_STILL_S, and is not empty.
 
+Several items in the scooper, with the empty look saved: where the changed patches lie apart
+(ScooperWatch.item_areas), each is named and the surest reading picks the item to deliver; the others
+show as "next: <class>" boxes while it is named. At its sign the beeping ends once the picked item's
+own place has matched the empty look for EMPTY_S, whatever the other items do. The robot then holds
+still, without beeping, until the scooper holds still for LOAD_STILL_S with items in it (the hand is
+away), names the next item and looks for its sign; a scooper that matches its empty look for EMPTY_S
+instead ends the run, which holds still until the next Start or arm. Items touching, or nearly, read
+as one.
+
 Settings: `sorting.json` beside the profile may set the keys of DEFAULT_SETTINGS. The legs still
 read `mission.json`; its `marker_id` is replaced by the sign of the item's class.
 """
