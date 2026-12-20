@@ -131,10 +131,10 @@ TRIALS = [
      "commands got no reply.", "13.1 s"),
     ("live-20261219-053540-654239", "3f00891",
      "Whole run, started with an Arduino board already in the scoop",
-     "Failed: the item finder took a storage bin on the floor for the item.", "2.1 s"),
+     "Failed: the robot approached a storage bin on the floor as the item.", "2.1 s"),
     ("live-20261219-054401-288136", "3f00891",
      "The same",
-     "Failed: the item finder took a bottle for the item.", "3.7 s"),
+     "Failed: the robot approached a bottle as the item.", "3.7 s"),
     ("live-20261219-062651-472081", "9a307f7",
      "Loaded start, a bottle in the path to the Boards sign",
      "Turned away from the bottle, drove past it and arrived at width 0.36, after "
@@ -519,8 +519,8 @@ def build(src: Path, dst: Path) -> None:
         para("The problem statement for this project is: given a picture of one item, the "
              "system must assign it to exactly one of the five categories, report a "
              "confidence score, and generalize to pictures it has not seen during training. "
-             "On the robot, the system must also find the item on the floor, bring the robot "
-             "to it, name the item once a person has placed it in the scoop, and drive the "
+             "On the robot, the system must also drive the robot up to an item on the floor, "
+             "name the item once a person has placed it in the scoop, and drive the "
              "robot to the container sign for that category, stopping safely whenever the "
              "video or the Wi-Fi link fails."),
         h2("1.3 Project Objectives"),
@@ -815,17 +815,17 @@ def build(src: Path, dst: Path) -> None:
              "the run's log. ACT: the laptop sends the command to the ESP32 over Wi-Fi, and "
              "the ESP32 drives the wheels until the next command or its own 0.6 s timeout."),
         para("Figure [phases] shows the phases a sorting run moves through. In the build, "
-             "search and approach form one leg toward the item, load is a wait for the scoop "
+             "approach is a leg toward the item in view, load is a wait for the scoop "
              "to change and then hold still, and deliver is a second leg toward the container "
              "sign. When the scoop already holds an item at the start, the robot names it and "
-             "goes straight to its sign. With the item search switched off, as in trials 10 to "
+             "goes straight to its sign. With the approach switched off, as in trials 10 to "
              "14 (Section 6.7), the robot holds still until a person puts an item in the "
              "scoop. Once the item is taken out at the sign, the robot holds "
              "still and the run is done; if the scoop looks empty again on the way, the robot "
              "starts over from the item."),
         figure("harvs-rover-phases.png"),
-        caption("Figure [phases]. The four phases of a sorting run, from Laboratory Activity "
-                "7."),
+        caption("Figure [phases]. The three phases of a sorting run, adapted from Laboratory "
+                "Activity 7."),
     )
 
     # ==============================================================================
@@ -1030,8 +1030,6 @@ def build(src: Path, dst: Path) -> None:
         ["No picture newer than 1 s", "S (fault)", "video stale"],
         ["First picture too dark to see the scoop", "S", "picture too dark to see the "
                                                          "scooper: waiting"],
-        ["Target not seen on 3 pictures in a row", "Scan: one turn step",
-         "item not in view: scanning: R step of 0.10 s"],
         ["Target more than 0.10 of the width off the middle",
          "L or R: one 0.10 s turn step at speed 105",
          "arduino left of the middle by 0.31: L step of 0.10 s"],
@@ -1053,6 +1051,8 @@ def build(src: Path, dst: Path) -> None:
          "item named Tools (1.00): container is sign 22"],
         ["The scoop's look changes on the way to the sign", "S; name the item again",
          "another item is in the scooper: naming it again"],
+        ["Sign not seen on 3 pictures in a row", "Scan: one turn step",
+         "sign 20 not in view: scanning: L step of 0.10 s"],
         ["Object in the path: bottom edge below the middle of the picture, inside the "
          "middle 0.3 to 0.7 of the width",
          "Turn steps away from it, then 2 forward steps, then look for the sign",
@@ -1114,10 +1114,11 @@ def build(src: Path, dst: Path) -> None:
              "the robot stands still."),
         table(rules_rows, [3500, 2900, 2960]),
         caption("Table [rules]. Decision rules of the sorting run."),
-        para("The item leg uses the first seven rules and the loading rules; the deliver leg "
-             "uses the same turn, forward and settling rules with the sign as the target. When "
-             "the first picture already shows something in the scoop, the robot skips the "
-             "item leg. When the sign disappears behind an object it was just seen past, the "
+        para("The approach uses the turn, forward and settling rules with the item as the "
+             "target, then the item's arrival and the loading rules; the deliver leg uses the "
+             "same turn, forward and settling rules with the sign as the target, and the scan. "
+             "When the first picture already shows something in the scoop, the robot skips the "
+             "approach. When the sign disappears behind an object it was just seen past, the "
              "robot goes around that object, at most three times. A box counts as part of the "
              "robot, never as an item or an obstacle, when at least half of it lies in the "
              "scoop region or its bottom edge is below 0.92 of the picture height, and a box "
@@ -1278,9 +1279,9 @@ def build(src: Path, dst: Path) -> None:
                 "2026."),
         para("In trials 1 to 8 the sign leg reached its sign in all six trials that drove to "
              "one (1 to 4, 7 and 8). Trials 5 and 6 started with an Arduino board already in the scoop, and "
-             "the item finder, which accepts any object, took a storage bin and then a bottle "
-             "on the floor for the item, as the group found in each trial's saved pictures. "
-             "The robot since skips the item search when the first picture shows the scoop "
+             "the approach, which accepts any object, steered to a storage bin and then a "
+             "bottle on the floor as the item, as the group found in each trial's saved pictures. "
+             "The robot since skips the approach when the first picture shows the scoop "
              "already loaded, which trials 7 and 8 used. In trial 8 the deliver phase ran "
              "whole: the robot turned right away from the bottle at 0.24 of the picture "
              "width, drove two steps past it, found the sign again, reached it at 9.9 s and "
@@ -1295,7 +1296,7 @@ def build(src: Path, dst: Path) -> None:
         caption("Table [sort-trials]. Sort trials of Harvs Rover, December 19, 2026. Time "
                 "is counted from the Start of each trial."),
         para("In trials 9 to 16 the item was in the scoop at Start, as each trial's saved "
-             "pictures show, and in trials 10 to 14 the item search was switched off. The "
+             "pictures show, and in trials 10 to 14 the approach was switched off. The "
              "robot named the item in all eight trials and named it right in seven. Seven "
              "names came 0.7 to 1.4 s after Start. In trial 16 a hand was still over the "
              "scoop, and the model named the cable Tools (0.84) after 13.7 s of answers that "
@@ -1315,7 +1316,7 @@ def build(src: Path, dst: Path) -> None:
              "light 2.1 s after the cable was lifted out of the scoop, as timed from the "
              "run's saved pictures. In trials 10 to 14 the log shows no unloading: the "
              "operator stopped each run at the sign."),
-        para("The complete sort, in which the robot finds a loose item on the floor, is "
+        para("The complete sort, in which the robot drives up to a loose item on the floor, is "
              "loaded and names the item before delivering it, has not yet been run in one "
              "trial: in every trial that carried an item, a person put it in the scoop. "
              "Several "
@@ -1378,12 +1379,12 @@ def build(src: Path, dst: Path) -> None:
                ["Item search chose the intended item", "0 of 2", "5, 6"],
                ["Found a sign lying flat", "0 of 1", "15"],
                ["Several items from one Start", "not yet run", "none"],
-               ["Complete sort (find, load, name, deliver)", "not yet run", "none"]],
+               ["Complete sort (approach, load, name, deliver)", "not yet run", "none"]],
               [4200, 3000, 2160]),
         caption("Table [robot]. Results of Harvs Rover's floor trials."),
         para("The name and deliver phases work with the item in the scoop at Start and the "
-             "signs standing; finding a loose item is the phase still to be shown on the "
-             "floor."),
+             "signs standing; the approach to a loose item is the phase still to be shown on "
+             "the floor."),
         h2("7.5 Real-Time Response and Integration"),
         para("Every command, every decision and the age of every picture the robot acted on "
              "are timed in the run logs on the laptop, an AMD Ryzen 5 PRO 5650U laptop. Table "
@@ -1518,7 +1519,7 @@ def build(src: Path, dst: Path) -> None:
              "scoop at Start, the five-class model named it right in seven of eight live "
              "trials, and the robot drove to that category's sign. A sign laid flat on the "
              "floor was not found, so the signs must stand upright. The complete sort, with "
-             "the robot finding a loose item on the floor, and the Figure-8 test remain to "
+             "the robot driving up to a loose item on the floor, and the Figure-8 test remain to "
              "be shown."),
         para("The vision keeps up with the robot on a laptop processor alone, an AMD Ryzen 5 "
              "PRO 5650U: the five-class model names a picture in a median of 62 ms, and in "
@@ -1528,7 +1529,7 @@ def build(src: Path, dst: Path) -> None:
              "a picture taken while the robot stands still."),
         h2("9.2 Recommendations"),
         labeled("Finish the complete sort.",
-                "Run the find, load, name and deliver sequence in one trial, starting from "
+                "Run the approach, load, name and deliver sequence in one trial, starting from "
                 "a loose item on the floor, then with several items from one Start (Section "
                 "5.4), and count the items delivered to the right container.", t_recommend),
         labeled("Stand every sign upright.",
