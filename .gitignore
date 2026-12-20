@@ -9,6 +9,7 @@ data/
 *.png
 *.bmp
 !docs/**/*.png
+!docs/images/runs/**/*.jpg
 !demonstration/**/*.png
 !demonstration/**/*.jpg
 !results/**/*.png
