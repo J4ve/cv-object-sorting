@@ -4,8 +4,7 @@ Installs the robot loop (`src/robot/`) into a folder of its own, next to the cam
 the Ultralytics and CPU PyTorch versions pinned in `requirements-detector.txt`. The loop reads the
 phone camera, runs the sort-by-class mission (it goes to an item found by YOLO26n, names the item in
 the scooper with the five-class model, and goes to that class's sign), and drives the robot's wheels
-through its guarded `/cmd` route. It is a tool for the robot work planned for the Final project and is not part
-of the Midterm deliverable.
+through its guarded `/cmd` route. It is a tool for the Final project's robot.
 
 ## Install (while online)
 

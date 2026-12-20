@@ -5,10 +5,10 @@ classifier (Cardboard, Glass, Metal, Paper, Plastic). Upload images or take a
 live webcam snapshot and see the predicted class, confidence, and top-3
 probabilities side by side with the image.
 
-Robot integration (deciding a sorting destination and acting on it with a 4WD
-robot) is planned for the Final project. `src/vision/classifier.py` is a
-standalone inference module with no UI code, so the Final project's robot
-SEE-DECIDE-ACT loop can import `WasteClassifier` directly.
+`src/vision/classifier.py` is a standalone inference module with no UI code.
+The Final project's robot does not use this classifier: its SEE-DECIDE-ACT loop
+is in `src/robot/` and names items with the five-class model in
+`models/five_class/`.
 
 ## Setup
 

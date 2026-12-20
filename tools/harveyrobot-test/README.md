@@ -1,8 +1,7 @@
 # HarveyRobot test tool v2
 
 Checks whether a laptop can watch a camera stream and reach the ESP32 robot board at the same
-time, and records which parts were in use. It is a tool for the robot work planned for the Final
-project and is not part of the Midterm deliverable.
+time, and records which parts were in use. It is a tool for the Final project's robot.
 
 It runs on Windows 10 or 11 with Windows PowerShell 5.1, installs nothing and needs no Internet.
 Test runs and checks send stop commands and no other drive command: their only requests to the

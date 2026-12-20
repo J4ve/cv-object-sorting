@@ -1,12 +1,13 @@
 # Robot control loop (camera in, guarded drive out)
 
-This is shared software for the robot work planned for the Final project. It is not part of
-the Midterm deliverable. It holds a go-to-sign policy, which has driven HarveyRobot on the floor
-once (to a printed sign in 11 short steps, Dec 18), a go-to-item policy and a Figure-8
-line-following policy that has not seen the course track. The last two have been run on folders
-of still photos and against local stand-ins only. The sort-by-class mission names the item in
-the scooper with a five-class model and drives to that class's sign; it has run only in tests and
-replays, not on the robot. Without `--policy` it only ever commands stop.
+This is the laptop software of the Final project's robot, HarveyRobot (Harvs Rover in the Final
+report). It holds a go-to-sign policy, a go-to-item policy, a Figure-8 line-following policy and
+the sorting missions built from them. The sort-by-class mission names the item in the scooper
+with a five-class model and drives to that class's sign. In sixteen logged floor trials on
+December 18 and 19, 2026 (the Final report's Section 6.7), the robot reached its target sign in 12
+of the 14 trials that drove to one, and named the item in the scooper right in 7 of 8. The
+Figure-8 policy has not seen the course track; it has been run on folders of still photos and
+against local stand-ins only. Without `--policy` it only ever commands stop.
 
 <table>
   <tr><th>File</th><th>Holds</th></tr>

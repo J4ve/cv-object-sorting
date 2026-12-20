@@ -1,4 +1,7 @@
-# Models
+# Models (Midterm)
+
+The files in this folder are the Midterm's waste-material classifier. The Final project's
+five-class item model is in [`five_class/`](five_class/README.md).
 
 ## Architecture
 

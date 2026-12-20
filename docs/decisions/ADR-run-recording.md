@@ -1,7 +1,6 @@
 # ADR: Record each decided frame of a robot run and replay it as a simulation
 
-This is Final project tooling for the robot loop. The Midterm submission is the Computer Vision work;
-nothing here is part of it.
+This is Final project tooling for the robot loop.
 
 ## Status
 

@@ -2,8 +2,7 @@
 
 Shows the trained five-class waste model's top guess and confidence on a few frames from the
 robot's phone camera, with a box around each item found on a frame, the model's guess for each
-item, and the largest item picked. It is a tool for the robot work planned for the Final project and is not
-part of the Midterm deliverable.
+item, and the largest item picked. It is a tool for the Final project's robot.
 
 It reads only the camera's MJPEG stream (MJPEG: a series of JPEG pictures over one HTTP
 connection, as the DroidCam phone app serves it). It never contacts the ESP32 robot board: it
