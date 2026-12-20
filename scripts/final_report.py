@@ -604,7 +604,7 @@ def build(src: Path, dst: Path) -> None:
                "acceptance level (Section 4.6)."),
         bullet("A person loads the item into the scoop and takes it out at the container; the "
                "robot has no arm or gripper."),
-        bullet("The item finder takes any object in the lower half of the picture as the item, "
+        bullet("The approach takes any object in the lower half of the picture as the item, "
                "so a box, a bin or a bottle can be chosen instead of the intended item "
                "(Section 6.7)."),
         bullet("The wheels have no encoders. Every move is a timed step, so the size of a "
@@ -1376,7 +1376,7 @@ def build(src: Path, dst: Path) -> None:
                 "9 to 16"],
                ["Deliver phase with the unloading confirmed", "2 of 3",
                 "7, 8, 16; 10 to 14 stopped at the sign"],
-               ["Item search chose the intended item", "0 of 2", "5, 6"],
+               ["Approach steered to the intended item", "0 of 2", "5, 6"],
                ["Found a sign lying flat", "0 of 1", "15"],
                ["Several items from one Start", "not yet run", "none"],
                ["Complete sort (approach, load, name, deliver)", "not yet run", "none"]],
@@ -1458,11 +1458,11 @@ def build(src: Path, dst: Path) -> None:
                 "right of the middle, and the next one centered it. In trials 11 and 16 the "
                 "robot still turned from side to side 13 and 8 times while centering on the "
                 "sign, with the sign 0.10 to 0.36 of the width off the middle."),
-        labeled("Item finder.",
-                "The detector knows everyday objects, not the five categories, so the item "
-                "finder accepts any object; it took a storage bin and a bottle in trials 5 "
-                "and 6. The robot now skips the search when it starts loaded, and the search "
-                "can be switched off, as in trials 10 to 14."),
+        labeled("Approach target.",
+                "The detector knows everyday objects, not the five categories, so the "
+                "approach accepts any object as the item; it steered to a storage bin and a "
+                "bottle in trials 5 and 6. The robot now skips the approach when it starts "
+                "loaded, and the approach can be switched off, as in trials 10 to 14."),
         labeled("Naming region.",
                 "The first region the model named reached above the scoop, and the floor there "
                 "reads as Tools; an Arduino board was named Tools until the region was cut to "
@@ -1677,12 +1677,12 @@ def build(src: Path, dst: Path) -> None:
              "dataset/five-classes/, the robot's laptop software is in src/robot/ and the "
              "ESP32 firmware is in firmware/HarveyRobot/."),
         appendix("Appendix F. Problems in the robot's pictures"),
-        para("Figure [failures] shows two of the problems of Section 8, the item finder and "
-             "the first naming region, in pictures the robot saved with the annotations of "
+        para("Figure [failures] shows two of the problems of Section 8, the approach target "
+             "and the first naming region, in pictures the robot saved with the annotations of "
              "Section 5.3.", keep_next=True),
         pictures(FAILURE_PICTURES, 1.85),
         caption("Figure [failures]. Problems in pictures saved by the robot: (a) in trial 6 the "
-                "item finder boxed a bottle as the item (yellow, labeled with the name the run "
+                "approach boxed a bottle as the item (yellow, labeled with the name the run "
                 "gave the item) while the Arduino board sat in the scoop; (b) in a camera-only "
                 "check the first naming region (green) reached above the scoop; (c) the model "
                 "then named the board Tools."),
