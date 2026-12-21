@@ -254,3 +254,8 @@ Google Meet.
 - Results: `results/five_class/` (Final), `results/` (Midterm).
 - Robot software: `src/robot/` (laptop loop), `firmware/HarveyRobot/` (ESP32).
 - Demonstration evidence: [`demonstration/README.md`](demonstration/README.md).
+- Demonstration videos (unlisted on YouTube, anyone with the link can watch):
+  [Computer vision project: live demo](https://youtu.be/ZUrCctIHvA4), the real-life video of the
+  robot on the floor (Figure 6), and
+  [Computer vision project: demo 12/19/26](https://youtu.be/ugO6IyqlW0A), the screen recording of
+  the laptop's live view (Figure 5).

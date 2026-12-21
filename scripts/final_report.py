@@ -464,6 +464,14 @@ def build(src: Path, dst: Path) -> None:
         run.append(t)
         return run
 
+    def with_link(p, url):
+        link = el("w:hyperlink")
+        link.set(qn("r:id"), doc.part.relate_to(url, RT.HYPERLINK, is_external=True))
+        link.append(run_el(url, link=True))
+        p._p.append(link)
+        return p
+
+
     def reference(segments, url):
         p = Paragraph(copy.deepcopy(t_reference), doc)
         for child in list(p._p):
@@ -1694,7 +1702,7 @@ def build(src: Path, dst: Path) -> None:
              "2f7a1b6 for trials 10 to 16; trial 9 started 2 minutes before two of them were "
              "changed to their 2f7a1b6 contents, so it ran a version between 888e116 and "
              "2f7a1b6."),
-        para("The demonstration run of Section 6.7 wrote "
+        with_link(para("The demonstration run of Section 6.7 wrote "
              "live-20261219-161256-533509, opened at 16:12 on the laptop clock with its Start "
              "at 16:16:49; its log declares no firmware or code version. It records the item "
              "named Devices by 1.7 s, the turn around the person at 5.4 s and the forward step "
@@ -1703,13 +1711,16 @@ def build(src: Path, dst: Path) -> None:
              "picture width, and the beeping until the Stop at 107.4 s, with the item still in "
              "the scoop, and 207 commands that got no reply in time. Figure [demo] shows four "
              "moments of the group's screen recording of the laptop's live view during this "
-             "run.", keep_next=True),
+             "run. The recording is the unlisted YouTube video \"Computer vision project: demo "
+             "12/19/26\": ", keep_next=True), "https://youtu.be/ugO6IyqlW0A"),
         pictures(DEMO_PICTURES, 3.1, root=IMAGES / "demo", per_row=2),
         caption("Figure [demo]. The demonstration run in stills from the screen recording of "
                 "the laptop's live view, each with its time from Start and what the log "
                 "holds then."),
-        para("The group also filmed the demonstration in real life. Figure [demo-floor] shows "
-             "stills from that video, each labeled with its time in the video.", keep_next=True),
+        with_link(para("The group also filmed the demonstration in real life. Figure [demo-floor] "
+                       "shows stills from that video, each labeled with its time in the video. "
+                       "It is the unlisted YouTube video \"Computer vision project: live "
+                       "demo\": ", keep_next=True), "https://youtu.be/ZUrCctIHvA4"),
         pictures(REAL_LIFE_PICTURES, 1.5, root=IMAGES / "demo", per_row=4),
         caption("Figure [demo-floor]. Stills from the real-life demonstration video, each with "
                 "its time in the video."),
