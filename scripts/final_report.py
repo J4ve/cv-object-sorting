@@ -616,8 +616,8 @@ def build(src: Path, dst: Path) -> None:
         labeled("Visual tasks.",
                 "Image classification to name the item's category with a confidence score "
                 "(the five-class model); object detection to find the item and any object in "
-                "the robot's path (YOLO26n); and marker detection to find and measure the "
-                "container signs (ArUco)."),
+                "the robot's path (YOLO26n; Ultralytics, 2026); and marker detection to find and "
+                "measure the container signs (ArUco; Garrido-Jurado et al., 2014)."),
         labeled("Operating scope.",
                 "Still images from the dataset, and the live video of the phone on the robot "
                 "on an indoor floor with reasonable lighting. The phone streams to the "
