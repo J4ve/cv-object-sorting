@@ -1,7 +1,7 @@
 # HarveyRobot firmware (prototype, ESP32)
 
-Wi-Fi web controller for the robot's 4WD motor driver. It belongs to the robot work
-planned for the Final project and is not part of the Midterm deliverable.
+Wi-Fi web controller for the robot's 4WD motor driver, part of the Final project's robot
+(Harvs Rover in the Final report).
 
 - `HarveyRobot.ino` serves the control page, `/cmd` with a 600 ms watchdog and the page's takeover, `/blue`, `/beep`, `/health` and, on the hotspot only, the `/wifi` setup page.
 - `StartBoost.h` drives full power for `BOOST_MS` when a motor starts from rest or changes

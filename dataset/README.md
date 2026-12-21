@@ -1,4 +1,8 @@
-# Dataset
+# Dataset (Midterm)
+
+This is the dataset of the Midterm's waste-material classifier. The Final project's robot uses a
+separate dataset of its own five categories, documented in
+[`five-classes/README.md`](five-classes/README.md).
 
 ## Source
 
@@ -58,9 +62,9 @@ re-run against the identical test set without recomputing the split.
 - Training-only augmentation: random horizontal/vertical flip, rotation (±15%), zoom (±15%),
   brightness (±20%), contrast (±20%).
 
-## Planned for the Final project
+## Final project
 
-The Final submission expands this same dataset: 150+ samples per class (up from the Midterm's
-100+), and at least 50 additional unseen real-world test images (or 3 unseen test scenarios)
-captured by the group and kept separate from training/validation, to evaluate how well the
-classifier generalizes beyond RealWaste's own camera and lighting.
+The Final project did not expand this dataset. It built a new dataset of the robot's own five
+categories (Boards, Power, Tools, Devices and Cables; 5,969 images, at least 192 per category)
+from the E-Tadweer Image Dataset, Open Images and Wikimedia Commons. See
+[`five-classes/README.md`](five-classes/README.md).
