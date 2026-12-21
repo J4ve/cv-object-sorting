@@ -83,8 +83,10 @@ or parentheses instead. US English spelling.
   at the end. Its figures are the group's Laboratory Activity 7 architecture diagram, the
   phases diagram drawn by `docs/images/make_phases_figure.py` from the Laboratory Activity 7
   one, pictures the robot loop saved in its floor trials (`docs/images/runs/<log>/`, copied
-  unaltered) and stills from the demonstration's screen recording (`docs/images/demo/`, cut
-  with ffmpeg at times read from the run log; the videos are not in the repo); every measured
+  unaltered) and stills from the demonstration's two videos, cut with ffmpeg: the screen
+  recording (`docs/images/demo/screen-recording/`, at times read from the run log) and the
+  real-life video (`docs/images/demo/real-life/`, at times the group chose, since its file keeps
+  no recording time); the videos are not in the repo. Every measured
   result is a table. Table rows never split, and a table of up to eight rows stays on
   one page.
 - Regenerate the PDF with

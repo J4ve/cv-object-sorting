@@ -213,11 +213,24 @@ TRIAL8_PICTURES = [
 # run (log live-20261219-161256-533509), cut with ffmpeg and scaled to 1280 pixels wide, nothing
 # else changed. The recording's file starts 7.4 to 8.4 s before the run's Start (its start time is
 # kept to the second), so each still sits at least 2 s inside a stretch where the log holds one
-# move, and its label gives that move. Times count from Start.
+# move, and its label gives that move. From the forward step at 7.75 s to 24.97 s the log holds
+# only commands the robot did not answer, the first missed at 7.98 s, which (b) gives instead.
+# Times count from Start.
 DEMO_PICTURES = [
     ("screen-recording", "022s.jpg", "(a) about 14 s\npath clear: forward past a person"),
-    ("screen-recording", "068s.jpg", "(b) about 60 s\nsign 23 not in view: scanning"),
-    ("screen-recording", "100s.jpg", "(c) about 92 s\nat sign 23: beeping"),
+    ("screen-recording", "030s.jpg", "(b) about 22 s\nno reply from the robot since 8 s"),
+    ("screen-recording", "068s.jpg", "(c) about 60 s\nsign 23 not in view: scanning"),
+    ("screen-recording", "100s.jpg", "(d) about 92 s\nat sign 23: beeping"),
+]
+# Stills from the group's real-life video of the demonstration, filmed on the floor, cut with
+# ffmpeg at the video's 1280 by 720 pixels, nothing else changed. The video's file keeps no
+# recording time, so these stills are not matched to the run's log: each label gives only its
+# time in the video, which is also its file name in seconds. The group chose the times.
+REAL_LIFE_PICTURES = [
+    ("real-life", "000.0s.jpg", "(a) 0:00"),
+    ("real-life", "070.0s.jpg", "(b) 1:10"),
+    ("real-life", "130.8s.jpg", "(c) 2:10.8"),
+    ("real-life", "140.0s.jpg", "(d) 2:20"),
 ]
 FAILURE_PICTURES = [
     ("live-20261219-054401-288136", "000019-R.jpg", "(a) Trial 6\na bottle boxed as the item"),
@@ -1688,13 +1701,18 @@ def build(src: Path, dst: Path) -> None:
              "past them at 7.7 s, the item named again at 52.5 s (Devices, 0.95), the scan for "
              "sign 23 from 53.4 s, the arrival at 86.5 s with the sign filling 0.58 of the "
              "picture width, and the beeping until the Stop at 107.4 s, with the item still in "
-             "the scoop, and 207 commands that got no reply in time. Figure [demo] shows three "
+             "the scoop, and 207 commands that got no reply in time. Figure [demo] shows four "
              "moments of the group's screen recording of the laptop's live view during this "
              "run.", keep_next=True),
         pictures(DEMO_PICTURES, 3.1, root=IMAGES / "demo", per_row=2),
         caption("Figure [demo]. The demonstration run in stills from the screen recording of "
-                "the laptop's live view, each with its time from Start and the move the log "
+                "the laptop's live view, each with its time from Start and what the log "
                 "holds then."),
+        para("The group also filmed the demonstration in real life. Figure [demo-floor] shows "
+             "stills from that video, each labeled with its time in the video.", keep_next=True),
+        pictures(REAL_LIFE_PICTURES, 1.5, root=IMAGES / "demo", per_row=4),
+        caption("Figure [demo-floor]. Stills from the real-life demonstration video, each with "
+                "its time in the video."),
         appendix("Appendix E. Project materials"),
         para("The training script, the trained model, the robot software and the results cited "
              "in this report are published in the project repository."),
