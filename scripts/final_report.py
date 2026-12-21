@@ -209,6 +209,16 @@ TRIAL8_PICTURES = [
     ("live-20261219-065755-477164", "000077-S.jpg", "(e) 10.3 s\nat the sign: beeping"),
     ("live-20261219-065755-477164", "000169-S.jpg", "(f) 21.9 s\nitem out of the scoop: done"),
 ]
+# Stills from the group's screen recording of the laptop's live view during the demonstration
+# run (log live-20261219-161256-533509), cut with ffmpeg and scaled to 1280 pixels wide, nothing
+# else changed. The recording's file starts 7.4 to 8.4 s before the run's Start (its start time is
+# kept to the second), so each still sits at least 2 s inside a stretch where the log holds one
+# move, and its label gives that move. Times count from Start.
+DEMO_PICTURES = [
+    ("screen-recording", "022s.jpg", "(a) about 14 s\npath clear: forward past a person"),
+    ("screen-recording", "068s.jpg", "(b) about 60 s\nsign 23 not in view: scanning"),
+    ("screen-recording", "100s.jpg", "(c) about 92 s\nat sign 23: beeping"),
+]
 FAILURE_PICTURES = [
     ("live-20261219-054401-288136", "000019-R.jpg", "(a) Trial 6\na bottle boxed as the item"),
     ("watch-20261219-test2-items", "000391-S.jpg", "(b) Camera-only check\nthe first naming region"),
@@ -340,12 +350,12 @@ def build(src: Path, dst: Path) -> None:
         width = min(TEXT_WIDTH_EMU, int(3.0 * 914400 * aspect))   # at most 3 in tall
         return add_picture_paragraph(doc, path, width)
 
-    def pictures(entries, width_in):
-        """Run pictures side by side, up to three to a row, each label under its picture, in a
+    def pictures(entries, width_in, root=RUN_PICTURES, per_row=3):
+        """Run pictures side by side, up to per_row to a row, each label under its picture, in a
         table without borders that moves with its caption as one block."""
         from docx.shared import Emu
 
-        per_row = min(3, len(entries))
+        per_row = min(per_row, len(entries))
         cell_twips = int(width_in * 1440) + 144
         groups = [entries[i:i + per_row] for i in range(0, len(entries), per_row)]
         tbl = doc.add_table(rows=2 * len(groups), cols=per_row)
@@ -382,7 +392,7 @@ def build(src: Path, dst: Path) -> None:
                     if c < len(group):
                         log, name, label = group[c]
                         if kind == "picture":
-                            p.add_run().add_picture(str(RUN_PICTURES / log / name),
+                            p.add_run().add_picture(str(root / log / name),
                                                     width=Emu(int(width_in * 914400)))
                         else:
                             run = p.add_run()
@@ -579,7 +589,7 @@ def build(src: Path, dst: Path) -> None:
         labeled("Objects/targets.",
                 "One item at a time: in a dataset image, one kind of item per photo; on the "
                 "robot, one item on the floor in front of it and then in its scoop (several "
-                "items from one Start are not yet run on the robot; Section 5.4). The "
+                "items from one Start are not in a counted trial; Section 5.4). The "
                 "container signs stand upright on the floor, and other objects on the floor "
                 "are obstacles on the way to a sign."),
         labeled("Visual tasks.",
@@ -1130,8 +1140,9 @@ def build(src: Path, dst: Path) -> None:
              "beeping ends once that item's own place matches the empty photo for 1 s; when "
              "the scoop then holds still for 3 s with items left, the robot names the next "
              "item and looks for its sign. Items touching each other read as one. This was "
-             "checked on test pictures and in a replay of the loop, not yet with real items "
-             "on the robot."),
+             "checked on test pictures and in a replay of the loop. On the afternoon of "
+             "December 19 the robot also counted two items in its scoop (log "
+             "live-20261219-154013-168689), outside the counted trials of Section 6.7."),
         h2("5.5 Robot Control and Safety"),
         para("The ESP32 serves a small web interface on the shared Wi-Fi network. The "
              "laptop's command is GET /cmd?d=X&s=N, where d is L, R, F or S and s is a speed "
@@ -1316,11 +1327,14 @@ def build(src: Path, dst: Path) -> None:
              "light 2.1 s after the cable was lifted out of the scoop, as timed from the "
              "run's saved pictures. In trials 10 to 14 the log shows no unloading: the "
              "operator stopped each run at the sign."),
+        para("The group also filmed a demonstration run on December 19, outside the sixteen "
+             "trials: with a Devices item in the scoop, the robot reached sign 23 at 86.5 s "
+             "(Appendix D)."),
         para("The complete sort, in which the robot drives up to a loose item on the floor, is "
              "loaded and names the item before delivering it, has not yet been run in one "
              "trial: in every trial that carried an item, a person put it in the scoop. "
-             "Several "
-             "items from one Start (Section 5.4) have not yet been run on the robot."),
+             "Several items from one Start (Section 5.4) have not been shown in a counted "
+             "trial."),
     )
 
     # ==============================================================================
@@ -1378,7 +1392,7 @@ def build(src: Path, dst: Path) -> None:
                 "7, 8, 16; 10 to 14 stopped at the sign"],
                ["Approach steered to the intended item", "0 of 2", "5, 6"],
                ["Found a sign lying flat", "0 of 1", "15"],
-               ["Several items from one Start", "not yet run", "none"],
+               ["Several items from one Start", "not in a counted trial", "none"],
                ["Complete sort (approach, load, name, deliver)", "not yet run", "none"]],
               [4200, 3000, 2160]),
         caption("Table [robot]. Results of Harvs Rover's floor trials."),
@@ -1667,6 +1681,20 @@ def build(src: Path, dst: Path) -> None:
              "2f7a1b6 for trials 10 to 16; trial 9 started 2 minutes before two of them were "
              "changed to their 2f7a1b6 contents, so it ran a version between 888e116 and "
              "2f7a1b6."),
+        para("The demonstration run of Section 6.7 wrote "
+             "live-20261219-161256-533509, opened at 16:12 on the laptop clock with its Start "
+             "at 16:16:49; its log declares no firmware or code version. It records the item "
+             "named Devices by 1.7 s, the turn around the person at 5.4 s and the forward step "
+             "past them at 7.7 s, the item named again at 52.5 s (Devices, 0.95), the scan for "
+             "sign 23 from 53.4 s, the arrival at 86.5 s with the sign filling 0.58 of the "
+             "picture width, and the beeping until the Stop at 107.4 s, with the item still in "
+             "the scoop, and 207 commands that got no reply in time. Figure [demo] shows three "
+             "moments of the group's screen recording of the laptop's live view during this "
+             "run.", keep_next=True),
+        pictures(DEMO_PICTURES, 3.1, root=IMAGES / "demo", per_row=2),
+        caption("Figure [demo]. The demonstration run in stills from the screen recording of "
+                "the laptop's live view, each with its time from Start and the move the log "
+                "holds then."),
         appendix("Appendix E. Project materials"),
         para("The training script, the trained model, the robot software and the results cited "
              "in this report are published in the project repository."),

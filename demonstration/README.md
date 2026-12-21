@@ -1,19 +1,20 @@
 # Demonstration Evidence
 
-This folder holds Final Project demonstration evidence. It is empty for this Midterm
-submission, which covers only the completed Computer Vision (SEE -> RECOGNIZE) stage.
+Evidence of the Final project's robot, Harvs Rover, at work. It is gathered in the Final report,
+[`docs/Final - Computer Vision Project Report.pdf`](<../docs/Final - Computer Vision Project Report.pdf>):
 
-**Planned for the Final project:** once the 4WD chassis, motor driver, and decision logic
-described in the main `README.md` and `src/robot/` are built, this folder will hold:
+- **Test 2, Object Sorting (Section 6.7):** sixteen logged floor trials on December 18 and 19,
+  2026, with pictures the robot saved during them (Figures 3 and 4), and the results in Section
+  7.4. Appendix D names each trial's run log.
+- **Demonstration run (Section 6.7 and Appendix D):** a sort run on December 19 that the group
+  filmed twice, as a screen recording of the laptop's live view and as a video of the robot on
+  the floor. Figure 5 shows three stills from the screen recording, each matched to the run's
+  log. The videos themselves are not kept in this repository.
+- **SEE -> DECIDE -> ACT (Sections 2.5, 5.3 and 7.5):** every picture the robot saved shows what
+  it saw, the command it chose with its reason, and that the command was sent, and Section 7.5
+  times each step.
+- **Test 1, Figure-8 line tracking (Section 6.6):** the line-following policy
+  (`src/robot/figure8.py`) has not been run on the course track, so there is no Test 1 result.
 
-- Photographs of the completed robot/system.
-- Screenshots and recordings of Computer Vision outputs during autonomous operation.
-- Video Demonstration, Test 1: Figure-8 Line Detection and Tracking.
-- Video Demonstration, Test 2: Group Project Specialization (Object Sorting), showing the
-  robot identifying a waste item and moving it to the matching category.
-- Evidence of the complete SEE -> DECIDE -> ACT process (recognized class leading to a motor
-  action).
-- Relevant final testing results.
-
-See `results/test_1/` and `results/test_2/` for where the corresponding test result files will
-live, also planned for the Final project.
+`ui-check/` holds screenshots of the Midterm demo's page from two changes to its layout and
+labels.

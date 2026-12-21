@@ -4,18 +4,17 @@ This file is the project's committed home for project-intrinsic agent knowledge:
 
 - Add durable project-specific notes here as they are discovered through real work.
 
-## Captain framing rule: Midterm done, robot planned
+## Captain framing rule: Final submission, Midterm kept as earlier work
 
-This repo is a Midterm-only submission for a Visual Object Sorting 4WD robot project
-(Group Specialization 8). Two kinds of content coexist in the README, every sub-README, and
-the report, and must be worded differently:
+This repo is the group's Final submission for a Visual Object Sorting 4WD robot project
+(Group Specialization 8). The README and every sub-README present the Final work (the
+five-class dataset and EfficientNet-B0 model, and the robot with its SEE -> DECIDE -> ACT loop)
+as done, each robot result traced to the Final report, and the Midterm's RealWaste classifier
+as the group's earlier work. What has not run on the robot (Test 1, the complete sort from a
+loose item) is said to be unrun.
 
-- **Midterm Computer Vision work (dataset, model, training, evaluation, demo)** is presented
-  as completed work, not a placeholder.
-- **Robot parts (4WD chassis, motors, motor driver, controller, the SEE -> DECIDE -> ACT loop,
-  Test 1, Test 2)** are presented as "Planned for the Final project," with a short description
-  of the intended design. Never word them as done, and never leave them as a bare empty
-  placeholder with no description.
+The Midterm report keeps the Midterm framing: its Computer Vision work is completed work, and
+the robot is described as planned for the Final project, never as done.
 
 In the Midterm report (`docs/Midterm - *.docx`, `.pdf`) the Computer Vision Project Report Format
 template overrides this: sections marked "Final Project only" in the template (2.5, 5.4, 5.5,
@@ -81,9 +80,12 @@ or parentheses instead. US English spelling.
   "docs/Final - ...docx"`. It keeps the Midterm's cover, styles and paragraph formats, deletes
   the body and writes it again from the constants at its top, each one naming its source file.
   Captions use `Table [label]` and `Figure [label]` placeholders, numbered in document order
-  at the end. Its figures are the group's two Laboratory Activity 7 diagrams and pictures the
-  robot loop saved in its floor trials (`docs/images/runs/<log>/`), all copied unaltered; every
-  measured result is a table. Table rows never split, and a table of up to eight rows stays on
+  at the end. Its figures are the group's Laboratory Activity 7 architecture diagram, the
+  phases diagram drawn by `docs/images/make_phases_figure.py` from the Laboratory Activity 7
+  one, pictures the robot loop saved in its floor trials (`docs/images/runs/<log>/`, copied
+  unaltered) and stills from the demonstration's screen recording (`docs/images/demo/`, cut
+  with ffmpeg at times read from the run log; the videos are not in the repo); every measured
+  result is a table. Table rows never split, and a table of up to eight rows stays on
   one page.
 - Regenerate the PDF with
   `soffice -env:UserInstallation=file://<scratch>/lo_profile --headless --convert-to pdf`.
